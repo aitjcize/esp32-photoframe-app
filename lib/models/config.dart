@@ -10,6 +10,10 @@ class DeviceConfig {
   // from the one the board was built for (firmware #161). Null on firmware
   // without the setting, which hides it.
   final bool? displayMirror;
+  // Install a new published firmware release on its own when the frame's
+  // once-a-day update check finds one. Null on firmware without the setting,
+  // which hides it.
+  final bool? autoUpdate;
   final String timezone;
   final String ntpServer;
 
@@ -63,6 +67,7 @@ class DeviceConfig {
     required this.displayOrientation,
     required this.displayRotationDeg,
     this.displayMirror,
+    this.autoUpdate,
     required this.timezone,
     required this.ntpServer,
     this.supportsStaticIp = false,
@@ -98,6 +103,7 @@ class DeviceConfig {
       displayOrientation: json['display_orientation'] as String? ?? 'landscape',
       displayRotationDeg: (json['display_rotation_deg'] as num?)?.toInt() ?? 0,
       displayMirror: json['display_mirror'] as bool?,
+      autoUpdate: json['auto_update'] as bool?,
       timezone: json['timezone'] as String? ?? '',
       ntpServer: json['ntp_server'] as String? ?? '',
       // Old firmware has no static IP / DNS support and no ip_mode key.

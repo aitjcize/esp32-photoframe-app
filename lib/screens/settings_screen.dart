@@ -441,6 +441,17 @@ class SettingsScreen extends StatelessWidget {
                 // === Firmware Update ===
                 _SectionHeader('Firmware Update'),
                 _OtaSection(provider: provider),
+                // Only firmware that has the setting reports it.
+                if (config.autoUpdate != null)
+                  SwitchListTile(
+                    title: const Text('Update firmware automatically'),
+                    subtitle: const Text(
+                      'Installs new firmware releases on its own when the '
+                      'frame checks for updates, once a day',
+                    ),
+                    value: config.autoUpdate!,
+                    onChanged: (v) => provider.updateConfig({'auto_update': v}),
+                  ),
 
                 // === Device ===
                 _SectionHeader('Device'),

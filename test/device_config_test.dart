@@ -20,4 +20,17 @@ void main() {
       expect(DeviceConfig.fromJson({}).displayMirror, isNull);
     });
   });
+
+  // Firmware auto update: the switch shows only for firmware that reports the
+  // setting.
+  group('DeviceConfig.autoUpdate', () {
+    test('reads true and false', () {
+      expect(DeviceConfig.fromJson({'auto_update': true}).autoUpdate, isTrue);
+      expect(DeviceConfig.fromJson({'auto_update': false}).autoUpdate, isFalse);
+    });
+
+    test('is null on firmware without the setting', () {
+      expect(DeviceConfig.fromJson({}).autoUpdate, isNull);
+    });
+  });
 }
