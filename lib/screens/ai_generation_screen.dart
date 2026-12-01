@@ -201,9 +201,10 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
 
     final response = await http.post(
       Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/$_model:generateContent?key=$apiKey',
+        'https://generativelanguage.googleapis.com/v1beta/models/$_model:generateContent',
       ),
-      headers: {'Content-Type': 'application/json'},
+      // In a header, not the URL, where it would end up in logs and errors
+      headers: {'Content-Type': 'application/json', 'x-goog-api-key': apiKey},
       body: jsonEncode({
         'contents': [
           {
