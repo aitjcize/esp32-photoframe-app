@@ -99,6 +99,11 @@ class DeviceDiscovery {
     _onlineController.add(Set.unmodifiable(_onlineDevices));
   }
 
+  static final _localHostName = RegExp(
+    r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.local$',
+    caseSensitive: false,
+  );
+
   void _onServiceFound(nsd.Service service) {
     final host = service.host;
     final port = service.port;
@@ -110,7 +115,14 @@ class DeviceDiscovery {
     final displayName = nameBytes != null
         ? utf8.decode(nameBytes)
         : service.name ?? host;
-    final persistHost = hostBytes != null ? utf8.decode(hostBytes) : host;
+    // The frame advertises its own "<name>.local" here. Anything else on the
+    // network can advertise this service too, so a TXT host is only used
+    // when it has that form; otherwise the address mDNS resolved is, rather
+    // than sending the app (and the frame password) wherever it names.
+    final txtHost = hostBytes != null ? utf8.decode(hostBytes) : null;
+    final persistHost = txtHost != null && _localHostName.hasMatch(txtHost)
+        ? txtHost
+        : host;
 
     debugPrint(
       'mDNS found: name=$displayName host=$persistHost (resolved=$host) port=$port',
