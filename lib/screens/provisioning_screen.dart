@@ -6,10 +6,15 @@ import 'package:http/http.dart' as http;
 import 'package:wifi_iot/wifi_iot.dart';
 import 'package:wifi_scan/wifi_scan.dart';
 
+import '../services/wifi_qr.dart';
+import 'wifi_qr_scan_screen.dart';
+
 /// WiFi provisioning flow for new ESP32 PhotoFrame devices.
 ///
-/// Android: Scan for hotspots → connect → configure
-/// iOS: Ask user to connect manually in Settings → detect connection → configure
+/// Android: Scan for hotspots → scan the frame's QR for the hotspot password
+///   → connect → configure
+/// iOS: Ask user to join from the frame's QR with the Camera app → detect
+///   connection → configure
 class ProvisioningScreen extends StatefulWidget {
   const ProvisioningScreen({super.key});
 
@@ -186,7 +191,33 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
 
   // === Common Flow ===
 
+  // The setup hotspot is password-protected on current firmware, and its
+  // password is only in the frame's on-screen QR code. Older firmware ran it
+  // open.
+  static bool _isSecured(WiFiAccessPoint ap) =>
+      RegExp(r'WPA|RSN|SAE|WEP').hasMatch(ap.capabilities);
+
   Future<void> _connectToHotspot(WiFiAccessPoint hotspot) async {
+    String? password;
+    if (_isSecured(hotspot)) {
+      final qr = await Navigator.of(context).push<WifiQr>(
+        MaterialPageRoute(
+          builder: (_) => WifiQrScanScreen(hotspotName: hotspot.ssid),
+        ),
+      );
+      if (qr == null || !mounted) return;
+      if (qr.ssid != hotspot.ssid) {
+        setState(() {
+          _step = _ProvisionStep.error;
+          _errorMessage =
+              'That QR code is for "${qr.ssid}", not "${hotspot.ssid}".\n\n'
+              'Scan the QR code on the screen of the frame you picked.';
+        });
+        return;
+      }
+      password = qr.password;
+    }
+
     setState(() {
       _step = _ProvisionStep.connecting;
       _statusMessage = 'Connecting to ${hotspot.ssid}...';
@@ -195,7 +226,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     try {
       final connected = await WiFiForIoTPlugin.connect(
         hotspot.ssid,
-        security: NetworkSecurity.NONE,
+        password: password,
+        security: password == null ? NetworkSecurity.NONE : NetworkSecurity.WPA,
         joinOnce: true,
         withInternet: false,
       );
@@ -429,8 +461,9 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
               ),
               const SizedBox(height: 16),
               const Text(
-                'Go to Settings → Wi-Fi and connect to a network\n'
-                'starting with "PhotoFrame - ", then return here.',
+                'Scan the "Scan to connect WiFi" QR code on your\n'
+                'frame\'s screen with the Camera app and tap Join,\n'
+                'then return here.',
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 24),
