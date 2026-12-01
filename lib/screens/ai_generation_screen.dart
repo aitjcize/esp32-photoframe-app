@@ -21,7 +21,7 @@ class AiGenerationScreen extends StatefulWidget {
 class _AiGenerationScreenState extends State<AiGenerationScreen> {
   final _promptController = TextEditingController();
   int _provider = 0; // 0 = OpenAI, 1 = Google Gemini
-  String _model = 'gpt-image-1.5';
+  String _model = 'gpt-image-2.6-flare';
   bool _generating = false;
   Uint8List? _generatedImage;
 
@@ -29,18 +29,28 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
   String? _googleKey;
 
   final _openaiModels = const [
-    {'title': 'GPT Image 1.5', 'value': 'gpt-image-1.5'},
-    {'title': 'GPT Image 1', 'value': 'gpt-image-1'},
-    {'title': 'GPT Image 1 Mini', 'value': 'gpt-image-1-mini'},
+    {'title': 'GPT Image 2.6 Flare (fast)', 'value': 'gpt-image-2.6-flare'},
+    {
+      'title': 'GPT Image 2.6 Sunburst (detail)',
+      'value': 'gpt-image-2.6-sunburst',
+    },
+    {'title': 'GPT Image 2.5 Flare', 'value': 'gpt-image-2.5-flare'},
   ];
 
+  // Gemini models that take imageConfig.imageSize (1K/2K/4K)
+  static const _geminiImageSizeModels = {
+    'gemini-nano-banana-2.1',
+    'gemini-3.1-flash-image',
+    'gemini-3-pro-image',
+  };
+
   final _geminiModels = const [
+    {'title': 'Nano Banana 2.1', 'value': 'gemini-nano-banana-2.1'},
     {
-      'title': 'Gemini 3.1 Flash Image',
-      'value': 'gemini-3.1-flash-image-preview',
+      'title': 'Gemini 3.1 Flash Lite Image (budget)',
+      'value': 'gemini-3.1-flash-lite-image',
     },
-    {'title': 'Gemini 3 Pro Image', 'value': 'gemini-3-pro-image-preview'},
-    {'title': 'Gemini 2.5 Flash Image', 'value': 'gemini-2.5-flash-image'},
+    {'title': 'Gemini 3 Pro Image', 'value': 'gemini-3-pro-image'},
   ];
 
   @override
@@ -53,10 +63,10 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
     // Default to whichever key is available
     if (_openaiKey != null && _openaiKey!.isNotEmpty) {
       _provider = 0;
-      _model = 'gpt-image-1.5';
+      _model = 'gpt-image-2.6-flare';
     } else if (_googleKey != null && _googleKey!.isNotEmpty) {
       _provider = 1;
-      _model = 'gemini-3.1-flash-image-preview';
+      _model = 'gemini-nano-banana-2.1';
     }
   }
 
@@ -114,34 +124,15 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
     String prompt,
     bool isPortrait,
   ) async {
-    final isDalle3 = _model.contains('dall-e-3');
-    final isDalle2 = _model.contains('dall-e-2');
-
-    String size;
-    if (isDalle3) {
-      size = isPortrait ? '1024x1792' : '1792x1024';
-    } else if (isDalle2) {
-      size = '1024x1024';
-    } else {
-      size = isPortrait ? '1024x1536' : '1536x1024';
-    }
-
     final body = <String, dynamic>{
       'model': _model,
       'prompt': prompt,
       'n': 1,
-      'size': size,
+      'size': isPortrait ? '1024x1536' : '1536x1024',
+      // Medium: the picture is dithered down to the panel's few colours,
+      // where high mostly adds cost
+      'quality': 'medium',
     };
-
-    if (isDalle3) {
-      body['quality'] = 'hd';
-      body['style'] = 'vivid';
-      body['response_format'] = 'b64_json';
-    } else if (isDalle2) {
-      body['response_format'] = 'b64_json';
-    } else {
-      body['quality'] = 'high';
-    }
 
     final response = await http.post(
       Uri.parse('https://api.openai.com/v1/images/generations'),
@@ -189,7 +180,7 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
       'aspectRatio': isPortrait ? '3:4' : '4:3',
     };
 
-    if (_model.contains('gemini-3')) {
+    if (_geminiImageSizeModels.contains(_model)) {
       if (maxDim > 2048) {
         imageConfig['imageSize'] = '4K';
       } else if (maxDim > 1024) {
@@ -226,9 +217,18 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
       );
     }
 
+    // The image is not necessarily the first part: text or thought parts can
+    // come before it
     final data = jsonDecode(response.body);
+    final parts =
+        (data['candidates']?[0]?['content']?['parts'] as List?) ?? const [];
     final b64 =
-        data['candidates']?[0]?['content']?['parts']?[0]?['inlineData']?['data']
+        parts
+                .map((p) => (p as Map?)?['inlineData']?['data'])
+                .firstWhere(
+                  (d) => d is String && d.isNotEmpty,
+                  orElse: () => null,
+                )
             as String?;
     if (b64 == null) {
       throw Exception('No image data in Gemini response');
