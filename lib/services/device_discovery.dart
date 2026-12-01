@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -104,6 +105,19 @@ class DeviceDiscovery {
     caseSensitive: false,
   );
 
+  static bool _isLocalAddress(String host) {
+    final ip = InternetAddress.tryParse(host);
+    if (ip == null) return false;
+    if (ip.isLoopback || ip.isLinkLocal) return true;
+    final b = ip.rawAddress;
+    if (ip.type == InternetAddressType.IPv4) {
+      return b[0] == 10 ||
+          (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+          (b[0] == 192 && b[1] == 168);
+    }
+    return (b[0] & 0xfe) == 0xfc; // IPv6 unique local, fc00::/7
+  }
+
   void _onServiceFound(nsd.Service service) {
     final host = service.host;
     final port = service.port;
@@ -123,6 +137,13 @@ class DeviceDiscovery {
     final persistHost = txtHost != null && _localHostName.hasMatch(txtHost)
         ? txtHost
         : host;
+    // The resolved host comes from the advertisement too: only a .local name
+    // or an address on the local network, never one elsewhere
+    if (!_localHostName.hasMatch(persistHost) &&
+        !_isLocalAddress(persistHost)) {
+      debugPrint('mDNS: ignoring $displayName at non-local $persistHost');
+      return;
+    }
 
     debugPrint(
       'mDNS found: name=$displayName host=$persistHost (resolved=$host) port=$port',
