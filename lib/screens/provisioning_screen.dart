@@ -191,15 +191,13 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
 
   // === Common Flow ===
 
-  // The setup hotspot is password-protected on current firmware, and its
-  // password is only in the frame's on-screen QR code. Older firmware ran it
-  // open.
-  static bool _isSecured(WiFiAccessPoint ap) =>
-      RegExp(r'WPA|RSN|SAE|WEP').hasMatch(ap.capabilities);
-
+  // The frame's on-screen QR code says how to join its setup hotspot: with
+  // the password current firmware sets, or open on older firmware. It is
+  // always scanned, and the hotspot joined as it says -- never as the
+  // hotspot advertises itself, which a look-alike nearby controls.
   Future<void> _connectToHotspot(WiFiAccessPoint hotspot) async {
     String? password;
-    if (_isSecured(hotspot)) {
+    {
       final qr = await Navigator.of(context).push<WifiQr>(
         MaterialPageRoute(
           builder: (_) => WifiQrScanScreen(hotspotName: hotspot.ssid),
@@ -215,7 +213,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
         });
         return;
       }
-      password = qr.password;
+      if (qr.type.toLowerCase() != 'nopass') password = qr.password;
     }
 
     setState(() {
@@ -259,6 +257,17 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   // reopened with the wake key keeps them unless they are changed here.
   // Firmware without /api/provision/info keeps the defaults.
   Future<void> _loadCurrentSettings() async {
+    // Each frame starts from the defaults: whatever an earlier attempt
+    // loaded belongs to another frame
+    setState(() {
+      _deviceNameController.text = 'PhotoFrame';
+      _ipMode = 'dhcp';
+      _staticIpController.clear();
+      _staticNetmaskController.text = '255.255.255.0';
+      _staticGatewayController.clear();
+      _dnsServerController.clear();
+      _showAdvanced = false;
+    });
     try {
       final response = await http
           .get(Uri.parse('http://192.168.4.1/api/provision/info'))
@@ -268,14 +277,19 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       setState(() {
         final name = info['device_name'] as String? ?? '';
         if (name.isNotEmpty) _deviceNameController.text = name;
-        if (info['ip_mode'] == 'static') {
-          _ipMode = 'static';
-          _staticIpController.text = info['static_ip'] as String? ?? '';
-          _staticNetmaskController.text =
-              info['static_netmask'] as String? ?? '255.255.255.0';
-          _staticGatewayController.text =
-              info['static_gateway'] as String? ?? '';
-        }
+        // Every field from this frame, DHCP included: a retry with another
+        // frame must not send it the first one's static address
+        final isStatic = info['ip_mode'] == 'static';
+        _ipMode = isStatic ? 'static' : 'dhcp';
+        _staticIpController.text = isStatic
+            ? info['static_ip'] as String? ?? ''
+            : '';
+        _staticNetmaskController.text = isStatic
+            ? info['static_netmask'] as String? ?? '255.255.255.0'
+            : '255.255.255.0';
+        _staticGatewayController.text = isStatic
+            ? info['static_gateway'] as String? ?? ''
+            : '';
         _dnsServerController.text = info['dns_server'] as String? ?? '';
         _showAdvanced =
             _ipMode == 'static' || _dnsServerController.text.isNotEmpty;
