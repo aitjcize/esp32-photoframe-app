@@ -975,9 +975,22 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
+  static const _secretConfigKeys = {
+    'access_token',
+    'http_header_value',
+    'openai_api_key',
+    'google_api_key',
+    'wifi_password',
+  };
+
   void _exportConfig(BuildContext context, DeviceProvider provider) async {
     try {
-      final config = await provider.apiClient!.getRawConfig();
+      // Without the secrets the frame reports: the clipboard is readable by
+      // other apps and synced to other devices. Import leaves keys that are
+      // missing as they are, so the target frame keeps its own.
+      final config = Map<String, dynamic>.of(
+        await provider.apiClient!.getRawConfig(),
+      )..removeWhere((key, _) => _secretConfigKeys.contains(key));
       final jsonStr = const JsonEncoder.withIndent('  ').convert(config);
       await Clipboard.setData(ClipboardData(text: jsonStr));
       if (context.mounted) {
