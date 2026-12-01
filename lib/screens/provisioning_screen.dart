@@ -223,11 +223,42 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     }
   }
 
+  // Start from the frame's current name and network settings: Wi-Fi setup
+  // reopened with the wake key keeps them unless they are changed here.
+  // Firmware without /api/provision/info keeps the defaults.
+  Future<void> _loadCurrentSettings() async {
+    try {
+      final response = await http
+          .get(Uri.parse('http://192.168.4.1/api/provision/info'))
+          .timeout(const Duration(seconds: 3));
+      if (response.statusCode != 200 || !mounted) return;
+      final info = jsonDecode(response.body) as Map<String, dynamic>;
+      setState(() {
+        final name = info['device_name'] as String? ?? '';
+        if (name.isNotEmpty) _deviceNameController.text = name;
+        if (info['ip_mode'] == 'static') {
+          _ipMode = 'static';
+          _staticIpController.text = info['static_ip'] as String? ?? '';
+          _staticNetmaskController.text =
+              info['static_netmask'] as String? ?? '255.255.255.0';
+          _staticGatewayController.text =
+              info['static_gateway'] as String? ?? '';
+        }
+        _dnsServerController.text = info['dns_server'] as String? ?? '';
+        _showAdvanced =
+            _ipMode == 'static' || _dnsServerController.text.isNotEmpty;
+      });
+    } catch (_) {
+      // Not essential: the form keeps its defaults
+    }
+  }
+
   Future<void> _fetchWifiNetworks() async {
     setState(() {
       _step = _ProvisionStep.connecting;
       _statusMessage = 'Scanning WiFi networks...';
     });
+    await _loadCurrentSettings();
 
     try {
       final response = await http
@@ -277,9 +308,9 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
             body: {
               'ssid': _selectedSsid!,
               'password': _passwordController.text,
-              'deviceName': _deviceNameController.text.trim().isEmpty
-                  ? 'PhotoFrame'
-                  : _deviceNameController.text.trim(),
+              // Blank keeps the frame's current name (older firmware falls
+              // back to "PhotoFrame")
+              'deviceName': _deviceNameController.text.trim(),
               // Advanced network settings (#43); the firmware falls back to
               // DHCP unless ipMode is exactly "static". Older firmware
               // ignores the extra fields.
