@@ -1,0 +1,68 @@
+import 'dart:async';
+
+import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/services/device_discovery.dart';
+
+/// mDNS discovery without the network: [found] is what a scan finds, and
+/// saved frames whose host is in [online] answer the online check.
+class FakeDiscovery extends DeviceDiscovery {
+  FakeDiscovery({List<Device>? found, Set<String>? online})
+    : found = found ?? [],
+      online = online ?? {};
+
+  List<Device> found;
+  Set<String> online;
+
+  /// The saved frames each online check was started with, in order.
+  final List<List<Device>> onlineChecks = [];
+  int scans = 0;
+  bool disposed = false;
+
+  final _devices = StreamController<List<Device>>.broadcast();
+  final _online = StreamController<Set<String>>.broadcast();
+
+  @override
+  Stream<List<Device>> get devices => _devices.stream;
+
+  @override
+  Stream<Set<String>> get onlineHosts => _online.stream;
+
+  @override
+  List<Device> get currentDevices => found;
+
+  @override
+  Future<void> startDiscovery() async {
+    scans++;
+    _devices.add(List.of(found));
+  }
+
+  /// Announces [device] as if mDNS had just found it.
+  void announce(Device device) {
+    found = [...found, device];
+    _devices.add(List.of(found));
+  }
+
+  @override
+  void startOnlineCheck(List<Device> savedDevices) {
+    onlineChecks.add(savedDevices);
+    _online.add({
+      for (final d in savedDevices)
+        if (online.contains(d.host)) d.host,
+    });
+  }
+
+  @override
+  void updateSavedDevices(List<Device> savedDevices) =>
+      startOnlineCheck(savedDevices);
+
+  @override
+  Future<void> stopDiscovery() async {}
+
+  @override
+  void dispose() {
+    disposed = true;
+    _devices.close();
+    _online.close();
+    super.dispose();
+  }
+}

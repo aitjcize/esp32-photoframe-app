@@ -1,12 +1,28 @@
-.PHONY: format format-check install-hooks
+.PHONY: format format-check install-hooks test coverage integration-test
 
 # Format Dart sources.
 format:
-	dart format lib test
+	dart format lib test integration_test
 
 # Verify formatting without writing (used by the pre-commit hook / CI).
 format-check:
-	dart format --output=none --set-exit-if-changed lib test
+	dart format --output=none --set-exit-if-changed lib test integration_test
+
+# Unit, widget and headless end-to-end tests (no device needed).
+test:
+	flutter test
+
+# The same, with line coverage in coverage/lcov.info and a summary printed.
+coverage:
+	flutter test --coverage
+	@awk -F'[:,]' '/^SF:/{f=$$2} /^LF:/{t+=$$2} /^LH:/{h+=$$2} END{printf "Line coverage: %d/%d = %.1f%%\n", h, t, 100*h/t}' coverage/lcov.info
+
+# The end-to-end flows on a device or simulator (`flutter devices` lists the
+# ids). They clear the app's saved frames on that device first, so they are
+# skipped unless asked for: make integration-test DEVICE=<id> CLEAR_APP_DATA=1
+integration-test:
+	flutter test integration_test $(if $(DEVICE),-d $(DEVICE),) \
+		--dart-define=E2E_CLEAR_APP_DATA=$(if $(filter 1,$(CLEAR_APP_DATA)),true,false)
 
 # Enable the repo's git hooks (pre-commit runs `make format-check`).
 install-hooks:

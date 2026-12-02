@@ -32,6 +32,25 @@ Requires Flutter SDK 3.11+ and JDK 17 (Android).
 flutter build apk --release
 ```
 
+## Testing
+
+```bash
+make test        # unit, widget and headless end-to-end tests
+make coverage    # the same, with coverage/lcov.info and a summary
+```
+
+The end-to-end flows (`integration_test/flows.dart`) drive the whole app
+against a fake frame served on a loopback socket. `make test` runs them
+headless; to run them on a phone or simulator instead:
+
+```bash
+make integration-test DEVICE=<id> CLEAR_APP_DATA=1   # ids from `flutter devices`
+```
+
+They clear the app's saved frames and passwords on that device first, so
+without `CLEAR_APP_DATA=1` (or `--dart-define=E2E_CLEAR_APP_DATA=true` when
+calling `flutter test integration_test` directly) they are skipped.
+
 ## Privacy Policy
 
 <https://aitjcize.github.io/esp32-photoframe-app/privacy-policy.html>

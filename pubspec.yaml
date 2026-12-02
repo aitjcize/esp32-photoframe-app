@@ -54,6 +54,14 @@ dev_dependencies:
     sdk: flutter
   # Fake clocks for the provider's keep-alive and lockout timers.
   fake_async: ^1.3.3
+  # Drives the app end to end against a fake frame (integration_test/).
+  integration_test:
+    sdk: flutter
+  # Fakes for the photo picker and the secure-storage/path plugins in tests.
+  image_picker_platform_interface: ^2.11.1
+  plugin_platform_interface: ^2.1.8
+  # Stands in for the image cache behind cached_network_image in widget tests.
+  flutter_cache_manager: ^3.4.1
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

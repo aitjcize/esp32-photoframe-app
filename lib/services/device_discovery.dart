@@ -118,6 +118,10 @@ class DeviceDiscovery {
     return (b[0] & 0xfe) == 0xfc; // IPv6 unique local, fc00::/7
   }
 
+  /// Feeds [service] in as if mDNS had just found it.
+  @visibleForTesting
+  void handleServiceFound(nsd.Service service) => _onServiceFound(service);
+
   void _onServiceFound(nsd.Service service) {
     final host = service.host;
     final port = service.port;

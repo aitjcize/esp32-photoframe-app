@@ -1,0 +1,138 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/providers/device_provider.dart';
+import 'package:esp32_photoframe_app/services/api_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'fake_frame.dart';
+import 'fake_image_cache.dart';
+
+/// The image cache of the screen [pumpScreen] mounted last.
+late FakeImageCache imageLoads;
+
+/// The saved frame the tests connect to. Not a .local name, so connecting
+/// needs no DNS lookup.
+const frameDevice = Device(name: 'Study', host: 'frame');
+
+/// Empty preferences and secure storage, as on a fresh install.
+void resetStorage([Map<String, Object> prefs = const {}]) {
+  SharedPreferences.setMockInitialValues(prefs);
+  FlutterSecureStorage.setMockInitialValues({});
+}
+
+/// A provider whose clients talk to [frame].
+DeviceProvider providerFor(FakeFrame frame) => DeviceProvider(
+  apiClientFactory: ({required baseUrl, required password}) =>
+      ApiClient(baseUrl: baseUrl, password: password, client: frame.client),
+);
+
+/// A provider connected to [frame], with its first settings refresh done.
+Future<DeviceProvider> connectedProvider(
+  FakeFrame frame, {
+  Device device = frameDevice,
+}) async {
+  final provider = providerFor(frame);
+  await provider.connectToDevice(device);
+  await settle();
+  return provider;
+}
+
+/// Lets work the provider started without awaiting it (the settings refresh
+/// after connecting, say) run out. Microtasks only, so it also works under
+/// a widget test's fake clock, where a zero-length timer would never fire.
+Future<void> settle() async {
+  for (var i = 0; i < 100; i++) {
+    await Future<void>.microtask(() {});
+  }
+}
+
+/// Text that the stub page for [path] shows, see [pumpScreen].
+String routeMarker(String path) => 'route:$path';
+
+/// Mounts [screen] with [provider] above it, under a router whose other
+/// routes are stub pages showing [routeMarker]. The tree owns [provider]
+/// and disposes it, with its timers, when the test unmounts it.
+Future<void> pumpScreen(
+  WidgetTester tester,
+  DeviceProvider provider,
+  Widget screen, {
+  Size size = const Size(420, 900),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  // Written, never read: reading would first build the real cache, which
+  // goes looking for directories through a plugin tests do not have.
+  CachedNetworkImageProvider.defaultCacheManager = imageLoads =
+      FakeImageCache();
+  final router = GoRouter(
+    initialLocation: '/screen',
+    routes: [
+      GoRoute(path: '/screen', builder: (_, _) => screen),
+      for (final path in ['/devices', '/gallery', '/settings'])
+        GoRoute(
+          path: path,
+          builder: (_, _) => Scaffold(body: Text(routeMarker(path))),
+        ),
+    ],
+  );
+  await tester.pumpWidget(
+    ChangeNotifierProvider<DeviceProvider>(
+      create: (_) => provider,
+      child: MaterialApp.router(routerConfig: router),
+    ),
+  );
+}
+
+/// Shows [screen] pushed on top of a home page, so that popping it with a
+/// result can be observed through [results].
+Future<void> pumpPushed<T>(
+  WidgetTester tester,
+  DeviceProvider provider,
+  Widget screen,
+  List<T?> results, {
+  Size size = const Size(420, 900),
+}) async {
+  await pumpScreen(
+    tester,
+    provider,
+    Builder(
+      builder: (context) => Scaffold(
+        body: Center(
+          child: FilledButton(
+            onPressed: () async {
+              results.add(
+                await Navigator.of(
+                  context,
+                ).push<T>(MaterialPageRoute(builder: (_) => screen)),
+              );
+            },
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ),
+    size: size,
+  );
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+}
+
+/// Scrolls the first scrollable until [finder] is in view, then taps it.
+Future<void> scrollToAndTap(WidgetTester tester, Finder finder) async {
+  await tester.scrollUntilVisible(
+    finder,
+    200,
+    scrollable: find.byType(Scrollable).first,
+  );
+  // Built is not enough: it may still sit under the navigation bar.
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}

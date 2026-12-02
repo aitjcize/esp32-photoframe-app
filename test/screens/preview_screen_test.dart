@@ -1,0 +1,338 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:esp32_photoframe_app/providers/device_provider.dart';
+import 'package:esp32_photoframe_app/screens/preview_screen.dart';
+import 'package:esp32_photoframe_app/services/epaper/image_processor.dart';
+import 'package:esp32_photoframe_app/services/epaper/presets.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+
+import '../support/fake_frame.dart';
+import '../support/harness.dart';
+
+/// A [w]x[h] PNG: left half red, right half blue.
+Uint8List photo(int w, int h) {
+  final image = img.Image(width: w, height: h);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      image.setPixelRgb(x, y, x < w ~/ 2 ? 230 : 20, 40, x < w ~/ 2 ? 30 : 220);
+    }
+  }
+  return Uint8List.fromList(img.encodePng(image));
+}
+
+void main() {
+  late FakeFrame frame;
+  late List<bool?> results;
+
+  setUp(() {
+    resetStorage();
+    // A tiny panel keeps the dithering in each test fast.
+    frame = FakeFrame(width: 40, height: 24);
+    results = [];
+  });
+
+  /// Pumps, letting the engine's image decoding and background isolates
+  /// run, until [done] holds.
+  Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
+    for (var i = 0; i < 300 && !done(); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(done(), isTrue, reason: 'timed out waiting');
+  }
+
+  /// The dithered preview, once one is shown.
+  Finder dithered() => find.byWidgetPredicate(
+    (w) => w is Image && w.filterQuality == FilterQuality.none,
+  );
+
+  Future<DeviceProvider> open(
+    WidgetTester tester, {
+    Uint8List? bytes,
+    Map<String, dynamic>? settings,
+    bool useFrameSettings = true,
+    String album = 'Trips',
+  }) async {
+    final provider = await connectedProvider(frame);
+    await pumpPushed<bool>(
+      tester,
+      provider,
+      PreviewScreen(
+        imageBytes: bytes ?? photo(60, 36),
+        filename: 'IMG_1.png',
+        album: album,
+        initialSettings: useFrameSettings
+            ? (settings ?? provider.processingSettings)
+            : null,
+      ),
+      results,
+      // The label-and-dropdown rows need more than a phone's width in the
+      // test font, whose glyphs are all em-square.
+      size: const Size(1000, 1600),
+    );
+    await pumpUntil(tester, () => dithered().evaluate().isNotEmpty);
+    return provider;
+  }
+
+  bool selected(WidgetTester tester, String chip) =>
+      tester.widget<FilterChip>(find.widgetWithText(FilterChip, chip)).selected;
+
+  Set<ScaleMode> layout(WidgetTester tester) => tester
+      .widget<SegmentedButton<ScaleMode>>(
+        find.byType(SegmentedButton<ScaleMode>),
+      )
+      .selected;
+
+  Future<void> choose<T>(WidgetTester tester, String item) async {
+    await tester.tap(find.byType(DropdownButton<T>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(item).last);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('settings matching a preset select that preset', (tester) async {
+    await open(tester);
+    expect(selected(tester, 'Balanced'), isTrue);
+    expect(selected(tester, 'Custom'), isFalse);
+    expect(find.text('Saturation'), findsOneWidget);
+    expect(layout(tester), {ScaleMode.cover});
+    // Cover has no letterbox, so no background choice.
+    expect(find.text('Background'), findsNothing);
+  });
+
+  testWidgets('the frame\'s layout and background are the starting point', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      settings: {
+        ...frame.processingSettings,
+        'scaleMode': 'fit',
+        'backgroundColor': 'yellow', // legacy: nearer to white
+      },
+    );
+    expect(layout(tester), {ScaleMode.fit});
+    final bg = tester.widget<SegmentedButton<String>>(
+      find.byType(SegmentedButton<String>),
+    );
+    expect(bg.selected, {'white'});
+  });
+
+  testWidgets('settings that match no preset are Custom', (tester) async {
+    await open(
+      tester,
+      settings: {
+        'exposure': 1.37,
+        'toneMode': 'scurve',
+        'colorMethod': 'lab',
+        'ditherAlgorithm': 'sierra',
+        'compressDynamicRange': false,
+      },
+    );
+    expect(selected(tester, 'Custom'), isTrue);
+    expect(find.text('1.37'), findsOneWidget);
+    expect(find.text('Sierra'), findsOneWidget);
+    expect(find.text('LAB'), findsOneWidget);
+    expect(find.text('S-Curve'), findsOneWidget);
+    expect(find.text('Strength'), findsOneWidget);
+    expect(find.text('Contrast'), findsNothing);
+  });
+
+  testWidgets('settings stored as 32-bit floats still match their preset', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      settings: {
+        'exposure': 1.100000023841858,
+        'saturation': 1.600000023841858,
+        'toneMode': 'scurve',
+        'colorMethod': 'rgb',
+        'ditherAlgorithm': 'floyd-steinberg',
+        'compressDynamicRange': false,
+      },
+    );
+    expect(selected(tester, 'Vivid'), isTrue);
+  });
+
+  for (final (name, label) in [('stucki', 'Stucki'), ('burkes', 'Burkes')]) {
+    testWidgets('dithering "$name" from the frame shows as $label', (
+      tester,
+    ) async {
+      await open(tester, settings: {'ditherAlgorithm': name});
+      expect(find.text(label), findsOneWidget);
+    });
+  }
+
+  testWidgets('a grayscale frame without settings starts on Grayscale', (
+    tester,
+  ) async {
+    frame.systemInfo['display_type'] = 'gc4';
+    frame.paletteSettings = {'black_y': 0.01, 'white_y': 0.5};
+    await open(tester, useFrameSettings: false);
+    expect(selected(tester, 'Grayscale'), isTrue);
+    // Saturation does nothing on a gray panel.
+    expect(find.text('Saturation'), findsNothing);
+  });
+
+  testWidgets('settings the frame reports late are still applied', (
+    tester,
+  ) async {
+    frame.processingSettings['scaleMode'] = 'fit';
+    await open(tester, useFrameSettings: false);
+    expect(layout(tester), {ScaleMode.fit});
+  });
+
+  testWidgets('without a frame layout, a portrait photo on a landscape '
+      'panel is fitted', (tester) async {
+    await open(tester, bytes: photo(30, 60), useFrameSettings: false);
+    expect(layout(tester), {ScaleMode.fit});
+  });
+
+  testWidgets('a preset sets every slider and dropdown', (tester) async {
+    await open(tester);
+    await tester.tap(find.text('Vivid'));
+    await pumpUntil(tester, () => selected(tester, 'Vivid'));
+    expect(find.text('1.10'), findsOneWidget); // exposure
+    expect(find.text('1.60'), findsOneWidget); // saturation
+    expect(find.text('S-Curve'), findsOneWidget);
+    await tester.tap(find.text('Soft'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stucki'), findsOneWidget);
+    expect(find.text('Strength'), findsNothing); // back to contrast mode
+  });
+
+  testWidgets('changing a parameter makes the preset Custom', (tester) async {
+    await open(tester);
+    await choose<DitherAlgorithm>(tester, 'Burkes');
+    expect(selected(tester, 'Custom'), isTrue);
+    await choose<ColorMethod>(tester, 'LAB');
+    await choose<ToneMode>(tester, 'S-Curve');
+    expect(find.text('Midpoint'), findsOneWidget);
+    await tester.tap(find.text('Compress Dynamic Range'));
+    await tester.pump(const Duration(milliseconds: 500));
+    final before = tester.widget<Image>(dithered()).image;
+    await tester.drag(find.byType(Slider).first, const Offset(200, 0));
+    await tester.pump(const Duration(milliseconds: 500));
+    await pumpUntil(
+      tester,
+      () => tester.widget<Image>(dithered()).image != before,
+    );
+  });
+
+  group('layout', () {
+    testWidgets('fit offers a black or white background', (tester) async {
+      await open(tester);
+      await tester.tap(find.text('Fit'));
+      await pumpUntil(tester, () => layout(tester).single == ScaleMode.fit);
+      await tester.tap(find.byTooltip('Black'));
+      await tester.pump(const Duration(milliseconds: 500));
+      await pumpUntil(tester, () => dithered().evaluate().isNotEmpty);
+      final bg = tester.widget<SegmentedButton<String>>(
+        find.byType(SegmentedButton<String>),
+      );
+      expect(bg.selected, {'black'});
+    });
+
+    testWidgets('custom pans the picture by dragging', (tester) async {
+      await open(tester);
+      await tester.tap(find.text('Custom').first);
+      await tester.pump();
+      expect(
+        find.text('Drag to pan, pinch to zoom on the preview above'),
+        findsOne,
+      );
+      final preview = find.byType(ClipRRect).first;
+      await tester.drag(preview, const Offset(40, 10));
+      await pumpUntil(tester, () => dithered().evaluate().isNotEmpty);
+      // Background is offered for custom too.
+      expect(find.text('Background'), findsOneWidget);
+    });
+  });
+
+  group('sending', () {
+    testWidgets('display sends the dithered panel image and stays', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.tap(find.byTooltip('Display on frame'));
+      await tester.pump();
+      expect(find.text('Sending to display...'), findsOneWidget);
+      await pumpUntil(
+        tester,
+        () => find.text('Image displayed').evaluate().isNotEmpty,
+      );
+      final part = frame.uploads.single.part('image');
+      expect(frame.uploads.single.album, isNull);
+      expect(part.filename, 'IMG_1.png.epdgz');
+      // 4 bits per pixel of the 40x24 panel.
+      expect(gzip.decode(part.bytes), hasLength(40 * 24 ~/ 2));
+      expect(find.byType(PreviewScreen), findsOneWidget);
+    });
+
+    testWidgets('a portrait frame gets its image in panel orientation', (
+      tester,
+    ) async {
+      frame.config['display_orientation'] = 'portrait';
+      await open(tester);
+      await tester.tap(find.byTooltip('Display on frame'));
+      await pumpUntil(tester, () => frame.uploads.isNotEmpty);
+      expect(
+        gzip.decode(frame.uploads.single.part('image').bytes),
+        hasLength(40 * 24 ~/ 2),
+      );
+    });
+
+    testWidgets('a refused display says why', (tester) async {
+      frame.failures['POST /api/display-image'] = 500;
+      await open(tester);
+      await tester.tap(find.byTooltip('Display on frame'));
+      await pumpUntil(
+        tester,
+        () => find
+            .textContaining('Failed: ApiException(500)')
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(find.text('Sending to display...'), findsNothing);
+    });
+
+    testWidgets('upload stores image and thumbnail in the album and closes', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.tap(find.byTooltip('Upload to album'));
+      await pumpUntil(tester, () => results.isNotEmpty);
+      expect(results.single, isTrue);
+      final upload = frame.uploads.single;
+      expect(upload.album, 'Trips');
+      final image = upload.part('image');
+      final thumb = upload.part('thumbnail');
+      // A 12-character hashed name shared by image and thumbnail.
+      expect(
+        image.filename,
+        matches(RegExp(r'^[0-9a-f]{8}[0-9a-z]{4}\.epdgz$')),
+      );
+      expect(thumb.filename, image.filename.replaceAll('.epdgz', '.jpg'));
+      expect(img.decodeJpg(thumb.bytes)!.width, 40);
+      expect(find.text('Image uploaded'), findsWidgets);
+    });
+
+    testWidgets('a refused upload stays in the editor', (tester) async {
+      frame.failures['POST /api/upload'] = 507;
+      await open(tester);
+      await tester.tap(find.byTooltip('Upload to album'));
+      await pumpUntil(
+        tester,
+        () => find.textContaining('Upload failed').evaluate().isNotEmpty,
+      );
+      expect(results, isEmpty);
+      expect(find.byType(PreviewScreen), findsOneWidget);
+    });
+  });
+}

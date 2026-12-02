@@ -12,14 +12,18 @@ import '../services/saved_devices.dart';
 import 'provisioning_screen.dart';
 
 class DevicesScreen extends StatefulWidget {
-  const DevicesScreen({super.key});
+  const DevicesScreen({super.key, this.createDiscovery});
+
+  /// Makes the mDNS discovery this screen runs. Tests swap in a fake.
+  final DeviceDiscovery Function()? createDiscovery;
 
   @override
   State<DevicesScreen> createState() => _DevicesScreenState();
 }
 
 class _DevicesScreenState extends State<DevicesScreen> {
-  final _discovery = DeviceDiscovery();
+  late final DeviceDiscovery _discovery =
+      widget.createDiscovery?.call() ?? DeviceDiscovery();
   List<Device> _discoveredDevices = [];
   List<Device> _savedDevices = [];
   Set<String> _onlineHosts = {};

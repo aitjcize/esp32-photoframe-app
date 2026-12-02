@@ -7,18 +7,25 @@ import 'screens/devices_screen.dart';
 import 'screens/gallery_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/splash_screen.dart';
+import 'services/device_discovery.dart';
 
 void main() {
   runApp(const PhotoFrameApp());
 }
 
-final _router = GoRouter(
-  initialLocation: '/',
+/// The app's routes. Tests build their own, starting past the splash screen
+/// and with a fake in place of mDNS discovery.
+GoRouter buildRouter({
+  String initialLocation = '/',
+  DeviceDiscovery Function()? createDiscovery,
+}) => GoRouter(
+  initialLocation: initialLocation,
   routes: [
     GoRoute(path: '/', builder: (context, state) => const SplashScreen()),
     GoRoute(
       path: '/devices',
-      builder: (context, state) => const DevicesScreen(),
+      builder: (context, state) =>
+          DevicesScreen(createDiscovery: createDiscovery),
     ),
     GoRoute(
       path: '/gallery',
@@ -31,8 +38,13 @@ final _router = GoRouter(
   ],
 );
 
+final _router = buildRouter();
+
 class PhotoFrameApp extends StatelessWidget {
-  const PhotoFrameApp({super.key});
+  const PhotoFrameApp({super.key, this.router});
+
+  /// Routes to use instead of the app's own; see [buildRouter].
+  final GoRouter? router;
 
   @override
   Widget build(BuildContext context) {
@@ -51,7 +63,7 @@ class PhotoFrameApp extends StatelessWidget {
           ),
           useMaterial3: true,
         ),
-        routerConfig: _router,
+        routerConfig: router ?? _router,
       ),
     );
   }

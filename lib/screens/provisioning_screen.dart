@@ -16,7 +16,11 @@ import 'wifi_qr_scan_screen.dart';
 /// iOS: Ask user to join from the frame's QR with the Camera app → detect
 ///   connection → configure
 class ProvisioningScreen extends StatefulWidget {
-  const ProvisioningScreen({super.key});
+  const ProvisioningScreen({super.key, @visibleForTesting this.isIOS});
+
+  /// Runs the iOS (true) or Android (false) flow regardless of the platform
+  /// the test runs on. Null follows the platform.
+  final bool? isIOS;
 
   @override
   State<ProvisioningScreen> createState() => _ProvisioningScreenState();
@@ -56,7 +60,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   final _staticGatewayController = TextEditingController();
   final _dnsServerController = TextEditingController();
 
-  bool get _isIOS => Platform.isIOS;
+  bool get _isIOS => widget.isIOS ?? Platform.isIOS;
 
   @override
   void initState() {

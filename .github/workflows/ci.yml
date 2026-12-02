@@ -18,7 +18,38 @@ jobs:
 
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
-      - run: flutter test
+
+      # Unit and widget tests, plus the end-to-end flows of
+      # integration_test/flows.dart run headless (test/integration_flows_test.dart)
+      # against a fake frame on a loopback socket. The same flows run on a
+      # device with `make integration-test DEVICE=<id> CLEAR_APP_DATA=1`;
+      # there is no device on this runner.
+      - run: flutter test --coverage
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          [ -f coverage/lcov.info ] || exit 0
+          awk -F'[:,]' '
+            /^SF:/ { f = $2 }
+            /^LF:/ { lf[f] = $2 }
+            /^LH:/ { lh[f] = $2 }
+            END {
+              print "| File | Lines | Covered |"
+              print "|---|---:|---:|"
+              for (f in lf) {
+                t += lf[f]; h += lh[f]
+                printf "| %s | %d/%d | %.1f%% |\n", f, lh[f], lf[f], 100 * lh[f] / lf[f]
+              }
+              printf "| **Total** | %d/%d | **%.1f%%** |\n", h, t, 100 * h / t
+            }' coverage/lcov.info | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: coverage-lcov
+          path: coverage/lcov.info
+          if-no-files-found: ignore
 
   build-android:
     runs-on: ubuntu-latest
