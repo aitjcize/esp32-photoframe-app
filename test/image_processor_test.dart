@@ -265,6 +265,18 @@ void main() {
         expect(findClosestColor(0, 0, 0, method, palette, lab), 0);
       }
     });
+
+    test('picks gray level 4 on a 16-level ramp', () {
+      final ramp = grayscale16.theoretical.toArray();
+      final rampLab = [
+        for (final c in ramp)
+          rgbToLab(c[0].toDouble(), c[1].toDouble(), c[2].toDouble()),
+      ];
+      final v = ramp[4][0].toDouble();
+      for (final method in ColorMethod.values) {
+        expect(findClosestColor(v, v, v, method, ramp, rampLab), 4);
+      }
+    });
   });
 
   group('error diffusion', () {

@@ -259,6 +259,12 @@ void applyScurveTonemap(
 // Color matching
 // ============================================================
 
+/// The slot a match must skip: a color palette array ([Palette.toArray]) has
+/// 7 slots with slot 4 reserved, while every level of a gray ramp (2, 4, 6 or
+/// 16 levels, [Palette.grays]) is real. -1 when no slot is reserved.
+int _reservedSlot(List<List<int>> paletteArray) =>
+    paletteArray.length == 7 ? 4 : -1;
+
 int _findClosestRGB(
   double r,
   double g,
@@ -267,9 +273,10 @@ int _findClosestRGB(
 ) {
   var minDist = double.infinity;
   var closest = 1;
+  final reserved = _reservedSlot(paletteArray);
 
   for (var i = 0; i < paletteArray.length; i++) {
-    if (i == 4) continue; // skip reserved
+    if (i == reserved) continue;
     final pr = paletteArray[i][0];
     final pg = paletteArray[i][1];
     final pb = paletteArray[i][2];
@@ -295,9 +302,10 @@ int _findClosestLAB(
   var minDist = double.infinity;
   var closest = 1;
   final inputLab = rgbToLab(r, g, b);
+  final reserved = _reservedSlot(paletteArray);
 
   for (var i = 0; i < paletteArray.length; i++) {
-    if (i == 4) continue;
+    if (i == reserved) continue;
     final dist = deltaE(inputLab, paletteLab[i]);
     if (dist < minDist) {
       minDist = dist;
