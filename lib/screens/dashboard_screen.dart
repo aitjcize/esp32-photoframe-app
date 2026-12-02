@@ -186,7 +186,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       const Divider(),
                       _InfoRow(
                         'Battery',
-                        '${battery.level}% (${battery.voltage.toStringAsFixed(2)}V)'
+                        '${battery.level}% (${(battery.voltage / 1000).toStringAsFixed(2)}V)'
                             '${battery.charging ? ' - Charging' : ''}',
                       ),
                     ],

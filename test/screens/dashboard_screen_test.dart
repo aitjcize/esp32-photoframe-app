@@ -50,7 +50,8 @@ void main() {
     expect(row(tester, 'Firmware'), 'v2.21.0');
     expect(row(tester, 'Display'), '800 x 480');
     expect(row(tester, 'Storage'), '1024 / 4096 KB');
-    expect(row(tester, 'Battery'), startsWith('80%'));
+    // The frame reports millivolts.
+    expect(row(tester, 'Battery'), '80% (3.90V)');
     expect(find.text('Currently displaying'), findsOneWidget);
     // The current image is fetched with the frame's credentials.
     expect(imageLoads.loads.single.$1, contains('filepath=Default%2Fa.epdgz'));
