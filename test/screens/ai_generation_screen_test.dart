@@ -197,6 +197,11 @@ void main() {
       http.Response('{"data":[{}]}', 200),
       'No image data in response',
     ),
+    (
+      'a reply with no images',
+      http.Response('{"data":[]}', 200),
+      'No image data in response',
+    ),
   ]) {
     testWidgets('OpenAI: $name is reported', (tester) async {
       apis.openai = (_) => reply;
@@ -271,6 +276,11 @@ void main() {
         '{"candidates":[{"content":{"parts":[{"text":"refused"}]}}]}',
         200,
       ),
+      'No image data in Gemini response',
+    ),
+    (
+      'a reply with no candidates',
+      http.Response('{"candidates":[]}', 200),
       'No image data in Gemini response',
     ),
   ]) {

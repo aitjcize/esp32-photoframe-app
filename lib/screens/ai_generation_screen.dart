@@ -150,12 +150,13 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
     }
 
     final data = jsonDecode(response.body);
-    final b64 = data['data']?[0]?['b64_json'] as String?;
+    final image = (data['data'] as List?)?.firstOrNull as Map?;
+    final b64 = image?['b64_json'] as String?;
     if (b64 != null) {
       return base64Decode(b64);
     }
 
-    final url = data['data']?[0]?['url'] as String?;
+    final url = image?['url'] as String?;
     if (url != null) {
       final imgResponse = await http.get(Uri.parse(url));
       if (imgResponse.statusCode == 200) return imgResponse.bodyBytes;
@@ -220,8 +221,8 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
     // The image is not necessarily the first part: text or thought parts can
     // come before it
     final data = jsonDecode(response.body);
-    final parts =
-        (data['candidates']?[0]?['content']?['parts'] as List?) ?? const [];
+    final candidate = (data['candidates'] as List?)?.firstOrNull as Map?;
+    final parts = (candidate?['content']?['parts'] as List?) ?? const [];
     final b64 =
         parts
                 .map((p) => (p as Map?)?['inlineData']?['data'])
