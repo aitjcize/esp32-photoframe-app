@@ -19,7 +19,7 @@ class Palette {
   final PaletteColor blue;
   final PaletteColor green;
 
-  /// Grayscale (GC16) palettes carry an ordered gray ramp ([r,g,b] per level)
+  /// Grayscale palettes carry an ordered gray ramp ([r,g,b] per level)
   /// here; null for color palettes. When set it drives dithering + packing.
   final List<List<int>>? grays;
 
@@ -157,33 +157,59 @@ List<List<int>> _buildCalibratedGrayRamp(
   return grays;
 }
 
-const _grayscaleTheoretical = Palette(
-  black: PaletteColor(0, 0, 0),
-  white: PaletteColor(255, 255, 255),
+Palette _grayscaleTheoretical(List<List<int>> grays) => Palette(
+  black: const PaletteColor(0, 0, 0),
+  white: const PaletteColor(255, 255, 255),
   // Color entries are unused on a grayscale panel; set to mid-gray.
-  yellow: PaletteColor(128, 128, 128),
-  red: PaletteColor(128, 128, 128),
-  blue: PaletteColor(128, 128, 128),
-  green: PaletteColor(128, 128, 128),
-  grays: _gray16Ramp,
+  yellow: const PaletteColor(128, 128, 128),
+  red: const PaletteColor(128, 128, 128),
+  blue: const PaletteColor(128, 128, 128),
+  green: const PaletteColor(128, 128, 128),
+  grays: grays,
 );
 
-/// Build a 16-level grayscale (GC16) palette from two measured luminance
-/// endpoints. The perceived ramp is *derived* (L* interpolation -> sRGB), so
-/// only the two endpoints need to be measured/transported — a device reports
-/// its Y_black / Y_white and everyone (CLI, webapp, app) derives the same ramp.
+/// The device output ramp of [levels] levels, evenly spaced over 0..255.
+List<List<int>> _grayRamp(int levels) {
+  if (levels == 16) return _gray16Ramp;
+  return [
+    for (var i = 0; i < levels; i++)
+      List.filled(3, (i * 255 / (levels - 1)).round()),
+  ];
+}
+
+/// Build a grayscale palette of [levels] levels from two measured luminance
+/// endpoints: 16 for a GC16 panel, 4 for a 4-gray one ("gc4", reTerminal
+/// E1001). The perceived ramp is *derived* (L* interpolation -> sRGB), so only
+/// the two endpoints need to be measured/transported — a device reports its
+/// Y_black / Y_white and everyone (CLI, webapp, app) derives the same ramp.
+/// Mirrors makeGrayscale() in epaper-image-convert.
 ///
-/// theoretical = the device output ramp (0..255, level i -> nibble i).
+/// theoretical = the device output ramp (0..255; on a 16-level panel level i is
+/// nibble i, on a 4-level one the levels are nibbles 0, 5, 10, 15).
 /// perceived   = the panel's compressed luminance (drives dithering + dynamic-
 /// range compression); the black/white aliases keep the background + CDR code
 /// (which reads palette.black/white) working.
-PalettePair makeGrayscale16({double? blackY, double? whiteY, double? gamma}) {
+PalettePair makeGrayscale({
+  int levels = 16,
+  double? blackY,
+  double? whiteY,
+  double? gamma,
+}) {
+  // A level must land on a 4-bit gray value (createEpdgz packs
+  // round(v / 255 * 15)), so the ramp has to divide 0..15 evenly
+  if (levels < 2 || 15 % (levels - 1) != 0) {
+    throw ArgumentError.value(
+      levels,
+      'levels',
+      'Unsupported number of gray levels',
+    );
+  }
   // Each endpoint defaults independently, so a device that reports only some of
   // them (e.g. gamma without the Y endpoints) still has the rest filled in.
   final perceivedGrays = _buildCalibratedGrayRamp(
     _lstarFromY(blackY ?? _grayBlackY),
     _lstarFromY(whiteY ?? _grayWhiteY),
-    16,
+    levels,
     gamma ?? _grayGamma,
   );
   final first = perceivedGrays.first;
@@ -197,13 +223,20 @@ PalettePair makeGrayscale16({double? blackY, double? whiteY, double? gamma}) {
     green: const PaletteColor(128, 128, 128),
     grays: perceivedGrays,
   );
-  return PalettePair(theoretical: _grayscaleTheoretical, perceived: perceived);
+  return PalettePair(
+    theoretical: _grayscaleTheoretical(_grayRamp(levels)),
+    perceived: perceived,
+  );
 }
 
+/// A 16-level grayscale (GC16) palette: [makeGrayscale] with 16 levels.
+PalettePair makeGrayscale16({double? blackY, double? whiteY, double? gamma}) =>
+    makeGrayscale(levels: 16, blackY: blackY, whiteY: whiteY, gamma: gamma);
+
 /// Grayscale (GC16 / IT8951) — 16-level gray ramp with a calibrated (default
-/// endpoint) perceived ramp. Use [makeGrayscale16] with a device's measured
+/// endpoint) perceived ramp. Use [makeGrayscale] with a device's measured
 /// endpoints for a panel-accurate preview.
 final grayscale16 = makeGrayscale16();
 
-/// True if [pair] is a grayscale (GC16) palette.
+/// True if [pair] is a grayscale palette.
 bool isGrayscalePalette(PalettePair pair) => pair.theoretical.grays != null;

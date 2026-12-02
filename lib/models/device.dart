@@ -57,8 +57,9 @@ class SystemInfo {
   final int storageTotal;
   final int storageUsed;
 
-  /// Display color model: "gc16" (16-level grayscale), "spectra6" (6-color), or
-  /// "" for legacy firmware (treated as color).
+  /// Display color model: "gc16" (16-level grayscale), "gc4" (4-level
+  /// grayscale), "spectra6" (6-color), or "" for legacy firmware (treated as
+  /// color).
   final String displayType;
 
   const SystemInfo({
@@ -76,8 +77,12 @@ class SystemInfo {
   double get storageUsedPercent =>
       storageTotal > 0 ? storageUsed / storageTotal : 0;
 
-  /// True for grayscale (GC16 and any future gc*) panels.
+  /// True for grayscale (GC16, 4-gray) panels.
   bool get isGrayscale => displayType.startsWith('gc');
+
+  /// Number of gray levels a grayscale panel shows: 4 on a "gc4" panel, 16
+  /// otherwise.
+  int get grayLevels => displayType == 'gc4' ? 4 : 16;
 
   factory SystemInfo.fromJson(Map<String, dynamic> json) {
     return SystemInfo(

@@ -344,20 +344,22 @@ class _PreviewScreenState extends State<PreviewScreen> {
     }
   }
 
-  /// True when the target device is a grayscale (GC16) panel.
+  /// True when the target device is a grayscale panel.
   bool get _isGrayscale =>
       context.read<DeviceProvider>().systemInfo?.isGrayscale ?? false;
 
-  /// Palette to process with: the 16-level gray ramp for grayscale panels,
+  /// Palette to process with: the panel's gray ramp (16 levels, or 4 on a
+  /// 4-gray panel) for grayscale panels,
   /// otherwise the default 6-color Spectra palette. For grayscale panels the
   /// perceived ramp is calibrated to the device's measured luminance endpoints
   /// (falling back to the package defaults when the device doesn't report them).
   PalettePair get _palette {
     if (!_isGrayscale) return defaultPalette;
     final provider = context.read<DeviceProvider>();
-    // makeGrayscale16 defaults each endpoint independently, so any subset the
+    // makeGrayscale defaults each endpoint independently, so any subset the
     // device reports is honored and the rest fall back to the package defaults.
-    return makeGrayscale16(
+    return makeGrayscale(
+      levels: provider.systemInfo?.grayLevels ?? 16,
       blackY: provider.grayBlackY,
       whiteY: provider.grayWhiteY,
       gamma: provider.grayGamma,
