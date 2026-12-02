@@ -538,7 +538,8 @@ Uint8List createEpdgz(PixelBuffer buf, {bool grayscale = false}) {
   final height = buf.height;
   final data = buf.data;
 
-  final rawBuffer = Uint8List((width * height + 1) ~/ 2);
+  // Each row starts on a new byte (as the firmware reads it).
+  final rawBuffer = Uint8List(height * ((width + 1) ~/ 2));
   var byteIdx = 0;
   final padIndex = grayscale ? 15 : 1; // white padding
 

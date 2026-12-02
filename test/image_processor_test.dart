@@ -493,6 +493,11 @@ void main() {
       expect(nibbles(createEpdgz(buf, grayscale: true)), [0, 0, 0, 15]);
     });
 
+    test('pads every row of an odd-width image', () {
+      final buf = solid(3, 2, 0, 255, 0);
+      expect(gzip.decode(createEpdgz(buf)), [0x66, 0x61, 0x66, 0x61]);
+    });
+
     test('grayscale packs the gray level', () {
       final buf = PixelBuffer(
         Uint8List.fromList([0, 0, 0, 255, 85, 85, 85, 255]),
