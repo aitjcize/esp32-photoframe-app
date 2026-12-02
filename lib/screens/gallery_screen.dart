@@ -633,14 +633,22 @@ class _GalleryScreenState extends State<GalleryScreen> {
                           ),
                       itemCount: _images.length,
                       itemBuilder: (context, index) {
+                        // Leaving disconnects first, and the grid can still
+                        // rebuild on its way off screen.
+                        final client = provider.apiClient;
+                        if (client == null) {
+                          return Container(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.surfaceContainerHighest,
+                          );
+                        }
                         final image = _images[index];
                         final thumbPath = image.thumbnail != null
                             ? '${image.album}/${image.thumbnail}'
                             : image.filepath;
-                        final imageUrl = provider.apiClient!.getImageUrl(
-                          thumbPath,
-                        );
-                        final imageHeaders = provider.apiClient!.imageHeaders;
+                        final imageUrl = client.getImageUrl(thumbPath);
+                        final imageHeaders = client.imageHeaders;
                         final isSelected = _selectedImages.contains(
                           image.filepath,
                         );

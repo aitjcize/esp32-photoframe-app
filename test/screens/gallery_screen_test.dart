@@ -16,12 +16,6 @@ import '../support/fake_frame.dart';
 import '../support/fake_image_picker.dart';
 import '../support/harness.dart';
 
-// Skipped below (`skip: true`): a GalleryScreen bug, left for a production
-// fix. Leaving disconnects first, and the grid rebuilds (still on screen while
-// the route changes) with `provider.apiClient!` now null, throwing in its
-// itemBuilder (gallery_screen.dart, `provider.apiClient!.getImageUrl`).
-// Unskip once the grid tolerates a null client.
-
 void main() {
   late FakeFrame frame;
 
@@ -341,7 +335,7 @@ void main() {
       await tapAndSettle(tester, find.byIcon(Icons.arrow_back));
       expect(provider.device, isNull);
       expect(find.text(routeMarker('/devices')), findsOneWidget);
-    }, skip: true);
+    });
 
     testWidgets('the Settings tab opens settings', (tester) async {
       await open(tester);
@@ -360,7 +354,7 @@ void main() {
       expect(find.text(routeMarker('/devices')), findsOneWidget);
       expect(find.text('Device went offline'), findsOneWidget);
       expect(provider.device, isNull);
-    }, skip: true);
+    });
 
     testWidgets('a frame that wants a password says so on the way back', (
       tester,
@@ -371,7 +365,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(routeMarker('/devices')), findsOneWidget);
       expect(find.textContaining('This frame needs a password'), findsOne);
-    }, skip: true);
+    });
 
     testWidgets('a lockout stays and says how long, once', (tester) async {
       await open(tester);
