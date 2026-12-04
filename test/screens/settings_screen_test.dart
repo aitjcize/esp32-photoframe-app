@@ -155,25 +155,24 @@ void main() {
     expect(frame.patches.last, {'auto_update': true});
   });
 
-  testWidgets('firmware without auto update or mirror hides them', (
-    tester,
-  ) async {
+  testWidgets('firmware without auto update hides it', (tester) async {
     await open(tester);
     await expandAdvanced(tester);
-    expect(find.text('Mirror the picture'), findsNothing);
     expect(find.text('IP Configuration'), findsNothing);
     expect(find.text('Update firmware automatically'), findsNothing);
   });
 
   group('advanced', () {
-    testWidgets('mirroring is offered when the firmware has it', (
+    // The mirror switch is gone: the panel choice on the frame handles the
+    // ES103TC1 (#161). Older firmware that still reports the key gets no
+    // switch either.
+    testWidgets('no mirror switch, even if the firmware reports it', (
       tester,
     ) async {
       frame.config['display_mirror'] = false;
       await open(tester);
       await expandAdvanced(tester);
-      await scrollToAndTap(tester, find.text('Mirror the picture'));
-      expect(frame.patches.last, {'display_mirror': true});
+      expect(find.text('Mirror the picture'), findsNothing);
     });
 
     testWidgets('DHCP shows only the DNS server, automatic by default', (

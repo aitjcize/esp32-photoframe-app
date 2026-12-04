@@ -6,10 +6,6 @@ class DeviceConfig {
   final String wifiSsid;
   final String displayOrientation;
   final int displayRotationDeg;
-  // Mirror the picture left to right, for a panel that scans the other way
-  // from the one the board was built for (firmware #161). Null on firmware
-  // without the setting, which hides it.
-  final bool? displayMirror;
   // Install a new published firmware release on its own when the frame's
   // once-a-day update check finds one. Null on firmware without the setting,
   // which hides it.
@@ -66,7 +62,6 @@ class DeviceConfig {
     required this.wifiSsid,
     required this.displayOrientation,
     required this.displayRotationDeg,
-    this.displayMirror,
     this.autoUpdate,
     required this.timezone,
     required this.ntpServer,
@@ -102,7 +97,6 @@ class DeviceConfig {
       wifiSsid: json['wifi_ssid'] as String? ?? '',
       displayOrientation: json['display_orientation'] as String? ?? 'landscape',
       displayRotationDeg: (json['display_rotation_deg'] as num?)?.toInt() ?? 0,
-      displayMirror: json['display_mirror'] as bool?,
       autoUpdate: json['auto_update'] as bool?,
       timezone: json['timezone'] as String? ?? '',
       ntpServer: json['ntp_server'] as String? ?? '',

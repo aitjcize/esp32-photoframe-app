@@ -348,8 +348,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
   bool get _isGrayscale =>
       context.read<DeviceProvider>().systemInfo?.isGrayscale ?? false;
 
-  /// Palette to process with: the panel's gray ramp (16 levels, or 4 on a
-  /// 4-gray panel) for grayscale panels,
+  /// Palette to process with: the panel's gray ramp (16 levels, 4 on a 4-gray
+  /// panel, 2 on a black and white one) for grayscale panels,
   /// otherwise the default 6-color Spectra palette. For grayscale panels the
   /// perceived ramp is calibrated to the device's measured luminance endpoints
   /// (falling back to the package defaults when the device doesn't report them).
