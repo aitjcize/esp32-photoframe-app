@@ -1,0 +1,13 @@
+ESP Frame is the companion app for <a href="https://github.com/aitjcize/esp32-photoframe">esp32-photoframe</a>, open-source firmware for ESP32 e-paper photo frames.
+
+<b>Features</b>
+<ul>
+<li><b>Device discovery:</b> finds the frames on your network over mDNS.</li>
+<li><b>Gallery:</b> browse albums, upload photos and delete them in batches.</li>
+<li><b>Image processing:</b> dithering, tone mapping and exposure and saturation adjustments, with a live preview of how the photo will look on the panel.</li>
+<li><b>AI image generation:</b> create images with OpenAI or Google Gemini, using the API key set on your frame.</li>
+<li><b>Device settings:</b> Wi-Fi, orientation, rotation, sleep schedule and firmware updates.</li>
+<li><b>Wi-Fi setup:</b> set up a new frame by scanning the QR code on its screen.</li>
+</ul>
+
+The app talks to your frames directly on your local network. Only AI image generation contacts outside services (OpenAI or Google), and only when you use it.

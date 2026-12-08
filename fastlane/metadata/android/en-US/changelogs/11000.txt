@@ -1,0 +1,2 @@
+- The app is now MIT licensed.
+- The Wi-Fi setup QR scanner uses zxing-cpp instead of Google's ML Kit, so the app has no Google dependencies.
