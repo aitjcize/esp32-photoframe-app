@@ -54,3 +54,7 @@ calling `flutter test integration_test` directly) they are skipped.
 ## Privacy Policy
 
 <https://aitjcize.github.io/esp32-photoframe-app/privacy-policy.html>
+
+## License
+
+MIT. See [LICENSE](LICENSE).
