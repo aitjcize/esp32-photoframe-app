@@ -51,6 +51,18 @@ They clear the app's saved frames and passwords on that device first, so
 without `CLEAR_APP_DATA=1` (or `--dart-define=E2E_CLEAR_APP_DATA=true` when
 calling `flutter test integration_test` directly) they are skipped.
 
+## Releasing
+
+The version is committed in `pubspec.yaml`, so F-Droid can read it from the
+tag. For version X.Y.Z:
+
+```bash
+scripts/version.sh set X.Y.Z   # writes version: X.Y.Z+CODE, CODE = X*10000 + Y*100 + Z
+# add fastlane/metadata/android/en-US/changelogs/CODE.txt (shown on F-Droid)
+git commit -am "release: vX.Y.Z" && git tag vX.Y.Z
+git push origin main vX.Y.Z    # the release workflow checks the tag matches
+```
+
 ## Privacy Policy
 
 <https://aitjcize.github.io/esp32-photoframe-app/privacy-policy.html>

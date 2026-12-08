@@ -17,9 +17,8 @@ flutter precache --ios
 
 echo "=== Patching pubspec.yaml version from Xcode Cloud env ==="
 cd "$CI_PRIMARY_REPOSITORY_PATH"
-# pubspec.yaml on main holds a 0.0.0-dev placeholder; real version
-# comes from the git tag that triggered this build, with Xcode Cloud's
-# monotonic CI_BUILD_NUMBER as the build number.
+# The version comes from the git tag that triggered this build, with Xcode
+# Cloud's monotonic CI_BUILD_NUMBER as the build number.
 if [ -n "$CI_TAG" ] && [ -n "$CI_BUILD_NUMBER" ]; then
   BUILD_NAME="${CI_TAG#v}"
   echo "Setting version to ${BUILD_NAME}+${CI_BUILD_NUMBER}"

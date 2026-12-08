@@ -16,9 +16,8 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-# Placeholder. Real version is derived from the git tag at build time —
-# CI passes --build-name and --build-number to flutter build. Tag a commit
-# vX.Y.Z and push to trigger the release workflow.
+# Written by `scripts/version.sh set X.Y.Z` in a release commit, which is then
+# tagged vX.Y.Z; the release workflow checks the two match.
 version: 0.0.0-dev+0
 
 environment:

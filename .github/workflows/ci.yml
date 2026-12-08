@@ -18,6 +18,7 @@ jobs:
 
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
+      - run: make test-scripts
 
       # Unit and widget tests, plus the end-to-end flows of
       # integration_test/flows.dart run headless (test/integration_flows_test.dart)

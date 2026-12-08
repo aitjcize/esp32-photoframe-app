@@ -11,18 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Derive version from tag
-        id: version
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          BUILD_NAME="${TAG#v}"
-          echo "build_name=$BUILD_NAME" >> "$GITHUB_OUTPUT"
-          echo "Building $BUILD_NAME+${GITHUB_RUN_NUMBER} from tag $TAG"
-
-      - name: Patch pubspec.yaml version
-        run: |
-          sed -i -E "s/^version: .*/version: ${{ steps.version.outputs.build_name }}+${{ github.run_number }}/" pubspec.yaml
-          grep '^version:' pubspec.yaml
+      - name: Check pubspec.yaml holds the tag's version
+        run: scripts/version.sh check "${GITHUB_REF_NAME}"
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -46,14 +36,8 @@ jobs:
           EOF
 
       - run: flutter pub get
-      - run: |
-          flutter build apk --release \
-            --build-name=${{ steps.version.outputs.build_name }} \
-            --build-number=${{ github.run_number }}
-      - run: |
-          flutter build appbundle --release \
-            --build-name=${{ steps.version.outputs.build_name }} \
-            --build-number=${{ github.run_number }}
+      - run: flutter build apk --release
+      - run: flutter build appbundle --release
 
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

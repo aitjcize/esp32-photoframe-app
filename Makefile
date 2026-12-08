@@ -1,4 +1,4 @@
-.PHONY: format format-check install-hooks test coverage integration-test
+.PHONY: format format-check install-hooks test test-scripts coverage integration-test
 
 # Format Dart sources.
 format:
@@ -12,7 +12,12 @@ format-check:
 test:
 	flutter test
 
-# The same, with line coverage in coverage/lcov.info and a summary printed.
+# The release scripts (scripts/version.sh).
+test-scripts:
+	shellcheck scripts/*.sh
+	sh scripts/version_test.sh
+
+# The same as test, with line coverage in coverage/lcov.info and a summary printed.
 coverage:
 	flutter test --coverage
 	@awk -F'[:,]' '/^SF:/{f=$$2} /^LF:/{t+=$$2} /^LH:/{h+=$$2} END{printf "Line coverage: %d/%d = %.1f%%\n", h, t, 100*h/t}' coverage/lcov.info

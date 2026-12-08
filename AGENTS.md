@@ -12,4 +12,5 @@
 - `make test`: Flutter unit and widget tests.
 - `make coverage`: coverage.
 - `make integration-test`: the integration flows in `integration_test/`.
+- `make test-scripts`: the release scripts in `scripts/` (shellcheck and their tests).
 - `make format-check`: dart format.
