@@ -76,7 +76,11 @@ void main() {
     resetStorage();
     ap = FakeSetupAp();
     wifi = FakePhoneWifi();
+    // scan() answers the scan screen; the camera view would never settle.
+    WifiQrScanScreen.testScanner = (_) => const SizedBox();
   });
+
+  tearDown(() => WifiQrScanScreen.testScanner = null);
 
   /// Runs [body] with the screen open and every top-level http call going
   /// to the setup hotspot [ap].

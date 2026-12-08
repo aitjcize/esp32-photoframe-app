@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:flutter_zxing/scanner.dart';
 
 import '../services/wifi_qr.dart';
 
@@ -9,6 +9,10 @@ import '../services/wifi_qr.dart';
 class WifiQrScanScreen extends StatefulWidget {
   final String hotspotName;
 
+  /// Replaces the camera view, which never settles in a widget test.
+  @visibleForTesting
+  static Widget Function(ValueChanged<BarcodeCapture> onDetect)? testScanner;
+
   const WifiQrScanScreen({super.key, required this.hotspotName});
 
   @override
@@ -16,7 +20,7 @@ class WifiQrScanScreen extends StatefulWidget {
 }
 
 class _WifiQrScanScreenState extends State<WifiQrScanScreen> {
-  final _controller = MobileScannerController(formats: [BarcodeFormat.qrCode]);
+  final _controller = ScannerController(formats: {BarcodeFormat.qrCode});
   bool _done = false;
 
   @override
@@ -28,7 +32,7 @@ class _WifiQrScanScreenState extends State<WifiQrScanScreen> {
   void _onDetect(BarcodeCapture capture) {
     if (_done) return;
     for (final barcode in capture.barcodes) {
-      final qr = parseWifiQr(barcode.rawValue ?? '');
+      final qr = parseWifiQr(barcode.text);
       if (qr != null) {
         _done = true;
         Navigator.of(context).pop(qr);
@@ -52,7 +56,9 @@ class _WifiQrScanScreenState extends State<WifiQrScanScreen> {
             ),
           ),
           Expanded(
-            child: MobileScanner(controller: _controller, onDetect: _onDetect),
+            child:
+                WifiQrScanScreen.testScanner?.call(_onDetect) ??
+                BarcodeScanner(controller: _controller, onDetect: _onDetect),
           ),
         ],
       ),
