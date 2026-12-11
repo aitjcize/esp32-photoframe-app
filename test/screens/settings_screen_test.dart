@@ -100,19 +100,19 @@ void main() {
   group('standalone hotspot (esp32-photoframe #90)', () {
     testWidgets('older firmware offers no switch', (tester) async {
       await open(tester);
-      expect(find.text('Standalone hotspot'), findsNothing);
+      expect(find.text('Hotspot'), findsNothing);
     });
 
     testWidgets('a frame on WiFi switches once confirmed, then the app '
         'goes back to the device list', (tester) async {
       frame.config['wifi_mode'] = 'sta';
       await open(tester);
-      await tapTile(tester, 'Standalone hotspot');
+      await tapTile(tester, 'Hotspot');
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(frame.requestsTo('POST', '/api/wifi/mode'), isEmpty);
 
-      await tapTile(tester, 'Standalone hotspot');
+      await tapTile(tester, 'Hotspot');
       await tester.tap(find.text('Switch'));
       await tester.pumpAndSettle();
       expect(
@@ -163,7 +163,7 @@ void main() {
       frame.config['wifi_mode'] = 'hotspot';
       frame.joinable[' Cafe '] = '';
       await open(tester);
-      await tapTile(tester, 'WiFi: Standalone hotspot');
+      await tapTile(tester, 'WiFi: Hotspot');
       await tester.enterText(
         find.widgetWithText(TextField, 'HomeNet'),
         ' Cafe ',
@@ -181,7 +181,7 @@ void main() {
         'go', (tester) async {
       frame.config['wifi_mode'] = 'hotspot';
       await open(tester);
-      await tapTile(tester, 'WiFi: Standalone hotspot');
+      await tapTile(tester, 'WiFi: Hotspot');
       ApiClient.wifiModeTimeout = const Duration(seconds: 1);
       addTearDown(
         () => ApiClient.wifiModeTimeout = const Duration(seconds: 45),
@@ -202,7 +202,7 @@ void main() {
       frame.config['wifi_mode'] = 'hotspot';
       await open(tester);
       expect(find.text('WiFi SSID'), findsNothing);
-      await tapTile(tester, 'WiFi: Standalone hotspot');
+      await tapTile(tester, 'WiFi: Hotspot');
       expect(find.widgetWithText(TextField, 'HomeNet'), findsOneWidget);
       expect(find.text('Leave empty to use the saved password'), findsOne);
       // The frame's scan, in the menu
@@ -227,7 +227,7 @@ void main() {
     ) async {
       frame.config['wifi_mode'] = 'hotspot';
       await open(tester);
-      await tapTile(tester, 'WiFi: Standalone hotspot');
+      await tapTile(tester, 'WiFi: Hotspot');
       final held = Completer<void>();
       frame.gate = held.future;
       await tester.tap(find.widgetWithText(FilledButton, 'Switch'));
@@ -244,7 +244,7 @@ void main() {
         'the frame\'s reason', (tester) async {
       frame.config['wifi_mode'] = 'hotspot';
       await open(tester);
-      await tapTile(tester, 'WiFi: Standalone hotspot');
+      await tapTile(tester, 'WiFi: Hotspot');
       await tester.tap(find.byType(DropdownMenu<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cafe').last);

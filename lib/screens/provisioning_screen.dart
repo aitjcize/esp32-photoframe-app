@@ -436,7 +436,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     setState(() {
       _step = _ProvisionStep.done;
       _statusMessage =
-          'This frame is already set up as a standalone hotspot.\n\n'
+          'This frame is already in hotspot mode.\n\n'
           'It was added to your device list: open it there.';
     });
     return true;
@@ -562,7 +562,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       setState(() {
         _step = _ProvisionStep.done;
         _statusMessage =
-            'Standalone hotspot set!\n\n'
+            'Hotspot mode set!\n\n'
             'The frame restarts and keeps its hotspot, which it starts '
             'whenever its button wakes it. '
             '${_isIOS ? 'Your phone knows its hotspot: join it from your WiFi settings, then open the frame from your device list.' : 'Open the frame from your device list and the app joins its hotspot.'}'
@@ -684,7 +684,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
               SegmentedButton<bool>(
                 segments: const [
                   ButtonSegment(value: false, label: Text('Home WiFi')),
-                  ButtonSegment(value: true, label: Text('Standalone hotspot')),
+                  ButtonSegment(value: true, label: Text('Hotspot')),
                 ],
                 selected: {_hotspotMode},
                 onSelectionChanged: (s) =>
@@ -710,7 +710,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
               FilledButton.icon(
                 onPressed: _useHotspot,
                 icon: const Icon(Icons.wifi_tethering),
-                label: const Text('Use Standalone Hotspot'),
+                label: const Text('Use Hotspot'),
               ),
             ] else ...[
               Text(

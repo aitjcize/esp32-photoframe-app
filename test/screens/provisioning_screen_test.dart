@@ -328,7 +328,7 @@ void main() {
         );
         await wait(tester);
 
-        await tester.tap(find.text('Standalone hotspot'));
+        await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
         expect(find.text('HomeNet'), findsNothing);
         expect(find.widgetWithText(TextField, 'WiFi Password'), findsNothing);
@@ -336,11 +336,11 @@ void main() {
           find.widgetWithText(TextField, 'Device Name'),
           'Booth',
         );
-        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await scrollToAndTap(tester, find.text('Use Hotspot'));
         await tester.pumpAndSettle();
 
         expect(ap.saves.single, {'mode': 'hotspot', 'deviceName': 'Booth'});
-        expect(find.textContaining('Standalone hotspot set!'), findsOneWidget);
+        expect(find.textContaining('Hotspot mode set!'), findsOneWidget);
         // Android joined only for setup: the hotspot is saved, with the QR's
         // password, since no later wake shows the QR
         final save = wifi.saveCalls.single;
@@ -387,9 +387,9 @@ void main() {
           const WifiQr(ssid: 'PhotoFrame - 1A2B', password: 'p', type: 'WPA'),
         );
         await wait(tester);
-        await tester.tap(find.text('Standalone hotspot'));
+        await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await scrollToAndTap(tester, find.text('Use Hotspot'));
         await tester.pumpAndSettle();
 
         expect(
@@ -418,10 +418,7 @@ void main() {
         await wait(tester);
 
         // Not set up again: it serves its web UI, which has no /save
-        expect(
-          find.textContaining('already set up as a standalone hotspot'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('already in hotspot mode'), findsOneWidget);
         expect(ap.saves, isEmpty);
         final saved = (await SavedDevices.load()).single;
         expect(saved.name, 'Booth');
@@ -472,9 +469,9 @@ void main() {
           const WifiQr(ssid: 'PhotoFrame - 1A2B', password: 'p', type: 'WPA'),
         );
         await wait(tester);
-        await tester.tap(find.text('Standalone hotspot'));
+        await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await scrollToAndTap(tester, find.text('Use Hotspot'));
         await tester.pumpAndSettle();
         expect(find.textContaining('answered 400'), findsOneWidget);
         expect(await SavedDevices.load(), isEmpty);
@@ -571,10 +568,7 @@ void main() {
       ap.hotspotFrame = {'device_name': 'Booth', 'device_id': '907069115790'};
       await withScreen(tester, isIOS: true, () async {
         await joined(tester);
-        expect(
-          find.textContaining('already set up as a standalone hotspot'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('already in hotspot mode'), findsOneWidget);
         expect(
           (await SavedDevices.load()).single.hotspotSsid,
           'PhotoFrame - 15790',
@@ -615,9 +609,9 @@ void main() {
       };
       await withScreen(tester, isIOS: true, () async {
         await joined(tester);
-        await tester.tap(find.text('Standalone hotspot'));
+        await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await scrollToAndTap(tester, find.text('Use Hotspot'));
         await tester.pumpAndSettle();
         expect(
           (await SavedDevices.load()).single.hotspotSsid,
@@ -639,9 +633,9 @@ void main() {
         ap.info = {};
         ap.unreachable.clear();
         await joined(tester);
-        await tester.tap(find.text('Standalone hotspot'));
+        await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await scrollToAndTap(tester, find.text('Use Hotspot'));
         await tester.pumpAndSettle();
         expect((await SavedDevices.load()).single.hotspotSsid, '');
       });
@@ -672,9 +666,9 @@ void main() {
       ap.saveStatus = 500;
       await withScreen(tester, isIOS: true, () async {
         await joined(tester);
-        await tester.tap(find.text('Standalone hotspot'));
+        await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await scrollToAndTap(tester, find.text('Use Hotspot'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Retry'));
         await tester.pumpAndSettle();
@@ -682,18 +676,16 @@ void main() {
         // The next frame is older firmware: home WiFi only
         ap.info = null;
         await joined(tester);
-        expect(find.text('Use Standalone Hotspot'), findsNothing);
+        expect(find.text('Use Hotspot'), findsNothing);
         expect(find.text('HomeNet'), findsOneWidget);
       });
     });
 
-    testWidgets('older firmware is offered no standalone hotspot', (
-      tester,
-    ) async {
+    testWidgets('older firmware is offered no hotspot mode', (tester) async {
       ap.info = null;
       await withScreen(tester, isIOS: true, () async {
         await joined(tester);
-        expect(find.text('Standalone hotspot'), findsNothing);
+        expect(find.text('Hotspot'), findsNothing);
         expect(find.text('HomeNet'), findsOneWidget);
       });
     });
@@ -703,9 +695,9 @@ void main() {
     ) async {
       await withScreen(tester, isIOS: true, () async {
         await joined(tester);
-        await tester.tap(find.text('Standalone hotspot'));
+        await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await scrollToAndTap(tester, find.text('Use Hotspot'));
         await tester.pumpAndSettle();
         expect(ap.saves.single['mode'], 'hotspot');
         expect(

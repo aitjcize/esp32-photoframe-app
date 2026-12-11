@@ -73,7 +73,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 if (config.isHotspot)
                   ListTile(
-                    title: const Text('WiFi: Standalone hotspot'),
+                    title: const Text('WiFi: Hotspot'),
                     subtitle: const Text('Tap to put the frame on your WiFi'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => _switchToHomeWifi(context, provider),
@@ -89,7 +89,7 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   if (config.supportsWifiMode)
                     ListTile(
-                      title: const Text('Standalone hotspot'),
+                      title: const Text('Hotspot'),
                       subtitle: const Text(
                         'For a place without WiFi: the frame makes its own',
                       ),
@@ -1114,7 +1114,7 @@ class SettingsScreen extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Switch to standalone hotspot?'),
+        title: const Text('Switch to hotspot mode?'),
         content: const Text(
           'The frame leaves your WiFi and restarts as its own hotspot. Wake '
           'it with its button and join the hotspot from the QR code on its '
@@ -1147,7 +1147,7 @@ class SettingsScreen extends StatelessWidget {
         await _afterWifiModeSwitch(
           context,
           kHotspotHost,
-          'The frame is restarting as a standalone hotspot',
+          'The frame is restarting in hotspot mode',
           hotspotSsid: ssid ?? '',
           hotspotPassword: password ?? '',
         );
