@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../models/album.dart';
 import '../models/config.dart';
 import '../models/device.dart';
+import '../models/wifi_network.dart';
 
 /// The frame ignores the username; the password is the whole credential.
 const String _authUsername = 'photoframe';
@@ -98,6 +99,62 @@ class ApiClient {
   Future<void> keepAlive() async {
     final response = await _client.post(_uri('/api/keep_alive'));
     _checkResponse(response);
+  }
+
+  /// Set the frame's clock: only a frame in hotspot mode, which has no time
+  /// server, takes it (esp32-photoframe #90)
+  Future<void> setTime(DateTime time) async {
+    final response = await _client.post(
+      _uri('/api/time'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'timestamp': time.millisecondsSinceEpoch ~/ 1000}),
+    );
+    _checkResponse(response);
+  }
+
+  // --- WiFi ---
+
+  /// The networks the frame sees, strongest first
+  Future<List<WifiNetwork>> scanWifi() async {
+    final response = await _client.get(_uri('/api/wifi/scan'));
+    _checkResponse(response);
+    return (jsonDecode(response.body) as List)
+        .map((e) => WifiNetwork.fromJson(e as Map<String, dynamic>))
+        .where((n) => n.ssid.isNotEmpty)
+        .toList();
+  }
+
+  /// How long a WiFi mode switch may take to answer
+  static Duration wifiModeTimeout = const Duration(seconds: 45);
+
+  /// Switch the frame to its own hotspot ("hotspot") or to a network ("sta",
+  /// with [ssid]; no [password] keeps the saved network's). The frame joins
+  /// the network before switching, and restarts into the new mode, a hotspot
+  /// with a new password, which the result names.
+  Future<WifiModeResult> setWifiMode(
+    String mode, {
+    String? ssid,
+    String? password,
+  }) async {
+    // Bounded: the frame tries the network for up to 15 s before answering
+    final response = await _client
+        .post(
+          _uri('/api/wifi/mode'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'mode': mode,
+            if (ssid != null) 'ssid': ssid,
+            if (password != null && password.isNotEmpty) 'password': password,
+          }),
+        )
+        .timeout(wifiModeTimeout);
+    _checkResponse(response);
+    final data = jsonDecode(response.body) as Map;
+    return WifiModeResult(
+      restart: data['restart'] == true,
+      hotspotSsid: data['ssid'] as String?,
+      hotspotPassword: data['password'] as String?,
+    );
   }
 
   // --- Config ---

@@ -36,6 +36,30 @@ void main() {
       expect(a == Object(), isFalse);
     });
 
+    test('hotspot frames share an address, and their hotspot tells them '
+        'apart (esp32-photoframe #90)', () {
+      const a = Device(name: 'A', host: kHotspotHost, hotspotSsid: 'X');
+      expect(a, isNot(const Device(name: 'A', host: kHotspotHost)));
+      expect(a, const Device(name: 'B', host: kHotspotHost, hotspotSsid: 'X'));
+      expect(a.onlineKey, isNot(kHotspotHost));
+      expect(const Device(name: 'A', host: 'h').onlineKey, 'h');
+      final json = const Device(
+        name: 'A',
+        host: kHotspotHost,
+        hotspotSsid: 'X',
+        hotspotPassword: 'p',
+      ).toJson();
+      final back = Device.fromJson(json);
+      expect((back.hotspotSsid, back.hotspotPassword), ('X', 'p'));
+      expect(back.canJoinHotspot, isTrue);
+      expect(a.canJoinHotspot, isFalse); // no password known
+    });
+
+    test('a frame\'s hotspot is named from its id, as the firmware does', () {
+      expect(hotspotSsidFor('3c84271a2b3c'), 'PhotoFrame - A2B3C');
+      expect(hotspotSsidFor('short'), '');
+    });
+
     test('baseUrl includes the port', () {
       expect(
         const Device(name: 'A', host: 'h', port: 8080).baseUrl,

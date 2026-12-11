@@ -99,6 +99,18 @@ class FakeFrame {
   /// The frame's own HTTP password; empty means the API is open.
   String password;
 
+  /// What GET /api/wifi/scan reports
+  List<Map<String, dynamic>> networks = [
+    {'ssid': 'HomeNet', 'rssi': -48, 'auth': 'WPA2'},
+    {'ssid': 'Cafe', 'rssi': -70, 'auth': 'Open'},
+  ];
+
+  /// The networks POST /api/wifi/mode can join, with their passwords
+  Map<String, String> joinable = {'HomeNet': 'hunter22', 'Cafe': ''};
+
+  /// The timestamp POST /api/time last set
+  int? clockSetTo;
+
   final Map<String, dynamic> systemInfo;
   final Map<String, dynamic> config;
 
@@ -212,13 +224,51 @@ class FakeFrame {
         request.headers['authorization'] != authHeader(password)) {
       return http.Response('{"error":"authentication required"}', 401);
     }
-    if (request.url.path == '/api/time' && password.isNotEmpty) {
+    if (route == 'GET /api/time' && password.isNotEmpty) {
       return http.Response('{"error":"authentication required"}', 401);
     }
     final q = request.url.queryParameters;
     switch (route) {
       case 'GET /api/time':
         return _json({'time': 0});
+      case 'POST /api/time':
+        // Only a hotspot frame takes the client's clock (esp32-photoframe #90)
+        if (config['wifi_mode'] != 'hotspot') {
+          return http.Response('{"error":"not in hotspot mode"}', 409);
+        }
+        clockSetTo = (jsonDecode(request.body) as Map)['timestamp'] as int;
+        return _json({'status': 'success'});
+      case 'GET /api/wifi/scan':
+        return _json(networks);
+      case 'POST /api/wifi/mode':
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        final mode = body['mode'];
+        if (mode == config['wifi_mode']) {
+          return _json({'status': 'success', 'restart': false});
+        }
+        if (mode == 'sta') {
+          final ssid = body['ssid'] as String? ?? '';
+          final typed = body['password'] as String?;
+          // None typed: the saved network's, else none (wifi_mode_sta_password)
+          final password =
+              typed ?? (ssid == config['wifi_ssid'] ? joinable[ssid] : '');
+          if (joinable[ssid] == null || joinable[ssid] != password) {
+            return http.Response(
+              '{"error":"Could not join that network."}',
+              400,
+            );
+          }
+          config['wifi_ssid'] = ssid;
+        }
+        config['wifi_mode'] = mode;
+        return _json({
+          'status': 'success',
+          'restart': true,
+          if (mode == 'hotspot') ...{
+            'ssid': 'PhotoFrame - 1A2B',
+            'password': 'newpassword1',
+          },
+        });
       case 'GET /api/system-info':
         return _json(systemInfo);
       case 'GET /api/battery':
@@ -415,17 +465,22 @@ int _indexOf(Uint8List haystack, List<int> needle, int from) {
 
 /// The setup hotspot a frame serves at 192.168.4.1 before it has Wi-Fi.
 class FakeSetupAp {
-  FakeSetupAp({this.info, List<Map<String, dynamic>>? networks})
-    : networks =
-          networks ??
-          [
-            {'ssid': 'Weak', 'rssi': -80, 'authmode': 3},
-            {'ssid': 'HomeNet', 'rssi': -50, 'authmode': 3},
-            {'ssid': 'Cafe', 'rssi': -65, 'authmode': 0},
-            {'ssid': '', 'rssi': -40, 'authmode': 0},
-          ];
+  FakeSetupAp({
+    Map<String, dynamic>? info,
+    List<Map<String, dynamic>>? networks,
+  }) : info = info ?? {},
+       networks =
+           networks ??
+           [
+             {'ssid': 'Weak', 'rssi': -80, 'authmode': 3},
+             {'ssid': 'HomeNet', 'rssi': -50, 'authmode': 3},
+             {'ssid': 'Cafe', 'rssi': -65, 'authmode': 0},
+             {'ssid': '', 'rssi': -40, 'authmode': 0},
+           ];
 
-  /// /api/provision/info; null makes it 404 like older firmware.
+  /// /api/provision/info, with the wifi_mode of firmware that knows the
+  /// standalone hotspot unless it says otherwise; null makes it 404 like
+  /// older firmware.
   Map<String, dynamic>? info;
   final List<Map<String, dynamic>> networks;
 
@@ -439,6 +494,14 @@ class FakeSetupAp {
   /// Paths this AP does not answer, as if the phone were not on it.
   final Set<String> unreachable = {};
 
+  /// /api/system-info of a frame already in standalone hotspot mode, which
+  /// makes the same hotspot as setup but serves its web UI; null: in setup,
+  /// whose captive portal answers it with the setup page.
+  Map<String, dynamic>? hotspotFrame;
+
+  /// The hotspot frame asks for its API password, hiding its system info
+  bool hotspotFrameLocked = false;
+
   http.Client get client => MockClient(handle);
 
   Future<http.Response> handle(http.Request request) async {
@@ -447,14 +510,23 @@ class FakeSetupAp {
     }
     switch ('${request.method} ${request.url.path}') {
       case 'GET /api/keep_alive':
-        return http.Response('{"status":"ok"}', 200);
+        // A frame in hotspot mode serves its web UI, whose keep-alive is POST
+        return hotspotFrame == null
+            ? http.Response('{"status":"ok"}', 200)
+            : http.Response('method not allowed', 405);
       case 'GET /api/provision/info':
         final i = info;
         return i == null
             ? http.Response('not found', 404)
-            : http.Response(jsonEncode(i), 200);
+            : http.Response(jsonEncode({'wifi_mode': 'sta', ...i}), 200);
       case 'GET /api/wifi/scan':
         return http.Response(jsonEncode(networks), 200);
+      case 'GET /api/system-info':
+        final frame = hotspotFrame;
+        if (frame == null) return http.Response('<html>setup</html>', 200);
+        return hotspotFrameLocked
+            ? http.Response('{"error":"authentication required"}', 401)
+            : http.Response(jsonEncode(frame), 200);
       case 'POST /save':
         saves.add(request.bodyFields);
         return http.Response(saveReply, saveStatus);

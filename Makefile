@@ -1,4 +1,4 @@
-.PHONY: format format-check install-hooks test test-scripts coverage integration-test
+.PHONY: format format-check install-hooks test test-android test-scripts coverage integration-test
 
 # Format Dart sources.
 format:
@@ -11,6 +11,10 @@ format-check:
 # Unit, widget and headless end-to-end tests (no device needed).
 test:
 	flutter test
+
+# The Android side's unit tests (JUnit, android/app/src/test; needs JDK 17).
+test-android:
+	cd android && ./gradlew :app:testDebugUnitTest
 
 # The release scripts (scripts/version.sh).
 test-scripts:

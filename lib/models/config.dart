@@ -4,6 +4,10 @@ class DeviceConfig {
   // General
   final String deviceName;
   final String wifiSsid;
+  // "sta" (joins wifiSsid) or "hotspot" (its own network, #90). Old firmware
+  // doesn't report it; supportsWifiMode hides the switch there.
+  final String wifiMode;
+  final bool supportsWifiMode;
   final String displayOrientation;
   final int displayRotationDeg;
   // Install a new published firmware release on its own when the frame's
@@ -60,6 +64,8 @@ class DeviceConfig {
   const DeviceConfig({
     required this.deviceName,
     required this.wifiSsid,
+    this.wifiMode = 'sta',
+    this.supportsWifiMode = false,
     required this.displayOrientation,
     required this.displayRotationDeg,
     this.autoUpdate,
@@ -91,10 +97,14 @@ class DeviceConfig {
     required this.googleApiKey,
   });
 
+  bool get isHotspot => wifiMode == 'hotspot';
+
   factory DeviceConfig.fromJson(Map<String, dynamic> json) {
     return DeviceConfig(
       deviceName: json['device_name'] as String? ?? '',
       wifiSsid: json['wifi_ssid'] as String? ?? '',
+      wifiMode: json['wifi_mode'] == 'hotspot' ? 'hotspot' : 'sta',
+      supportsWifiMode: json.containsKey('wifi_mode'),
       displayOrientation: json['display_orientation'] as String? ?? 'landscape',
       displayRotationDeg: (json['display_rotation_deg'] as num?)?.toInt() ?? 0,
       autoUpdate: json['auto_update'] as bool?,

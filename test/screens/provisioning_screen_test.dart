@@ -1,9 +1,12 @@
+import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/screens/provisioning_screen.dart';
 import 'package:esp32_photoframe_app/screens/wifi_qr_scan_screen.dart';
+import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:esp32_photoframe_app/services/wifi_qr.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:esp32_photoframe_app/services/wifi_binding.dart';
 import 'package:http/http.dart' as http;
 
 import '../support/fake_frame.dart';
@@ -37,6 +40,20 @@ class FakePhoneWifi {
   bool connectResult = true;
   final List<MethodCall> iotCalls = [];
 
+  /// The app's WiFi bindings, in order (true: bound to WiFi)
+  final List<bool> bindings = [];
+
+  /// What Android answers when asked to save a network (espframe/wifi)
+  bool saveResult = true;
+
+  /// The phone's Android API level, and the network it is on
+  int sdkInt = 33;
+  String? currentSsid = 'PhotoFrame - 1A2B';
+  final List<MethodCall> saveCalls = [];
+
+  /// wifi_iot and espframe/wifi calls, in order
+  final List<String> calls = [];
+
   void install(WidgetTester tester) {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(const MethodChannel('wifi_scan'), (
@@ -52,11 +69,24 @@ class FakePhoneWifi {
       }
       return null;
     });
+    messenger.setMockMethodCallHandler(const MethodChannel('espframe/wifi'), (
+      call,
+    ) async {
+      if (call.method == 'sdkInt') return sdkInt;
+      calls.add(call.method);
+      saveCalls.add(call);
+      return saveResult;
+    });
     messenger.setMockMethodCallHandler(const MethodChannel('wifi_iot'), (
       call,
     ) async {
       iotCalls.add(call);
-      return call.method == 'connect' ? connectResult : true;
+      calls.add(call.method);
+      return switch (call.method) {
+        'connect' => connectResult,
+        'getSSID' => currentSsid,
+        _ => true,
+      };
     });
     addTearDown(() {
       messenger.setMockMethodCallHandler(
@@ -64,6 +94,10 @@ class FakePhoneWifi {
         null,
       );
       messenger.setMockMethodCallHandler(const MethodChannel('wifi_iot'), null);
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('espframe/wifi'),
+        null,
+      );
     });
   }
 }
@@ -95,7 +129,12 @@ void main() {
       await pumpPushed<Object>(
         tester,
         providerFor(FakeFrame()),
-        ProvisioningScreen(isIOS: isIOS),
+        ProvisioningScreen(
+          isIOS: isIOS,
+          wifiBinding: WifiBinding((wifiOnly) async {
+            wifi.bindings.add(wifiOnly);
+          }),
+        ),
         [],
       );
       await body();
@@ -188,7 +227,7 @@ void main() {
         final connect = wifi.iotCalls.firstWhere((c) => c.method == 'connect');
         expect((connect.arguments as Map)['ssid'], 'PhotoFrame - 1A2B');
         expect((connect.arguments as Map)['password'], 'setup123');
-        expect(wifi.iotCalls.map((c) => c.method), contains('forceWifiUsage'));
+        expect(wifi.bindings, [true]);
 
         // Networks strongest first, the hidden one left out.
         expect(find.text('Select your WiFi network'), findsNothing);
@@ -213,9 +252,232 @@ void main() {
         });
         expect(find.textContaining('configured successfully'), findsOneWidget);
         // The phone goes back to its own network.
-        final last = wifi.iotCalls.last;
-        expect(last.method, 'forceWifiUsage');
-        expect((last.arguments as Map)['useWifi'], isFalse);
+        expect(wifi.bindings, [true, false]);
+      });
+    });
+
+    testWidgets('setup closed before it joined a frame leaves the phone\'s '
+        'WiFi alone', (tester) async {
+      await withScreen(tester, isIOS: false, () async {
+        await wait(tester);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(
+          wifi.iotCalls.map((c) => c.method),
+          isNot(contains('disconnect')),
+        );
+        expect(wifi.bindings, isEmpty);
+      });
+    });
+
+    testWidgets('before Android 10, setup leaves a network the phone moved '
+        'on to', (tester) async {
+      wifi.sdkInt = 28;
+      wifi.currentSsid = 'HomeNet';
+      await withScreen(tester, isIOS: false, () async {
+        await wait(tester);
+        await tester.tap(find.text('PhotoFrame - 1A2B'));
+        await tester.pumpAndSettle();
+        await scan(
+          tester,
+          const WifiQr(ssid: 'PhotoFrame - 1A2B', password: 'p', type: 'WPA'),
+        );
+        await wait(tester);
+        Navigator.of(tester.element(find.byType(ProvisioningScreen))).pop();
+        await tester.pumpAndSettle();
+        expect(wifi.iotCalls.map((c) => c.method), contains('getSSID'));
+        expect(
+          wifi.iotCalls.map((c) => c.method),
+          isNot(contains('disconnect')),
+        );
+      });
+    });
+
+    testWidgets('setup closed while waiting on the frame takes no binding', (
+      tester,
+    ) async {
+      await withScreen(tester, isIOS: false, () async {
+        await wait(tester);
+        await tester.tap(find.text('PhotoFrame - 1A2B'));
+        await tester.pumpAndSettle();
+        await scan(
+          tester,
+          const WifiQr(ssid: 'PhotoFrame - 1A2B', password: 'p', type: 'WPA'),
+        );
+        await tester.pump(); // joined; waiting for the frame
+        Navigator.of(tester.element(find.byType(ProvisioningScreen))).pop();
+        await tester.pumpAndSettle(); // closed, before the wait ends
+        expect(find.byType(ProvisioningScreen), findsNothing);
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+        expect(wifi.bindings, isEmpty);
+        expect(wifi.iotCalls.last.method, 'disconnect');
+      });
+    });
+
+    testWidgets('standalone hotspot mode sends only the name and saves the '
+        'frame at the hotspot address (esp32-photoframe #90)', (tester) async {
+      ap.info = {'device_name': 'Kitchen'};
+      await withScreen(tester, isIOS: false, () async {
+        await wait(tester);
+        await tester.tap(find.text('PhotoFrame - 1A2B'));
+        await tester.pumpAndSettle();
+        await scan(
+          tester,
+          const WifiQr(ssid: 'PhotoFrame - 1A2B', password: 'p', type: 'WPA'),
+        );
+        await wait(tester);
+
+        await tester.tap(find.text('Standalone hotspot'));
+        await tester.pumpAndSettle();
+        expect(find.text('HomeNet'), findsNothing);
+        expect(find.widgetWithText(TextField, 'WiFi Password'), findsNothing);
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Device Name'),
+          'Booth',
+        );
+        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await tester.pumpAndSettle();
+
+        expect(ap.saves.single, {'mode': 'hotspot', 'deviceName': 'Booth'});
+        expect(find.textContaining('Standalone hotspot set!'), findsOneWidget);
+        // Android joined only for setup: the hotspot is saved, with the QR's
+        // password, since no later wake shows the QR
+        final save = wifi.saveCalls.single;
+        expect(save.method, 'saveNetwork');
+        expect(save.arguments, {'ssid': 'PhotoFrame - 1A2B', 'password': 'p'});
+        expect(
+          find.textContaining('the app joins its hotspot'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('outside the app'), findsNothing);
+        // Saved with its hotspot, which the app joins to reach it
+        final saved = await SavedDevices.load();
+        expect(saved.single.host, kHotspotHost);
+        expect(saved.single.name, 'Booth');
+        expect(saved.single.hotspotSsid, 'PhotoFrame - 1A2B');
+        expect(saved.single.hotspotPassword, 'p');
+        expect(wifi.bindings, [true, false]);
+
+        // The setup connection is dropped before the save: while joined,
+        // Android counts it as saved and skips its prompt. The phone returns
+        // to its own networks; the next bind finds the restarted hotspot.
+        expect(
+          wifi.calls.where((m) => m == 'disconnect' || m == 'saveNetwork'),
+          ['disconnect', 'saveNetwork'],
+        );
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+        expect(
+          wifi.iotCalls.where((c) => c.method == 'disconnect'),
+          hasLength(1),
+        );
+      });
+    });
+
+    testWidgets('a hotspot network the phone did not save is named, with its '
+        'password, for joining by hand', (tester) async {
+      wifi.saveResult = false;
+      await withScreen(tester, isIOS: false, () async {
+        await wait(tester);
+        await tester.tap(find.text('PhotoFrame - 1A2B'));
+        await tester.pumpAndSettle();
+        await scan(
+          tester,
+          const WifiQr(ssid: 'PhotoFrame - 1A2B', password: 'p', type: 'WPA'),
+        );
+        await wait(tester);
+        await tester.tap(find.text('Standalone hotspot'));
+        await tester.pumpAndSettle();
+        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('"PhotoFrame - 1A2B", password "p"'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('the app joins its hotspot'),
+          findsOneWidget,
+        );
+      });
+    });
+
+    testWidgets('a frame already in hotspot mode is added as it is, with '
+        'the password of the QR code it shows', (tester) async {
+      ap.hotspotFrame = {'device_name': 'Booth', 'device_id': '907069115790'};
+      wifi.hotspots = [accessPoint('PhotoFrame - 15790', -40)];
+      await withScreen(tester, isIOS: false, () async {
+        await wait(tester);
+        await tester.tap(find.text('PhotoFrame - 15790'));
+        await tester.pumpAndSettle();
+        await scan(
+          tester,
+          const WifiQr(ssid: 'PhotoFrame - 15790', password: 'p', type: 'WPA'),
+        );
+        await wait(tester);
+
+        // Not set up again: it serves its web UI, which has no /save
+        expect(
+          find.textContaining('already set up as a standalone hotspot'),
+          findsOneWidget,
+        );
+        expect(ap.saves, isEmpty);
+        final saved = (await SavedDevices.load()).single;
+        expect(saved.name, 'Booth');
+        expect(
+          (saved.host, saved.hotspotSsid, saved.hotspotPassword),
+          (kHotspotHost, 'PhotoFrame - 15790', 'p'),
+        );
+      });
+    });
+
+    testWidgets('a hotspot frame added again keeps its saved API password', (
+      tester,
+    ) async {
+      await SavedDevices.addDevice(
+        const Device(
+          name: 'Booth',
+          host: kHotspotHost,
+          password: 'api',
+          hotspotSsid: 'PhotoFrame - 1A2B',
+          hotspotPassword: 'old',
+        ),
+      );
+      // Its password hides its id from the probe
+      ap.hotspotFrame = {};
+      ap.hotspotFrameLocked = true;
+      await withScreen(tester, isIOS: false, () async {
+        await wait(tester);
+        await tester.tap(find.text('PhotoFrame - 1A2B'));
+        await tester.pumpAndSettle();
+        await scan(
+          tester,
+          const WifiQr(ssid: 'PhotoFrame - 1A2B', password: 'p', type: 'WPA'),
+        );
+        await wait(tester);
+        final saved = (await SavedDevices.load()).single;
+        expect((saved.password, saved.hotspotPassword), ('api', 'p'));
+      });
+    });
+
+    testWidgets('a hotspot setup the frame refuses says so', (tester) async {
+      ap.saveStatus = 400;
+      await withScreen(tester, isIOS: false, () async {
+        await wait(tester);
+        await tester.tap(find.text('PhotoFrame - 1A2B'));
+        await tester.pumpAndSettle();
+        await scan(
+          tester,
+          const WifiQr(ssid: 'PhotoFrame - 1A2B', password: 'p', type: 'WPA'),
+        );
+        await wait(tester);
+        await tester.tap(find.text('Standalone hotspot'));
+        await tester.pumpAndSettle();
+        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('answered 400'), findsOneWidget);
+        expect(await SavedDevices.load(), isEmpty);
       });
     });
 
@@ -304,6 +566,22 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('a frame already in hotspot mode is added under the '
+        'hotspot its id names', (tester) async {
+      ap.hotspotFrame = {'device_name': 'Booth', 'device_id': '907069115790'};
+      await withScreen(tester, isIOS: true, () async {
+        await joined(tester);
+        expect(
+          find.textContaining('already set up as a standalone hotspot'),
+          findsOneWidget,
+        );
+        expect(
+          (await SavedDevices.load()).single.hotspotSsid,
+          'PhotoFrame - 15790',
+        );
+      });
+    });
+
     testWidgets('asks to join the hotspot from the Camera app', (tester) async {
       await withScreen(tester, isIOS: true, () async {
         expect(
@@ -326,6 +604,114 @@ void main() {
           findsOneWidget,
         );
         expect(find.text("I've Connected"), findsOneWidget);
+      });
+    });
+
+    testWidgets('a hotspot frame set up from here is saved under the '
+        'hotspot the frame names', (tester) async {
+      ap.info = {
+        'device_name': 'Kitchen',
+        'hotspot_ssid': 'PhotoFrame - 15790',
+      };
+      await withScreen(tester, isIOS: true, () async {
+        await joined(tester);
+        await tester.tap(find.text('Standalone hotspot'));
+        await tester.pumpAndSettle();
+        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await tester.pumpAndSettle();
+        expect(
+          (await SavedDevices.load()).single.hotspotSsid,
+          'PhotoFrame - 15790',
+        );
+      });
+    });
+
+    testWidgets('a retry with another frame forgets the first one\'s '
+        'hotspot', (tester) async {
+      ap.info = {'hotspot_ssid': 'PhotoFrame - AAAAA'};
+      ap.unreachable.add('/api/wifi/scan');
+      await withScreen(tester, isIOS: true, () async {
+        await joined(tester);
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+
+        // The second frame names no hotspot
+        ap.info = {};
+        ap.unreachable.clear();
+        await joined(tester);
+        await tester.tap(find.text('Standalone hotspot'));
+        await tester.pumpAndSettle();
+        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await tester.pumpAndSettle();
+        expect((await SavedDevices.load()).single.hotspotSsid, '');
+      });
+    });
+
+    testWidgets('a retry reaching a frame already in hotspot mode saves it '
+        'under its own hotspot, not the last frame\'s', (tester) async {
+      ap.info = {'hotspot_ssid': 'PhotoFrame - AAAAA'};
+      ap.unreachable.add('/api/wifi/scan');
+      await withScreen(tester, isIOS: true, () async {
+        await joined(tester);
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+
+        ap.unreachable.clear();
+        ap.hotspotFrame = {'device_name': 'B', 'device_id': '907069115790'};
+        await joined(tester);
+        expect(
+          (await SavedDevices.load()).single.hotspotSsid,
+          'PhotoFrame - 15790',
+        );
+      });
+    });
+
+    testWidgets('a retry after choosing the hotspot starts from home WiFi', (
+      tester,
+    ) async {
+      ap.saveStatus = 500;
+      await withScreen(tester, isIOS: true, () async {
+        await joined(tester);
+        await tester.tap(find.text('Standalone hotspot'));
+        await tester.pumpAndSettle();
+        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+
+        // The next frame is older firmware: home WiFi only
+        ap.info = null;
+        await joined(tester);
+        expect(find.text('Use Standalone Hotspot'), findsNothing);
+        expect(find.text('HomeNet'), findsOneWidget);
+      });
+    });
+
+    testWidgets('older firmware is offered no standalone hotspot', (
+      tester,
+    ) async {
+      ap.info = null;
+      await withScreen(tester, isIOS: true, () async {
+        await joined(tester);
+        expect(find.text('Standalone hotspot'), findsNothing);
+        expect(find.text('HomeNet'), findsOneWidget);
+      });
+    });
+
+    testWidgets('standalone hotspot mode: the phone knows the hotspot', (
+      tester,
+    ) async {
+      await withScreen(tester, isIOS: true, () async {
+        await joined(tester);
+        await tester.tap(find.text('Standalone hotspot'));
+        await tester.pumpAndSettle();
+        await scrollToAndTap(tester, find.text('Use Standalone Hotspot'));
+        await tester.pumpAndSettle();
+        expect(ap.saves.single['mode'], 'hotspot');
+        expect(
+          find.textContaining('Your phone knows its hotspot'),
+          findsOneWidget,
+        );
       });
     });
 

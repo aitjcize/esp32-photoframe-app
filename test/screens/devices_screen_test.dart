@@ -5,7 +5,10 @@ import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/screens/devices_screen.dart';
 import 'package:esp32_photoframe_app/screens/provisioning_screen.dart';
+import 'package:esp32_photoframe_app/screens/wifi_qr_scan_screen.dart';
+import 'package:esp32_photoframe_app/services/hotspot_wifi.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
+import 'package:esp32_photoframe_app/services/wifi_qr.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -33,11 +36,12 @@ void main() {
     resetStorage({
       'saved_devices': [for (final d in devices) jsonEncode(d.toJson())],
     });
-    FlutterSecureStorage.setMockInitialValues(passwords);
+    // A copy: the fake storage writes into it
+    FlutterSecureStorage.setMockInitialValues({...passwords});
   }
 
-  Future<void> open(WidgetTester tester) async {
-    provider = providerFor(frame);
+  Future<void> open(WidgetTester tester, {HotspotWifi? hotspotWifi}) async {
+    provider = providerFor(frame, hotspotWifi: hotspotWifi);
     await pumpScreen(
       tester,
       provider,
@@ -125,6 +129,201 @@ void main() {
     expect(find.text('Connecting...'), findsNothing);
     expect(provider.device, isNull);
     expect(await SavedDevices.load(), isEmpty);
+  });
+
+  testWidgets('a hotspot frame opened stays one entry, its hotspot kept '
+      '(esp32-photoframe #90)', (tester) async {
+    saved(
+      [
+        const Device(
+          name: 'Booth',
+          host: kHotspotHost,
+          hotspotSsid: 'PhotoFrame - 15790',
+        ),
+      ],
+      passwords: {'hotspot_password:$kHotspotHost:80:PhotoFrame - 15790': 'p'},
+    );
+    await open(tester);
+    await tapAndSettle(tester, find.text('Booth'));
+    final devices = await SavedDevices.load();
+    expect(devices, hasLength(1));
+    expect(
+      (devices.single.hotspotSsid, devices.single.hotspotPassword),
+      ('PhotoFrame - 15790', 'p'),
+    );
+  });
+
+  group('a hotspot frame the app could not join (esp32-photoframe #90)', () {
+    late FakeHotspotWifi hotspot;
+    const booth = Device(
+      name: 'Booth',
+      host: kHotspotHost,
+      hotspotSsid: 'PhotoFrame - 15790',
+    );
+
+    setUp(() {
+      WifiQrScanScreen.testScanner = (_) => const SizedBox();
+      hotspot = FakeHotspotWifi()..joins = false;
+      frame.unreachable = true;
+      saved(
+        [booth],
+        passwords: {
+          'hotspot_password:$kHotspotHost:80:PhotoFrame - 15790': 'old',
+        },
+      );
+    });
+    tearDown(() => WifiQrScanScreen.testScanner = null);
+
+    Future<void> scanned(WidgetTester tester, WifiQr qr) async {
+      await open(tester, hotspotWifi: hotspot);
+      await tapAndSettle(tester, find.text('Booth'));
+      expect(find.text("Couldn't join the frame's hotspot"), findsOneWidget);
+      await tapAndSettle(tester, find.text('Scan QR code'));
+      Navigator.of(tester.element(find.byType(WifiQrScanScreen))).pop(qr);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('takes its new password from the QR code on its screen', (
+      tester,
+    ) async {
+      await open(tester, hotspotWifi: hotspot);
+      await tapAndSettle(tester, find.text('Booth'));
+      expect(hotspot.calls, ['join PhotoFrame - 15790 old']);
+      await tapAndSettle(tester, find.text('Scan QR code'));
+      // Joined with the scanned password, the frame answers
+      hotspot.joins = true;
+      frame.unreachable = false;
+      Navigator.of(tester.element(find.byType(WifiQrScanScreen))).pop(
+        const WifiQr(ssid: 'PhotoFrame - 15790', password: 'new', type: 'WPA'),
+      );
+      await tester.pumpAndSettle();
+      expect(hotspot.calls.last, 'join PhotoFrame - 15790 new');
+      expect(provider.isConnected, isTrue);
+      final devices = await SavedDevices.load();
+      expect(devices.single.hotspotPassword, 'new');
+    });
+
+    testWidgets('an unnamed entry rescanned becomes the named one, not a '
+        'second entry', (tester) async {
+      saved([const Device(name: 'Booth', host: kHotspotHost)]);
+      await open(tester, hotspotWifi: hotspot);
+      await tapAndSettle(tester, find.text('Booth'));
+      await tapAndSettle(tester, find.text('Scan QR code'));
+      hotspot.joins = true;
+      frame.unreachable = false;
+      Navigator.of(tester.element(find.byType(WifiQrScanScreen))).pop(
+        const WifiQr(ssid: 'PhotoFrame - 15790', password: 'new', type: 'WPA'),
+      );
+      await tester.pumpAndSettle();
+      final devices = await SavedDevices.load();
+      expect(devices.map((d) => d.hotspotSsid), ['PhotoFrame - 15790']);
+    });
+
+    testWidgets('refuses another frame\'s QR code', (tester) async {
+      await scanned(
+        tester,
+        const WifiQr(ssid: 'PhotoFrame - AAAAA', password: 'x', type: 'WPA'),
+      );
+      expect(find.textContaining('That QR code is for'), findsOneWidget);
+      expect((await SavedDevices.load()).single.hotspotPassword, 'old');
+    });
+
+    testWidgets('backing out changes nothing', (tester) async {
+      await open(tester, hotspotWifi: hotspot);
+      await tapAndSettle(tester, find.text('Booth'));
+      await tapAndSettle(tester, find.text('Cancel'));
+      expect(find.byType(WifiQrScanScreen), findsNothing);
+      expect(provider.device, isNull);
+    });
+  });
+
+  testWidgets('a hotspot frame saved without its hotspot learns it from its '
+      'id (set up from an iPhone)', (tester) async {
+    frame.systemInfo['device_id'] = '907069115790';
+    saved([const Device(name: 'Booth', host: kHotspotHost)]);
+    await open(tester);
+    await tapAndSettle(tester, find.text('Booth'));
+    expect(
+      (await SavedDevices.load()).single.hotspotSsid,
+      'PhotoFrame - 15790',
+    );
+  });
+
+  testWidgets('the phone on another hotspot frame says so, not connecting', (
+    tester,
+  ) async {
+    frame.systemInfo['device_id'] = '907069115790';
+    saved(
+      [
+        const Device(
+          name: 'Hall',
+          host: kHotspotHost,
+          hotspotSsid: 'PhotoFrame - BBBBB',
+        ),
+      ],
+      passwords: {'hotspot_password:$kHotspotHost:80:PhotoFrame - BBBBB': 'b'},
+    );
+    await open(tester);
+    await tapAndSettle(tester, find.text('Hall'));
+    expect(
+      find.textContaining('The phone is on "PhotoFrame - 15790"'),
+      findsOneWidget,
+    );
+    expect(provider.device, isNull);
+  });
+
+  testWidgets('a hotspot frame hiding its id behind its password is still '
+      'listed beside a saved one', (tester) async {
+    saved([
+      const Device(
+        name: 'Booth',
+        host: kHotspotHost,
+        hotspotSsid: 'PhotoFrame - AAAAA',
+      ),
+    ]);
+    discovery.found = [const Device(name: 'PhotoFrame', host: kHotspotHost)];
+    await open(tester);
+    expect(find.text('PhotoFrame'), findsOneWidget);
+  });
+
+  testWidgets('a second hotspot frame is discovered beside a saved one', (
+    tester,
+  ) async {
+    saved([
+      const Device(
+        name: 'Booth',
+        host: kHotspotHost,
+        hotspotSsid: 'PhotoFrame - AAAAA',
+      ),
+    ]);
+    discovery.found = [
+      const Device(
+        name: 'Hall',
+        host: kHotspotHost,
+        hotspotSsid: 'PhotoFrame - BBBBB',
+      ),
+    ];
+    await open(tester);
+    expect(find.text('Hall'), findsOneWidget);
+  });
+
+  testWidgets('a hotspot frame joined but not answering is shown by its '
+      'hotspot, and says to wake it (esp32-photoframe #90)', (tester) async {
+    frame.unreachable = true;
+    saved(
+      [
+        const Device(
+          name: 'Booth',
+          host: kHotspotHost,
+          hotspotSsid: 'PhotoFrame - 1A2B',
+        ),
+      ],
+      passwords: {'hotspot_password:$kHotspotHost:80:PhotoFrame - 1A2B': 'p'},
+    );
+    await open(tester);
+    expect(find.text('PhotoFrame - 1A2B'), findsOneWidget);
+    await tapAndSettle(tester, find.text('Booth'));
+    expect(find.textContaining('Wake it with its button'), findsOneWidget);
   });
 
   testWidgets('a lockout says to wait instead of calling it offline', (
@@ -265,6 +464,14 @@ void main() {
     await open(tester);
     await tapAndSettle(tester, find.byTooltip('Set up new device'));
     expect(find.byType(ProvisioningScreen), findsOneWidget);
+
+    // A frame setup saved (a standalone hotspot one) is listed on return
+    await SavedDevices.addDevice(
+      const Device(name: 'Booth', host: kHotspotHost),
+    );
+    Navigator.of(tester.element(find.byType(ProvisioningScreen))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Booth'), findsOneWidget);
   });
 
   testWidgets('leaving the screen stops discovery', (tester) async {

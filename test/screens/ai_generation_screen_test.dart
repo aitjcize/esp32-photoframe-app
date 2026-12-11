@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/screens/ai_generation_screen.dart';
 import 'package:flutter/material.dart';
@@ -19,8 +21,12 @@ class FakeImageApis {
   http.Response Function(http.Request)? openai;
   http.Response Function(http.Request)? gemini;
 
+  /// Holds every request until it completes, when set
+  Completer<http.Response>? pending;
+
   http.Client get client => MockClient((r) async {
     requests.add(r);
+    if (pending != null) return pending!.future;
     switch (r.url.host) {
       case 'api.openai.com':
         return openai!(r);
@@ -90,10 +96,16 @@ void main() {
     Future<void> Function(DeviceProvider provider) body, {
     String openai = '',
     String google = '',
+    Device device = frameDevice,
+    List<bool>? wifiBindings,
   }) async {
     frame.config['openai_api_key'] = openai;
     frame.config['google_api_key'] = google;
-    final provider = await connectedProvider(frame);
+    final provider = await connectedProvider(
+      frame,
+      device: device,
+      wifiBindings: wifiBindings,
+    );
     await http.runWithClient(() async {
       await pumpPushed<Uint8List>(
         tester,
@@ -121,6 +133,52 @@ void main() {
       await tester.pumpAndSettle();
       expect(results, [null]);
     });
+  });
+
+  testWidgets('a hotspot frame connected, generation still goes out over '
+      'the internet (esp32-photoframe #90)', (tester) async {
+    final bindings = <bool>[];
+    final during = <bool>[];
+    apis.openai = (r) {
+      during.add(bindings.last);
+      return openaiImage(r);
+    };
+    await withScreen(
+      tester,
+      openai: 'sk-test',
+      device: const Device(name: 'Booth', host: kHotspotHost),
+      wifiBindings: bindings,
+      (_) async {
+        await generate(tester, 'a lighthouse');
+        expect(during, [false]); // unbound while asking OpenAI
+        expect(bindings.last, isTrue); // the frame's network again
+      },
+    );
+  });
+
+  testWidgets('leaving mid-generation puts the app back on the hotspot '
+      'frame\'s network', (tester) async {
+    final bindings = <bool>[];
+    final answer = Completer<http.Response>();
+    await withScreen(
+      tester,
+      openai: 'sk-test',
+      device: const Device(name: 'Booth', host: kHotspotHost),
+      wifiBindings: bindings,
+      (_) async {
+        apis.pending = answer;
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Prompt'),
+          'a lighthouse',
+        );
+        await tester.tap(find.text('Generate'));
+        await tester.pump();
+        expect(bindings.last, isFalse); // away on the internet
+        Navigator.of(tester.element(find.byType(AiGenerationScreen))).pop();
+        await tester.pumpAndSettle();
+        expect(bindings.last, isTrue); // without waiting for OpenAI
+      },
+    );
   });
 
   testWidgets('OpenAI: a prompt becomes an image to edit and display', (

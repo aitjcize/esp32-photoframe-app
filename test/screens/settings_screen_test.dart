@@ -1,11 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/services/api_client.dart';
+import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/screens/rotation_schedule_screen.dart';
 import 'package:esp32_photoframe_app/screens/settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../support/fake_frame.dart';
 import '../support/harness.dart';
@@ -90,6 +95,167 @@ void main() {
     await tester.pumpAndSettle();
     expect(frame.patches, isEmpty);
     expect(find.text('UTC0'), findsOneWidget);
+  });
+
+  group('standalone hotspot (esp32-photoframe #90)', () {
+    testWidgets('older firmware offers no switch', (tester) async {
+      await open(tester);
+      expect(find.text('Standalone hotspot'), findsNothing);
+    });
+
+    testWidgets('a frame on WiFi switches once confirmed, then the app '
+        'goes back to the device list', (tester) async {
+      frame.config['wifi_mode'] = 'sta';
+      await open(tester);
+      await tapTile(tester, 'Standalone hotspot');
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(frame.requestsTo('POST', '/api/wifi/mode'), isEmpty);
+
+      await tapTile(tester, 'Standalone hotspot');
+      await tester.tap(find.text('Switch'));
+      await tester.pumpAndSettle();
+      expect(
+        jsonDecode(frame.requestsTo('POST', '/api/wifi/mode').single.body),
+        {'mode': 'hotspot'},
+      );
+      // The hotspot's network and new password, with a QR code to join it
+      expect(find.text("Join the frame's hotspot"), findsOneWidget);
+      expect(find.text('PhotoFrame - 1A2B'), findsOneWidget);
+      expect(find.text('newpassword1'), findsOneWidget);
+      expect(find.byType(QrImageView), findsOneWidget);
+      // Android only: the phone saves it, to rejoin by itself
+      final saves = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('espframe/wifi'),
+        (call) async {
+          saves.add(call);
+          return true;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('espframe/wifi'),
+          null,
+        ),
+      );
+      await tester.tap(find.text('Save on this phone'));
+      await tester.pumpAndSettle();
+      expect(saves.single.arguments, {
+        'ssid': 'PhotoFrame - 1A2B',
+        'password': 'newpassword1',
+      });
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(find.text(routeMarker('/devices')), findsOneWidget);
+      // Saved with its hotspot, which the app joins to reach it
+      final saved = (await SavedDevices.load()).single;
+      expect(saved.host, kHotspotHost);
+      expect(
+        (saved.hotspotSsid, saved.hotspotPassword),
+        ('PhotoFrame - 1A2B', 'newpassword1'),
+      );
+    });
+
+    testWidgets('a network name is sent as typed, spaces and all', (
+      tester,
+    ) async {
+      frame.config['wifi_mode'] = 'hotspot';
+      frame.joinable[' Cafe '] = '';
+      await open(tester);
+      await tapTile(tester, 'WiFi: Standalone hotspot');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'HomeNet'),
+        ' Cafe ',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Switch'));
+      await tester.pumpAndSettle();
+      expect(
+        jsonDecode(frame.requestsTo('POST', '/api/wifi/mode').single.body),
+        {'mode': 'sta', 'ssid': ' Cafe '},
+      );
+    });
+
+    testWidgets('a frame that stops answering mid-switch lets the dialog '
+        'go', (tester) async {
+      frame.config['wifi_mode'] = 'hotspot';
+      await open(tester);
+      await tapTile(tester, 'WiFi: Standalone hotspot');
+      ApiClient.wifiModeTimeout = const Duration(seconds: 1);
+      addTearDown(
+        () => ApiClient.wifiModeTimeout = const Duration(seconds: 45),
+      );
+      frame.gate = Completer<void>().future;
+      await tester.tap(find.widgetWithText(FilledButton, 'Switch'));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.textContaining("The frame didn't answer"), findsOneWidget);
+      // Cancel works again
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining("The frame didn't answer"), findsNothing);
+    });
+
+    testWidgets('a hotspot frame joins a network: the saved one by default, '
+        'with its saved password', (tester) async {
+      frame.config['wifi_mode'] = 'hotspot';
+      await open(tester);
+      expect(find.text('WiFi SSID'), findsNothing);
+      await tapTile(tester, 'WiFi: Standalone hotspot');
+      expect(find.widgetWithText(TextField, 'HomeNet'), findsOneWidget);
+      expect(find.text('Leave empty to use the saved password'), findsOne);
+      // The frame's scan, in the menu
+      await tester.tap(find.byType(DropdownMenu<String>));
+      await tester.pumpAndSettle();
+      expect(find.text('-70 dBm'), findsWidgets);
+      await tester.tap(find.text('HomeNet').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Switch'));
+      await tester.pumpAndSettle();
+      expect(
+        jsonDecode(frame.requestsTo('POST', '/api/wifi/mode').single.body),
+        {'mode': 'sta', 'ssid': 'HomeNet'},
+      );
+      expect(find.text(routeMarker('/devices')), findsOneWidget);
+      // Saved where it will be: its name on the network
+      expect((await SavedDevices.load()).map((d) => d.host), ['study.local']);
+    });
+
+    testWidgets('the dialog stays while the frame tries the network', (
+      tester,
+    ) async {
+      frame.config['wifi_mode'] = 'hotspot';
+      await open(tester);
+      await tapTile(tester, 'WiFi: Standalone hotspot');
+      final held = Completer<void>();
+      frame.gate = held.future;
+      await tester.tap(find.widgetWithText(FilledButton, 'Switch'));
+      await tester.pump();
+      await tester.tapAt(const Offset(5, 5)); // the barrier
+      await tester.pump();
+      expect(find.text('Switch to home WiFi'), findsOneWidget);
+      held.complete();
+      await tester.pumpAndSettle();
+      expect(find.text(routeMarker('/devices')), findsOneWidget);
+    });
+
+    testWidgets('a network the frame can\'t join keeps the dialog open with '
+        'the frame\'s reason', (tester) async {
+      frame.config['wifi_mode'] = 'hotspot';
+      await open(tester);
+      await tapTile(tester, 'WiFi: Standalone hotspot');
+      await tester.tap(find.byType(DropdownMenu<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cafe').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Password'), 'x');
+      await tester.tap(find.widgetWithText(FilledButton, 'Switch'));
+      await tester.pumpAndSettle();
+      expect(find.text('Could not join that network.'), findsOneWidget);
+      expect(find.text('Switch to home WiFi'), findsOneWidget);
+      expect(frame.config['wifi_mode'], 'hotspot');
+    });
   });
 
   testWidgets('WiFi sends the password only when one is typed', (tester) async {

@@ -55,6 +55,57 @@ void main() {
     },
   );
 
+  test('hotspot frames are kept apart, their hotspot passwords secure '
+      '(esp32-photoframe #90)', () async {
+    for (final (id, pw) in [('AAAAA', 'pa'), ('BBBBB', 'pb')]) {
+      await SavedDevices.addDevice(
+        Device(
+          name: id,
+          host: kHotspotHost,
+          password: 'api-$id',
+          hotspotSsid: 'PhotoFrame - $id',
+          hotspotPassword: pw,
+        ),
+      );
+    }
+    expect((await prefsEntries()).join(), isNot(contains('pa')));
+    final devices = await SavedDevices.load();
+    expect(devices.map((d) => (d.password, d.hotspotPassword)), [
+      ('api-AAAAA', 'pa'),
+      ('api-BBBBB', 'pb'),
+    ]);
+    await SavedDevices.removeDevice(devices.first);
+    await SavedDevices.addDevice(
+      const Device(
+        name: 'A',
+        host: kHotspotHost,
+        hotspotSsid: 'PhotoFrame - AAAAA',
+      ),
+    );
+    final again = await SavedDevices.load();
+    expect(again.map((d) => d.hotspotPassword), ['pb', '']);
+  });
+
+  test('a hotspot frame of unknown identity is kept beside an identified '
+      'one: the shared address says nothing of which frame it is', () async {
+    await SavedDevices.addDevice(
+      const Device(name: 'Old', host: kHotspotHost, password: 'x'),
+    );
+    await SavedDevices.addDevice(
+      const Device(
+        name: 'Booth',
+        host: kHotspotHost,
+        hotspotSsid: 'PhotoFrame - 15790',
+        hotspotPassword: 'p',
+      ),
+    );
+    final devices = await SavedDevices.load();
+    expect(devices.map((d) => (d.name, d.password)), [
+      ('Old', 'x'),
+      ('Booth', ''),
+    ]);
+  });
+
   test('removing a frame removes its password', () async {
     const d = Device(name: 'A', host: 'a.local', password: 'pw');
     await SavedDevices.addDevice(d);

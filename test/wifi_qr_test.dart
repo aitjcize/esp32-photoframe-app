@@ -25,4 +25,15 @@ void main() {
     expect(parseWifiQr('https://example.com'), isNull);
     expect(parseWifiQr('WIFI:T:WPA;P:x;;'), isNull); // no SSID
   });
+
+  test('a payload escapes what the parser unescapes', () {
+    const ssid = r'My,Net;"x"', password = r'a;b:c\d';
+    expect(
+      wifiQrPayload(ssid, password),
+      r'WIFI:T:WPA;S:My\,Net\;\"x\";P:a\;b\:c\\d;;',
+    );
+    final qr = parseWifiQr(wifiQrPayload(ssid, password))!;
+    expect(qr.ssid, ssid);
+    expect(qr.password, password);
+  });
 }

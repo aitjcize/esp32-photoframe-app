@@ -7,14 +7,27 @@ import 'package:http/http.dart' as http;
 import 'package:nsd/nsd.dart' as nsd;
 
 import '../models/device.dart';
+import 'hotspot_wifi.dart';
+import 'wifi_binding.dart';
 
 class DeviceDiscovery {
+  DeviceDiscovery({
+    WifiBinding? wifiBinding,
+    HotspotWifi hotspotWifi = HotspotWifi.shared,
+  }) : _wifiBinding = wifiBinding ?? WifiBinding.shared,
+       _hotspotWifi = hotspotWifi;
+
+  final WifiBinding _wifiBinding;
+  final HotspotWifi _hotspotWifi;
+  // Results that arrive after stopDiscovery are dropped
+  bool _stopped = false;
   nsd.Discovery? _discovery;
   final _devicesController = StreamController<List<Device>>.broadcast();
   final Map<String, Device> _found = {};
 
   // Online status tracking for saved devices
-  final _onlineDevices = <String>{}; // hosts that responded to ping
+  // Device.onlineKey of the frames that answered, or whose hotspot is up
+  final _onlineDevices = <String>{};
   final _onlineController = StreamController<Set<String>>.broadcast();
   Timer? _pingTimer;
 
@@ -24,6 +37,7 @@ class DeviceDiscovery {
   Set<String> get currentOnlineHosts => Set.unmodifiable(_onlineDevices);
 
   Future<void> startDiscovery() async {
+    _stopped = false;
     _found.clear();
     _devicesController.add([]);
 
@@ -38,7 +52,67 @@ class DeviceDiscovery {
         _onServiceFound(service);
       }
     });
+    await probeHotspot();
   }
+
+  /// A frame in standalone hotspot mode (esp32-photoframe #90) runs no mDNS:
+  /// look for one at its hotspot's address. Listed only when it answers as a
+  /// frame does, so another device at that address isn't taken for one.
+  /// The online keys of the frame found, if any.
+  @visibleForTesting
+  Future<Set<String>> probeHotspot() async {
+    if (_stopped) return {};
+    // Over WiFi: a hotspot without internet isn't Android's default network
+    await _wifiBinding.hold(this);
+    try {
+      final response = await http
+          .get(Uri.parse('http://$kHotspotHost/api/system-info'))
+          .timeout(const Duration(seconds: 2));
+      String? name;
+      var ssid = '';
+      if (response.statusCode == 200) {
+        final info = jsonDecode(response.body);
+        if (info is! Map || info['device_id'] == null) {
+          await _dropHotspot();
+          return {};
+        }
+        name = info['device_name'] as String? ?? 'PhotoFrame';
+        // Which frame: they all share the address
+        ssid = hotspotSsidFor('${info['device_id']}');
+      } else if (response.statusCode == 401 &&
+          response.body.contains('authentication required')) {
+        name = 'PhotoFrame'; // its password hides the name
+      } else {
+        await _dropHotspot();
+        return {};
+      }
+      if (_stopped) {
+        await _releaseWifi();
+        return {};
+      }
+      final device = Device(name: name, host: kHotspotHost, hotspotSsid: ssid);
+      _found[kHotspotHost] = device;
+      _devicesController.add(_found.values.toList());
+      // A frame saved before the app knew its hotspot is kept under the address
+      final keys = {kHotspotHost, device.onlineKey};
+      _onlineDevices.addAll(keys);
+      _onlineController.add(Set.unmodifiable(_onlineDevices));
+      return keys;
+    } catch (_) {
+      // Not on a frame's hotspot (any more)
+      await _dropHotspot();
+      return {};
+    }
+  }
+
+  Future<void> _dropHotspot() async {
+    await _releaseWifi();
+    if (_found.remove(kHotspotHost) != null && !_stopped) {
+      _devicesController.add(_found.values.toList());
+    }
+  }
+
+  Future<void> _releaseWifi() => _wifiBinding.release(this);
 
   /// Start periodic pinging of saved devices to check online status.
   void startOnlineCheck(List<Device> savedDevices) {
@@ -62,11 +136,18 @@ class DeviceDiscovery {
   }
 
   Future<void> _pingDevices(List<Device> devices) async {
+    final probe = probeHotspot();
     final online = <String>{};
+    // A hotspot frame can't be pinged unless the phone is on its hotspot
+    // (the probe): it is online while the phone sees its hotspot
+    final hotspots = devices.where((d) => d.isHotspot).toList();
+    final visible = hotspots.any((d) => d.hotspotSsid.isNotEmpty)
+        ? _hotspotWifi.visibleSsids()
+        : Future.value(null);
     final client = http.Client();
     try {
       await Future.wait(
-        devices.map((device) async {
+        devices.where((d) => !d.isHotspot).map((device) async {
           try {
             final uri = Uri.parse(
               'http://${device.host}:${device.port}/api/time',
@@ -83,7 +164,7 @@ class DeviceDiscovery {
             // password. Calling it offline would hide it behind the wrong
             // problem.
             if (response.statusCode == 200 || response.statusCode == 401) {
-              online.add(device.host);
+              online.add(device.onlineKey);
             }
           } catch (_) {
             // Device offline or unreachable
@@ -93,7 +174,13 @@ class DeviceDiscovery {
     } finally {
       client.close();
     }
+    online.addAll(await probe);
+    final seen = await visible ?? const <String>{};
+    for (final d in hotspots) {
+      if (seen.contains(d.hotspotSsid)) online.add(d.onlineKey);
+    }
 
+    if (_stopped) return;
     _onlineDevices
       ..clear()
       ..addAll(online);
@@ -163,6 +250,8 @@ class DeviceDiscovery {
   }
 
   Future<void> stopDiscovery() async {
+    _stopped = true;
+    await _releaseWifi();
     _pingTimer?.cancel();
     _pingTimer = null;
     if (_discovery != null) {

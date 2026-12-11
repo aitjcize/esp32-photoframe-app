@@ -68,6 +68,7 @@ jobs:
 
       - run: flutter pub get
       - run: flutter build apk --debug
+      - run: make test-android
 
   build-ios:
     runs-on: macos-latest

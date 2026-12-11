@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -19,6 +20,9 @@ class AiGenerationScreen extends StatefulWidget {
 }
 
 class _AiGenerationScreenState extends State<AiGenerationScreen> {
+  final _client = http.Client();
+  final _closed = Completer<Uint8List>()..future.ignore();
+
   final _promptController = TextEditingController();
   int _provider = 0; // 0 = OpenAI, 1 = Google Gemini
   String _model = 'gpt-image-2.6-flare';
@@ -73,6 +77,10 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
   @override
   void dispose() {
     _promptController.dispose();
+    // A generation still running ends here, so the app returns to a hotspot
+    // frame's network now rather than whenever the service answers
+    _closed.completeError(StateError('closed'));
+    _client.close();
     super.dispose();
   }
 
@@ -93,17 +101,22 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
     });
 
     try {
-      final config = context.read<DeviceProvider>().config;
+      final provider = context.read<DeviceProvider>();
+      final config = provider.config;
       final isPortrait = config?.displayOrientation == 'portrait';
       final apiKey = _provider == 0 ? _openaiKey! : _googleKey!;
 
       Uint8List imageBytes;
 
-      if (_provider == 0) {
-        imageBytes = await _generateOpenAI(apiKey, prompt, isPortrait);
-      } else {
-        imageBytes = await _generateGemini(apiKey, prompt, isPortrait);
-      }
+      // Over the internet, not a hotspot frame's network
+      imageBytes = await provider.wifiBinding.overInternet(
+        () => Future.any([
+          _provider == 0
+              ? _generateOpenAI(apiKey, prompt, isPortrait)
+              : _generateGemini(apiKey, prompt, isPortrait),
+          _closed.future,
+        ]),
+      );
 
       if (mounted) {
         setState(() => _generatedImage = imageBytes);
@@ -134,7 +147,7 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
       'quality': 'medium',
     };
 
-    final response = await http.post(
+    final response = await _client.post(
       Uri.parse('https://api.openai.com/v1/images/generations'),
       headers: {
         'Content-Type': 'application/json',
@@ -158,7 +171,7 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
 
     final url = image?['url'] as String?;
     if (url != null) {
-      final imgResponse = await http.get(Uri.parse(url));
+      final imgResponse = await _client.get(Uri.parse(url));
       if (imgResponse.statusCode == 200) return imgResponse.bodyBytes;
     }
 
@@ -191,7 +204,7 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
       }
     }
 
-    final response = await http.post(
+    final response = await _client.post(
       Uri.parse(
         'https://generativelanguage.googleapis.com/v1beta/models/$_model:generateContent',
       ),

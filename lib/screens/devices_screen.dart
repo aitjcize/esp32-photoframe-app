@@ -9,7 +9,9 @@ import '../providers/device_provider.dart';
 import '../services/api_client.dart';
 import '../services/device_discovery.dart';
 import '../services/saved_devices.dart';
+import '../services/wifi_qr.dart';
 import 'provisioning_screen.dart';
+import 'wifi_qr_scan_screen.dart';
 
 class DevicesScreen extends StatefulWidget {
   const DevicesScreen({super.key, this.createDiscovery});
@@ -92,9 +94,23 @@ class _DevicesScreenState extends State<DevicesScreen> {
           candidate = candidate.copyWith(password: password);
           continue;
         }
+        if (e is WrongHotspotFrameException) {
+          provider.disconnect();
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$e')));
+          return;
+        }
         // Nothing to hold on to: with no screen watching it, a connection
         // kept here would only keep the frame awake. Tapping again retries.
+        final rejoin = candidate.isHotspot && provider.hotspotJoinFailed;
         provider.disconnect();
+        if (rejoin && !(e is ApiException && e.isRateLimited)) {
+          final updated = await _rescanHotspot(candidate);
+          if (updated == null) return;
+          candidate = updated;
+          continue;
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -103,6 +119,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
               // chasing the network instead of waiting.
               e is ApiException && e.isRateLimited
                   ? '${describeLockout(e.retryAfter)} Wait, then try again.'
+                  // A hotspot frame is asleep but for a few minutes after
+                  // its button wakes it
+                  : candidate.isHotspot
+                  ? 'Frame not reachable. Wake it with its button, then try '
+                        'again.'
                   : 'Device is offline or unreachable',
             ),
           ),
@@ -112,21 +133,77 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
       if (!mounted) return;
       Navigator.pop(context); // dismiss spinner
-      // Save with original host (mDNS name), not resolved IP
+      // Save with original host (mDNS name), not resolved IP, and the
+      // hotspot a hotspot frame is joined by
+      // As the provider holds it: a hotspot frame saved without its hotspot
+      // (set up from an iPhone) has learned it from its id
+      final connected = provider.device ?? candidate;
+      // The unnamed entry opened is this frame, now under its hotspot (from
+      // its id, or a QR code scanned meanwhile)
+      if (connected != device) await SavedDevices.removeDevice(device);
       await SavedDevices.addDevice(
-        Device(
+        connected.copyWith(
           name: sysInfo.deviceName.isNotEmpty
               ? sysInfo.deviceName
-              : candidate.name,
-          host: candidate.host,
-          port: candidate.port,
-          password: candidate.password,
+              : connected.name,
         ),
       );
       if (!mounted) return;
       context.go('/gallery');
       return;
     }
+  }
+
+  // The app couldn't join a hotspot frame: asleep, or its hotspot password
+  // changed (switched again from the web UI, or another phone). Its screen
+  // shows the new one as a QR code, which updates the saved frame.
+  Future<Device?> _rescanHotspot(Device device) async {
+    final scan = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text("Couldn't join the frame's hotspot"),
+        content: const Text(
+          'Wake the frame with its button and try again. If it is awake and '
+          'shows a QR code, its hotspot password has changed: scan the code '
+          'to update it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Scan QR code'),
+          ),
+        ],
+      ),
+    );
+    if (scan != true || !mounted) return null;
+    final name = device.hotspotSsid.isEmpty ? device.name : device.hotspotSsid;
+    final qr = await Navigator.of(context).push<WifiQr>(
+      MaterialPageRoute(builder: (_) => WifiQrScanScreen(hotspotName: name)),
+    );
+    if (qr == null || !mounted) return null;
+    if (device.hotspotSsid.isNotEmpty && qr.ssid != device.hotspotSsid) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'That QR code is for "${qr.ssid}", not "${device.hotspotSsid}".',
+          ),
+        ),
+      );
+      return null;
+    }
+    // Saved once the frame answers
+    return Device(
+      name: device.name,
+      host: device.host,
+      port: device.port,
+      password: device.password,
+      hotspotSsid: qr.ssid,
+      hotspotPassword: qr.password,
+    );
   }
 
   void _showConnectingDialog() {
@@ -277,10 +354,14 @@ class _DevicesScreenState extends State<DevicesScreen> {
           IconButton(
             icon: const Icon(Icons.add_circle_outline),
             tooltip: 'Set up new device',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const ProvisioningScreen()),
-            ),
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ProvisioningScreen()),
+              );
+              // Setup may have saved a frame (a standalone hotspot one)
+              _loadSavedDevices();
+            },
           ),
         ],
       ),
@@ -295,14 +376,18 @@ class _DevicesScreenState extends State<DevicesScreen> {
               const SizedBox(height: 8),
               ...List.generate(_savedDevices.length, (index) {
                 final device = _savedDevices[index];
-                final isOnline = _onlineHosts.contains(device.host);
+                final isOnline = _onlineHosts.contains(device.onlineKey);
                 return ListTile(
                   leading: Icon(
                     isOnline ? Icons.wifi : Icons.wifi_off,
                     color: isOnline ? Colors.green : null,
                   ),
                   title: Text(device.name),
-                  subtitle: Text(device.host),
+                  subtitle: Text(
+                    device.hotspotSsid.isEmpty
+                        ? device.host
+                        : device.hotspotSsid,
+                  ),
                   trailing: IconButton(
                     icon: const Icon(Icons.close, size: 18),
                     onPressed: () => _removeSavedDevice(device),
@@ -325,8 +410,14 @@ class _DevicesScreenState extends State<DevicesScreen> {
               child: () {
                 // Filter out devices already in saved list
                 final savedHosts = _savedDevices.map((d) => d.host).toSet();
+                // Hotspot frames share one address: told apart by their
+                // hotspot
                 final filtered = _discoveredDevices
-                    .where((d) => !savedHosts.contains(d.host))
+                    .where(
+                      (d) => d.isHotspot
+                          ? !_savedDevices.contains(d)
+                          : !savedHosts.contains(d.host),
+                    )
                     .toList();
                 return filtered.isEmpty
                     ? Center(

@@ -25,6 +25,228 @@ void main() {
     frame = FakeFrame();
   });
 
+  group('a frame in standalone hotspot mode (esp32-photoframe #90)', () {
+    const hotspotFrame = Device(name: 'Booth', host: kHotspotHost);
+    final now = DateTime.utc(2026, 12, 11, 12);
+
+    tearDown(() => provider.dispose());
+
+    test('binds the app to WiFi while connected, and lets go after', () async {
+      final bindings = <bool>[];
+      provider = providerFor(frame, wifiBindings: bindings);
+      await provider.connectToDevice(hotspotFrame);
+      expect(bindings, [true]);
+      await provider.connectToDevice(hotspotFrame);
+      expect(bindings, [true]); // already bound
+      provider.disconnect();
+      expect(bindings, [true, false]);
+    });
+
+    test(
+      'joins the frame\'s hotspot to reach it, and leaves it after',
+      () async {
+        final hotspot = FakeHotspotWifi();
+        provider = providerFor(frame, hotspotWifi: hotspot);
+        const booth = Device(
+          name: 'Booth',
+          host: kHotspotHost,
+          hotspotSsid: 'PhotoFrame - 1A2B',
+          hotspotPassword: 'p',
+        );
+        await provider.connectToDevice(booth);
+        await provider.connectToDevice(booth); // a retry: still on it
+        expect(hotspot.calls, ['join PhotoFrame - 1A2B p']);
+        provider.disconnect();
+        await settle();
+        expect(hotspot.calls.last, 'leave PhotoFrame - 1A2B');
+      },
+    );
+
+    test('opening another hotspot frame leaves the first one\'s', () async {
+      final hotspot = FakeHotspotWifi();
+      provider = providerFor(frame, hotspotWifi: hotspot);
+      await provider.connectToDevice(
+        const Device(
+          name: 'A',
+          host: kHotspotHost,
+          hotspotSsid: 'PhotoFrame - AAAAA',
+          hotspotPassword: 'a',
+        ),
+      );
+      await provider.connectToDevice(
+        const Device(
+          name: 'B',
+          host: kHotspotHost,
+          hotspotSsid: 'PhotoFrame - BBBBB',
+          hotspotPassword: 'b',
+        ),
+      );
+      expect(hotspot.calls, [
+        'join PhotoFrame - AAAAA a',
+        'leave PhotoFrame - AAAAA',
+        'join PhotoFrame - BBBBB b',
+      ]);
+    });
+
+    test('another hotspot frame answering is not taken for this one', () async {
+      frame.systemInfo['device_id'] = '907069115790'; // PhotoFrame - 15790
+      // An iPhone joins by hand: the frame answering is whichever it is on
+      provider = providerFor(
+        frame,
+        hotspotWifi: FakeHotspotWifi()..canJoin = false,
+      );
+      await expectLater(
+        provider.connectToDevice(
+          const Device(
+            name: 'B',
+            host: kHotspotHost,
+            hotspotSsid: 'PhotoFrame - BBBBB',
+            hotspotPassword: 'b',
+          ),
+        ),
+        throwsA(
+          isA<WrongHotspotFrameException>().having(
+            (e) => e.reached,
+            'reached',
+            'PhotoFrame - 15790',
+          ),
+        ),
+      );
+      expect(provider.systemInfo, isNull);
+    });
+
+    test('a hotspot frame saved without its hotspot learns it, and its '
+        'images are cached apart from other hotspot frames\'', () async {
+      frame.systemInfo['device_id'] = '907069115790';
+      provider = providerFor(frame);
+      expect(provider.imageCacheKey('http://192.168.4.1/a.jpg'), isNull);
+      await provider.connectToDevice(hotspotFrame);
+      expect(provider.device!.hotspotSsid, 'PhotoFrame - 15790');
+      expect(
+        provider.imageCacheKey('http://192.168.4.1/a.jpg'),
+        'hotspot:PhotoFrame - 15790|http://192.168.4.1/a.jpg',
+      );
+      // A frame on a home network keeps the URL as its key
+      await provider.connectToDevice(frameDevice);
+      expect(provider.imageCacheKey('http://frame/a.jpg'), isNull);
+    });
+
+    test('a hotspot joined by hand is used without its password', () async {
+      final hotspot = FakeHotspotWifi()..currentSsid = 'PhotoFrame - 15790';
+      frame.systemInfo['device_id'] = '907069115790';
+      provider = providerFor(frame, hotspotWifi: hotspot);
+      const booth = Device(
+        name: 'Booth',
+        host: kHotspotHost,
+        hotspotSsid: 'PhotoFrame - 15790',
+      );
+      await provider.connectToDevice(booth);
+      expect(provider.hotspotJoinFailed, isFalse);
+      expect(hotspot.calls, isEmpty); // nothing to join, nothing to leave
+
+      hotspot.currentSsid = 'HomeNet';
+      await expectLater(
+        provider.connectToDevice(booth.copyWith(name: 'Again')),
+        throwsA(isA<HotspotJoinFailedException>()),
+      );
+    });
+
+    test('a hotspot that could not be joined gets no request, and is not '
+        'left', () async {
+      final hotspot = FakeHotspotWifi()..joins = false;
+      provider = providerFor(frame, hotspotWifi: hotspot);
+      await expectLater(
+        provider.connectToDevice(
+          const Device(
+            name: 'Booth',
+            host: kHotspotHost,
+            password: 'secret',
+            hotspotSsid: 'PhotoFrame - 1A2B',
+            hotspotPassword: 'p',
+          ),
+        ),
+        throwsA(isA<HotspotJoinFailedException>()),
+      );
+      // Whatever is at the shared address may be another frame
+      expect(frame.requests, isEmpty);
+      expect(provider.hotspotJoinFailed, isTrue);
+      provider.disconnect();
+      await settle();
+      expect(hotspot.calls, ['join PhotoFrame - 1A2B p']);
+    });
+
+    test('nothing is joined without the hotspot\'s password', () async {
+      final hotspot = FakeHotspotWifi();
+      provider = providerFor(frame, hotspotWifi: hotspot);
+      await provider.connectToDevice(hotspotFrame);
+      await provider.connectToDevice(frameDevice);
+      expect(hotspot.calls, isEmpty);
+    });
+
+    test(
+      'disposing a provider on a hotspot frame lets go of the binding',
+      () async {
+        final bindings = <bool>[];
+        provider = providerFor(frame, wifiBindings: bindings);
+        await provider.connectToDevice(hotspotFrame);
+        provider.dispose();
+        await settle();
+        expect(bindings, [true, false]);
+        provider = providerFor(frame); // for the tearDown
+      },
+    );
+
+    test('a frame on a home network is left to the default network', () async {
+      final bindings = <bool>[];
+      provider = providerFor(frame, wifiBindings: bindings);
+      await provider.connectToDevice(frameDevice);
+      provider.disconnect();
+      expect(bindings, isEmpty);
+    });
+
+    test('sets a hotspot frame\'s clock from the phone, once', () async {
+      frame.config['wifi_mode'] = 'hotspot';
+      provider = providerFor(frame, now: () => now);
+      await provider.connectToDevice(hotspotFrame);
+      await settle();
+      await provider.refreshConfig();
+      expect(frame.requestsTo('POST', '/api/time'), hasLength(1));
+      expect(frame.clockSetTo, now.millisecondsSinceEpoch ~/ 1000);
+    });
+
+    test(
+      'a clock that failed to set is tried again on the next refresh',
+      () async {
+        frame.config['wifi_mode'] = 'hotspot';
+        frame.failures['POST /api/time'] = 500;
+        provider = providerFor(frame, now: () => now);
+        await provider.connectToDevice(hotspotFrame);
+        await settle();
+        expect(frame.clockSetTo, isNull);
+        frame.failures.remove('POST /api/time');
+        await provider.refreshConfig();
+        expect(frame.clockSetTo, now.millisecondsSinceEpoch ~/ 1000);
+      },
+    );
+
+    test('leaves the clock of a frame on a network alone', () async {
+      provider = providerFor(frame, now: () => now);
+      await provider.connectToDevice(frameDevice);
+      await settle();
+      expect(frame.requestsTo('POST', '/api/time'), isEmpty);
+    });
+
+    test('switches modes and says whether the frame restarts', () async {
+      frame.config['wifi_mode'] = 'hotspot';
+      provider = await connectedProvider(frame, device: hotspotFrame);
+      expect(
+        (await provider.switchWifiMode('sta', ssid: 'HomeNet'))!.restart,
+        isTrue,
+      );
+      expect(frame.config['wifi_mode'], 'sta');
+    });
+  });
+
   group('connectToDevice', () {
     tearDown(() => provider.dispose());
 
@@ -62,6 +284,33 @@ void main() {
       expect(provider.grayBlackY, isNull);
       expect(provider.grayWhiteY, isNull);
       expect(provider.grayGamma, isNull);
+    });
+
+    test('a hotspot frame is not pinged while the app is away on the '
+        'internet (esp32-photoframe #90)', () {
+      fakeAsync((async) {
+        frame.config['wifi_mode'] = 'hotspot';
+        provider = providerFor(frame);
+        provider.connectToDevice(
+          const Device(name: 'Booth', host: kHotspotHost),
+        );
+        async.flushMicrotasks();
+        final gate = Completer<void>();
+        provider.wifiBinding.overInternet(() => gate.future);
+        final pings = frame.requestsTo('POST', '/api/keep_alive').length;
+        async.elapse(const Duration(seconds: 65));
+        expect(frame.requestsTo('POST', '/api/keep_alive'), hasLength(pings));
+        expect(provider.deviceOffline, isFalse);
+        gate.complete();
+        async.elapse(const Duration(seconds: 30));
+        expect(
+          frame.requestsTo('POST', '/api/keep_alive').length,
+          greaterThan(pings),
+        );
+        provider.dispose();
+        async.flushTimers(flushPeriodicTimers: false);
+      });
+      provider = providerFor(frame); // for tearDown
     });
 
     test('an unreachable frame throws, and is offline after a retry', () {
@@ -165,6 +414,39 @@ void main() {
         expect(provider.deviceOffline, isFalse);
         provider.dispose();
         expect(async.periodicTimerCount, 0);
+      });
+    });
+
+    test('a hotspot frame\'s session stops when another frame answers in '
+        'its place (esp32-photoframe #90)', () {
+      fakeAsync((async) {
+        frame.systemInfo['device_id'] = '907069115790';
+        provider = providerFor(frame);
+        provider
+            .connectToDevice(
+              const Device(
+                name: 'Booth',
+                host: kHotspotHost,
+                hotspotSsid: 'PhotoFrame - 15790',
+                hotspotPassword: 'p',
+              ),
+            )
+            .ignore();
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 30));
+        expect(provider.deviceOffline, isFalse);
+
+        // The phone moved to another frame's hotspot
+        frame.systemInfo['device_id'] = '9070691bbbbb';
+        final keepAlives = frame.requestsTo('POST', '/api/keep_alive').length;
+        async.elapse(const Duration(seconds: 30));
+        expect(provider.deviceOffline, isTrue);
+        expect(
+          frame.requestsTo('POST', '/api/keep_alive'),
+          hasLength(keepAlives),
+        );
+        expect(async.periodicTimerCount, 0);
+        provider.dispose();
       });
     });
 

@@ -225,6 +225,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
               child: CachedNetworkImage(
                 imageUrl: imageUrl,
                 httpHeaders: imageHeaders,
+                cacheKey: context.read<DeviceProvider>().imageCacheKey(
+                  imageUrl,
+                ),
                 fit: BoxFit.contain,
                 placeholder: (_, _) => const SizedBox(
                   height: 100,
@@ -675,6 +678,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
                               CachedNetworkImage(
                                 imageUrl: imageUrl,
                                 httpHeaders: imageHeaders,
+                                cacheKey: context
+                                    .read<DeviceProvider>()
+                                    .imageCacheKey(imageUrl),
                                 fit: BoxFit.cover,
                                 placeholder: (_, _) => Container(
                                   color: Theme.of(

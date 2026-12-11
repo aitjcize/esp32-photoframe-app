@@ -2,6 +2,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/services/api_client.dart';
+import 'package:esp32_photoframe_app/services/hotspot_wifi.dart';
+import 'package:esp32_photoframe_app/services/wifi_binding.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,18 +27,57 @@ void resetStorage([Map<String, Object> prefs = const {}]) {
   FlutterSecureStorage.setMockInitialValues({});
 }
 
-/// A provider whose clients talk to [frame].
-DeviceProvider providerFor(FakeFrame frame) => DeviceProvider(
+/// The phone's side of frames' hotspots, recorded in [calls] rather than done
+class FakeHotspotWifi implements HotspotWifi {
+  @override
+  bool canJoin = true;
+  bool joins = true;
+
+  /// What a WiFi scan sees; null: the phone can't scan
+  Set<String>? visible;
+
+  /// The network the phone is on
+  String? currentSsid;
+
+  @override
+  Future<bool> isOn(String ssid) async => currentSsid == ssid;
+  final calls = <String>[];
+
+  @override
+  Future<bool> join(String ssid, String password) async {
+    calls.add('join $ssid $password');
+    return joins;
+  }
+
+  @override
+  Future<void> leave(String? ssid) async => calls.add('leave $ssid');
+
+  @override
+  Future<Set<String>?> visibleSsids() async => visible;
+}
+
+/// A provider whose clients talk to [frame]. WiFi binding is recorded in
+/// [wifiBindings] rather than done, and hotspots joined in [hotspotWifi].
+DeviceProvider providerFor(
+  FakeFrame frame, {
+  List<bool>? wifiBindings,
+  HotspotWifi? hotspotWifi,
+  DateTime Function()? now,
+}) => DeviceProvider(
   apiClientFactory: ({required baseUrl, required password}) =>
       ApiClient(baseUrl: baseUrl, password: password, client: frame.client),
+  wifiBinding: WifiBinding((wifiOnly) async => wifiBindings?.add(wifiOnly)),
+  hotspotWifi: hotspotWifi ?? FakeHotspotWifi(),
+  now: now ?? DateTime.now,
 );
 
 /// A provider connected to [frame], with its first settings refresh done.
 Future<DeviceProvider> connectedProvider(
   FakeFrame frame, {
   Device device = frameDevice,
+  List<bool>? wifiBindings,
 }) async {
-  final provider = providerFor(frame);
+  final provider = providerFor(frame, wifiBindings: wifiBindings);
   await provider.connectToDevice(device);
   await settle();
   return provider;

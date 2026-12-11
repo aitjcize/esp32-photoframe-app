@@ -5,15 +5,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/device.dart';
 
-/// Saved frames. Name, host and port live in preferences; each frame's
-/// password lives in secure storage (the Keychain on iOS, Keystore-backed on
-/// Android): preferences are a plain file, which on iOS goes into device
-/// backups.
+/// Saved frames. Name, host, port and hotspot name live in preferences; each
+/// frame's passwords (its API's and its hotspot's) live in secure storage
+/// (the Keychain on iOS, Keystore-backed on Android): preferences are a plain
+/// file, which on iOS goes into device backups.
 class SavedDevices {
   static const _key = 'saved_devices';
   static const _secure = FlutterSecureStorage();
 
-  static String _passwordKey(Device d) => 'frame_password:${d.host}:${d.port}';
+  // Hotspot frames all share one address, so their hotspot names the entry
+  static String _id(Device d) => d.hotspotSsid.isEmpty
+      ? '${d.host}:${d.port}'
+      : '${d.host}:${d.port}:${d.hotspotSsid}';
+  static String _passwordKey(Device d) => 'frame_password:${_id(d)}';
+  static String _hotspotPasswordKey(Device d) => 'hotspot_password:${_id(d)}';
+
+  static Device _withoutSecrets(Device d) =>
+      d.copyWith(password: '', hotspotPassword: '');
 
   static Future<List<Device>> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -33,16 +41,22 @@ class SavedDevices {
       }
       await prefs.setStringList(
         _key,
-        stored
-            .map((d) => jsonEncode(d.copyWith(password: '').toJson()))
-            .toList(),
+        stored.map((d) => jsonEncode(_withoutSecrets(d).toJson())).toList(),
       );
     }
 
     final devices = <Device>[];
     for (final d in stored) {
       final password = await _secure.read(key: _passwordKey(d));
-      devices.add(d.copyWith(password: password ?? ''));
+      final hotspotPassword = d.hotspotSsid.isEmpty
+          ? null
+          : await _secure.read(key: _hotspotPasswordKey(d));
+      devices.add(
+        d.copyWith(
+          password: password ?? '',
+          hotspotPassword: hotspotPassword ?? '',
+        ),
+      );
     }
     return devices;
   }
@@ -54,10 +68,16 @@ class SavedDevices {
       } else {
         await _secure.delete(key: _passwordKey(d));
       }
+      if (d.hotspotPassword.isNotEmpty) {
+        await _secure.write(
+          key: _hotspotPasswordKey(d),
+          value: d.hotspotPassword,
+        );
+      }
     }
     final prefs = await SharedPreferences.getInstance();
     final json = devices
-        .map((d) => jsonEncode(d.copyWith(password: '').toJson()))
+        .map((d) => jsonEncode(_withoutSecrets(d).toJson()))
         .toList();
     await prefs.setStringList(_key, json);
   }
@@ -65,9 +85,7 @@ class SavedDevices {
   static Future<void> addDevice(Device device) async {
     final devices = await load();
     // Update existing or add new
-    final index = devices.indexWhere(
-      (d) => d.host == device.host && d.port == device.port,
-    );
+    final index = devices.indexWhere((d) => d == device);
     if (index >= 0) {
       devices[index] = device;
     } else {
@@ -78,8 +96,9 @@ class SavedDevices {
 
   static Future<void> removeDevice(Device device) async {
     final devices = await load();
-    devices.removeWhere((d) => d.host == device.host && d.port == device.port);
+    devices.removeWhere((d) => d == device);
     await save(devices);
     await _secure.delete(key: _passwordKey(device));
+    await _secure.delete(key: _hotspotPasswordKey(device));
   }
 }

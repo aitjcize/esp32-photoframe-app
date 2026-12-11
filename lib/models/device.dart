@@ -1,3 +1,13 @@
+/// Where a frame in standalone hotspot mode (esp32-photoframe #90) serves its
+/// API: its own hotspot's address, the same for every such frame.
+const kHotspotHost = '192.168.4.1';
+
+/// The name of the hotspot a frame with [deviceId] makes, for setup and in
+/// standalone hotspot mode: as the firmware's get_setup_ap_ssid() builds it
+String hotspotSsidFor(String deviceId) => deviceId.length < 12
+    ? ''
+    : 'PhotoFrame - ${deviceId.substring(7, 12).toUpperCase()}';
+
 class Device {
   final String name;
   final String host;
@@ -7,20 +17,49 @@ class Device {
   /// the frame does not ask for one, which is the firmware default.
   final String password;
 
+  /// A hotspot frame's own WiFi, which the app joins to reach it. Its name
+  /// tells such frames apart: they all share [kHotspotHost]. Empty when
+  /// unknown.
+  final String hotspotSsid;
+  final String hotspotPassword;
+
   const Device({
     required this.name,
     required this.host,
     this.port = 80,
     this.password = '',
+    this.hotspotSsid = '',
+    this.hotspotPassword = '',
   });
 
   String get baseUrl => 'http://$host:$port';
 
-  Device copyWith({String? name, String? password}) => Device(
+  /// Reached over the frame's own hotspot rather than a home network
+  bool get isHotspot => host == kHotspotHost;
+
+  /// What its online status is kept under: a hotspot frame is online while
+  /// its hotspot is up, and they all share [kHotspotHost]
+  String get onlineKey =>
+      hotspotSsid.isEmpty ? host : hotspotOnlineKey(hotspotSsid);
+
+  static String hotspotOnlineKey(String ssid) => 'hotspot:$ssid';
+
+  /// Whether the app knows how to join this frame's hotspot
+  bool get canJoinHotspot =>
+      isHotspot && hotspotSsid.isNotEmpty && hotspotPassword.isNotEmpty;
+
+  Device copyWith({
+    String? name,
+    String? password,
+    String? hotspotSsid,
+    String? hotspotPassword,
+  }) => Device(
     name: name ?? this.name,
     host: host,
     port: port,
     password: password ?? this.password,
+    hotspotSsid: hotspotSsid ?? this.hotspotSsid,
+    hotspotPassword: hotspotPassword ?? this.hotspotPassword,
   );
 
   Map<String, dynamic> toJson() => {
@@ -30,6 +69,8 @@ class Device {
     // Omitted rather than written empty, so a frame with no password leaves
     // no password-shaped entry behind.
     if (password.isNotEmpty) 'password': password,
+    if (hotspotSsid.isNotEmpty) 'hotspot_ssid': hotspotSsid,
+    if (hotspotPassword.isNotEmpty) 'hotspot_password': hotspotPassword,
   };
 
   factory Device.fromJson(Map<String, dynamic> json) => Device(
@@ -37,14 +78,19 @@ class Device {
     host: json['host'] as String,
     port: json['port'] as int? ?? 80,
     password: json['password'] as String? ?? '',
+    hotspotSsid: json['hotspot_ssid'] as String? ?? '',
+    hotspotPassword: json['hotspot_password'] as String? ?? '',
   );
 
   @override
   bool operator ==(Object other) =>
-      other is Device && other.host == host && other.port == port;
+      other is Device &&
+      other.host == host &&
+      other.port == port &&
+      other.hotspotSsid == hotspotSsid;
 
   @override
-  int get hashCode => Object.hash(host, port);
+  int get hashCode => Object.hash(host, port, hotspotSsid);
 }
 
 class SystemInfo {

@@ -43,6 +43,28 @@ final _endpoints = <_Endpoint>[
   _Endpoint('keepAlive', (a) => a.keepAlive(), 'POST', '/api/keep_alive'),
   _Endpoint('getConfig', (a) => a.getConfig(), 'GET', '/api/config'),
   _Endpoint(
+    'setTime',
+    (a) => a.setTime(DateTime.fromMillisecondsSinceEpoch(1796957956500)),
+    'POST',
+    '/api/time',
+    body: {'timestamp': 1796957956},
+  ),
+  _Endpoint('scanWifi', (a) => a.scanWifi(), 'GET', '/api/wifi/scan'),
+  _Endpoint(
+    'setWifiMode to the hotspot',
+    (a) => a.setWifiMode('hotspot'),
+    'POST',
+    '/api/wifi/mode',
+    body: {'mode': 'hotspot'},
+  ),
+  _Endpoint(
+    'setWifiMode to a network',
+    (a) => a.setWifiMode('sta', ssid: 'HomeNet', password: 'hunter22'),
+    'POST',
+    '/api/wifi/mode',
+    body: {'mode': 'sta', 'ssid': 'HomeNet', 'password': 'hunter22'},
+  ),
+  _Endpoint(
     'updateConfig',
     (a) => a.updateConfig({'device_name': 'Hall', 'auto_rotate': false}),
     'PATCH',
@@ -146,8 +168,60 @@ void main() {
   late ApiClient api;
 
   setUp(() {
-    frame = FakeFrame();
+    // In hotspot mode, the one that takes the client's clock
+    frame = FakeFrame(config: {'wifi_mode': 'hotspot'});
     api = ApiClient(baseUrl: 'http://frame:8080', client: frame.client);
+  });
+
+  group('WiFi (esp32-photoframe #90)', () {
+    test('scanWifi reads the networks and skips nameless ones', () async {
+      frame.networks = [
+        {'ssid': 'HomeNet', 'rssi': -48, 'auth': 'WPA2'},
+        {'ssid': '', 'rssi': -50, 'auth': 'Open'},
+      ];
+      final networks = await api.scanWifi();
+      expect(networks.map((n) => (n.ssid, n.rssi, n.auth)), [
+        ('HomeNet', -48, 'WPA2'),
+      ]);
+    });
+
+    test('setWifiMode says whether the frame restarts', () async {
+      expect((await api.setWifiMode('hotspot')).restart, isFalse); // already
+      final sta = await api.setWifiMode('sta', ssid: 'Cafe');
+      expect(sta.restart, isTrue);
+      expect(sta.hotspotPassword, isNull);
+    });
+
+    test('setWifiMode gives up on a frame that stops answering', () async {
+      final slow = ApiClient(
+        baseUrl: 'http://frame',
+        client: MockClient((_) => Completer<http.Response>().future),
+      );
+      ApiClient.wifiModeTimeout = const Duration(milliseconds: 10);
+      addTearDown(
+        () => ApiClient.wifiModeTimeout = const Duration(seconds: 45),
+      );
+      await expectLater(
+        slow.setWifiMode('sta', ssid: 'HomeNet'),
+        throwsA(isA<TimeoutException>()),
+      );
+    });
+
+    test('setWifiMode names the hotspot and its new password', () async {
+      frame.config['wifi_mode'] = 'sta';
+      final result = await api.setWifiMode('hotspot');
+      expect(result.restart, isTrue);
+      expect(result.hotspotSsid, 'PhotoFrame - 1A2B');
+      expect(result.hotspotPassword, 'newpassword1');
+    });
+
+    test('setWifiMode sends no password when none is typed', () async {
+      await api.setWifiMode('sta', ssid: 'HomeNet', password: '');
+      expect(jsonDecode(frame.requests.last.body), {
+        'mode': 'sta',
+        'ssid': 'HomeNet',
+      });
+    });
   });
 
   group('every endpoint', () {

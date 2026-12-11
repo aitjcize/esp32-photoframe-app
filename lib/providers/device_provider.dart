@@ -8,8 +8,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/album.dart';
 import '../models/config.dart';
 import '../models/device.dart';
+import '../models/wifi_network.dart';
 import '../services/api_client.dart';
+import '../services/hotspot_wifi.dart';
 import '../services/saved_devices.dart';
+import '../services/wifi_binding.dart';
 
 /// Builds the client for a frame. Tests swap in one backed by a mock.
 typedef ApiClientFactory =
@@ -50,11 +53,61 @@ class FramePasswordException implements Exception {
   String toString() => message;
 }
 
+/// The frame that answered at the hotspot address is another hotspot frame:
+/// the phone is on [reached]'s hotspot, not [expected]'s
+class WrongHotspotFrameException implements Exception {
+  const WrongHotspotFrameException(this.reached, this.expected);
+
+  final String reached;
+  final String expected;
+
+  @override
+  String toString() =>
+      'The phone is on "$reached", not "$expected". Join "$expected" in '
+      'WiFi settings, then try again.';
+}
+
+/// The phone could not join the hotspot frame's hotspot: nothing is sent to
+/// whatever answers at the shared address, which may be another frame
+class HotspotJoinFailedException implements Exception {
+  const HotspotJoinFailedException(this.ssid);
+
+  final String ssid;
+
+  @override
+  String toString() => 'Could not join "$ssid"';
+}
+
 class DeviceProvider extends ChangeNotifier {
-  DeviceProvider({ApiClientFactory apiClientFactory = _defaultApiClient})
-    : _newApiClient = apiClientFactory;
+  DeviceProvider({
+    ApiClientFactory apiClientFactory = _defaultApiClient,
+    WifiBinding? wifiBinding,
+    HotspotWifi hotspotWifi = HotspotWifi.shared,
+    DateTime Function() now = DateTime.now,
+  }) : _newApiClient = apiClientFactory,
+       _wifiBinding = wifiBinding ?? WifiBinding.shared,
+       _hotspotWifi = hotspotWifi,
+       _now = now;
 
   final ApiClientFactory _newApiClient;
+  final WifiBinding _wifiBinding;
+  final HotspotWifi _hotspotWifi;
+
+  // The frame hotspot this app joined, to leave with the frame
+  String? _joinedHotspot;
+  bool _hotspotJoinFailed = false;
+
+  /// Whether the app could not join the hotspot frame it connected to (no
+  /// password known, or the frame refused it): what a failed first request
+  /// may come down to besides the frame being asleep
+  bool get hotspotJoinFailed => _hotspotJoinFailed;
+
+  /// The app's WiFi binding, for requests to internet services meanwhile
+  WifiBinding get wifiBinding => _wifiBinding;
+  final DateTime Function() _now;
+
+  // Whether this connection already set the frame's clock
+  bool _clockSet = false;
 
   /// The firmware refuses longer passwords (esp32-photoframe #130).
   static const int maxFramePasswordBytes = 63;
@@ -166,6 +219,16 @@ class DeviceProvider extends ChangeNotifier {
     if (_device != device) _config = null;
     _device = device;
     _systemInfo = null;
+    _clockSet = false;
+    await _joinHotspot(device);
+    // Its saved password would go to another frame the phone may be on
+    if (_hotspotJoinFailed && device.hotspotSsid.isNotEmpty) {
+      notifyListeners();
+      throw HotspotJoinFailedException(device.hotspotSsid);
+    }
+    await _setWifiBinding(device.isHotspot);
+    // Just joined: its address (so the binding) may come a moment later
+    if (_joinedHotspot != null) await _wifiBinding.waitUntilBound();
 
     // Resolve .local hostname to IP for API requests. IPv4 only: the
     // firmware also publishes an IPv6 link-local AAAA record, and a bare
@@ -201,8 +264,31 @@ class DeviceProvider extends ChangeNotifier {
 
     return _firstRequest(
       client,
-      client.getSystemInfo,
-      onAnswered: (info) => _systemInfo = info,
+      () async {
+        final info = await client.getSystemInfo();
+        // Every hotspot frame is at the same address
+        final reached = hotspotSsidFor(info.deviceId);
+        if (device.isHotspot &&
+            device.hotspotSsid.isNotEmpty &&
+            reached.isNotEmpty &&
+            reached != device.hotspotSsid) {
+          throw WrongHotspotFrameException(reached, device.hotspotSsid);
+        }
+        return info;
+      },
+      onAnswered: (info) {
+        _systemInfo = info;
+        // A hotspot frame saved without its hotspot (set up from an iPhone)
+        // learns it, so it is told apart from other hotspot frames from now on
+        final learned = hotspotSsidFor(info.deviceId);
+        final current = _device;
+        if (current != null &&
+            current.isHotspot &&
+            current.hotspotSsid.isEmpty &&
+            learned.isNotEmpty) {
+          _device = current.copyWith(hotspotSsid: learned);
+        }
+      },
     );
   }
 
@@ -280,6 +366,8 @@ class DeviceProvider extends ChangeNotifier {
             _markNeedsPassword();
             notifyListeners();
           }
+        } else if (e is WrongHotspotFrameException) {
+          // Not this frame: nothing to retry
         } else if (e is ApiException && e.isRateLimited) {
           _markLockedOut(e.retryAfter);
           _retryFirstRequest(
@@ -550,7 +638,45 @@ class DeviceProvider extends ChangeNotifier {
         'The app still uses the old one.';
   }
 
+  // A hotspot frame is reached over its own WiFi, which the phone isn't on
+  // by itself: a network without internet never wins over the owner's.
+  // Failing to join leaves the first request to say the frame is out of
+  // reach (asleep).
+  Future<void> _joinHotspot(Device device) async {
+    final canJoin = _hotspotWifi.canJoin;
+    final ssid = canJoin && device.canJoinHotspot ? device.hotspotSsid : null;
+    if (_joinedHotspot != ssid) {
+      await _leaveHotspot();
+      if (ssid != null &&
+          await _hotspotWifi.join(ssid, device.hotspotPassword)) {
+        _joinedHotspot = ssid;
+      }
+    }
+    // Without its password, the phone may still be on it (joined by hand)
+    final onIt =
+        _joinedHotspot != null ||
+        (canJoin &&
+            device.isHotspot &&
+            device.hotspotSsid.isNotEmpty &&
+            ssid == null &&
+            await _hotspotWifi.isOn(device.hotspotSsid));
+    _hotspotJoinFailed = canJoin && device.isHotspot && !onIt;
+  }
+
+  Future<void> _leaveHotspot() async {
+    final joined = _joinedHotspot;
+    if (joined == null) return;
+    _joinedHotspot = null;
+    await _hotspotWifi.leave(joined);
+  }
+
+  // Over WiFi while connected to a hotspot frame
+  Future<void> _setWifiBinding(bool wifiOnly) =>
+      wifiOnly ? _wifiBinding.hold(this) : _wifiBinding.release(this);
+
   void disconnect() {
+    _setWifiBinding(false);
+    _leaveHotspot();
     _stopKeepAlive();
     _keepAliveFailures = 0;
     _deviceOffline = false;
@@ -600,8 +726,24 @@ class DeviceProvider extends ChangeNotifier {
 
   Future<void> _sendKeepAlive() async {
     final client = _apiClient;
-    if (client == null) return;
+    if (client == null || _wifiBinding.awayForInternet) return;
     try {
+      // The phone may have moved to another frame's hotspot, at the same
+      // address: requests meant for this frame would reach that one
+      final device = _device;
+      if (device != null && device.isHotspot && device.hotspotSsid.isNotEmpty) {
+        final info = await client.getSystemInfo().timeout(
+          const Duration(seconds: 5),
+        );
+        final reached = hotspotSsidFor(info.deviceId);
+        if (!_isCurrent(client)) return;
+        if (reached.isNotEmpty && reached != device.hotspotSsid) {
+          _deviceOffline = true;
+          _stopKeepAlive();
+          notifyListeners();
+          return;
+        }
+      }
       await client.keepAlive().timeout(const Duration(seconds: 5));
       // Answered by a client setPassword or a reconnect has since replaced:
       // says nothing about the current one.
@@ -688,7 +830,7 @@ class DeviceProvider extends ChangeNotifier {
 
   Future<void> _refreshSettingsInBackground() async {
     final client = _apiClient;
-    if (client == null) return;
+    if (client == null || _wifiBinding.awayForInternet) return;
     try {
       final results = await Future.wait([
         client.getProcessingSettings().timeout(const Duration(seconds: 5)),
@@ -849,7 +991,32 @@ class DeviceProvider extends ChangeNotifier {
   }
 
   Future<void> _refreshConfig() async {
-    _config = await _apiClient!.getConfig();
+    final client = _apiClient!;
+    _config = await client.getConfig();
+    // A hotspot frame has no time server: it takes the phone's clock, once a
+    // connection (esp32-photoframe #90)
+    if (_config!.isHotspot && !_clockSet) {
+      _clockSet = true; // one attempt at a time
+      try {
+        await client.setTime(_now());
+      } catch (e) {
+        _clockSet = false; // tried again on the next refresh
+        debugPrint('Setting the frame\'s clock failed: $e');
+      }
+    }
+  }
+
+  /// Switch the frame to its own hotspot or onto a network (see
+  /// [ApiClient.setWifiMode]); throws the frame's refusal, e.g. a network it
+  /// could not join.
+  Future<WifiModeResult?> switchWifiMode(
+    String mode, {
+    String? ssid,
+    String? password,
+  }) async {
+    final client = _apiClient;
+    if (client == null) return null;
+    return client.setWifiMode(mode, ssid: ssid, password: password);
   }
 
   Future<void> _refreshAlbums() async {
@@ -861,7 +1028,19 @@ class DeviceProvider extends ChangeNotifier {
     _saveCachedAlbums();
   }
 
-  String get _cachePrefix => 'device_${_device?.host ?? "unknown"}';
+  // By identity: hotspot frames all share one address
+  String get _cachePrefix => 'device_${_device?.onlineKey ?? "unknown"}';
+
+  /// The image cache key for [url] on this frame: hotspot frames share an
+  /// address, so the same path on two of them is two images. Null keeps the
+  /// URL as the key.
+  String? imageCacheKey(String url) {
+    final device = _device;
+    if (device == null || !device.isHotspot || device.hotspotSsid.isEmpty) {
+      return null;
+    }
+    return '${device.onlineKey}|$url';
+  }
 
   Future<void> _loadCachedAlbums() async {
     try {
@@ -930,6 +1109,9 @@ class DeviceProvider extends ChangeNotifier {
     _disposed = true;
     _stopKeepAlive();
     _apiClient?.dispose();
+    _leaveHotspot();
+    // A shared binding: one left held keeps the app bound for good
+    _wifiBinding.release(this);
     super.dispose();
   }
 }

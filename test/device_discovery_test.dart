@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/services/device_discovery.dart';
+import 'package:esp32_photoframe_app/services/wifi_binding.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nsd/nsd.dart' as nsd;
+
+import 'support/harness.dart';
 
 nsd.Service service({
   String? name = 'esp32-pframe',
@@ -26,13 +30,25 @@ nsd.Service service({
   },
 );
 
+/// The saved frames' pings among [seen], without the hotspot probes
+List<http.Request> pings(List<http.Request> seen) =>
+    seen.where((r) => r.url.path == '/api/time').toList();
+
 void main() {
   late DeviceDiscovery discovery;
   late List<List<Device>> found;
   late List<Set<String>> online;
 
+  late List<bool> bindings;
+  late FakeHotspotWifi hotspots;
+
   setUp(() {
-    discovery = DeviceDiscovery();
+    bindings = [];
+    hotspots = FakeHotspotWifi();
+    discovery = DeviceDiscovery(
+      wifiBinding: WifiBinding((wifiOnly) async => bindings.add(wifiOnly)),
+      hotspotWifi: hotspots,
+    );
     found = [];
     online = [];
     discovery.devices.listen(found.add);
@@ -161,7 +177,7 @@ void main() {
       }, () => frames(seen));
       expect(online.single, {'study.local', 'hall.local'});
       expect(
-        seen.map((r) => r.url.toString()),
+        pings(seen).map((r) => r.url.toString()),
         unorderedEquals([
           'http://study.local/api/time',
           'http://hall.local:8080/api/time',
@@ -179,20 +195,22 @@ void main() {
           discovery.startOnlineCheck([study]);
         }, () => frames(seen));
         async.flushMicrotasks();
-        expect(seen, hasLength(1));
+        expect(pings(seen), hasLength(1));
         async.elapse(const Duration(seconds: 45));
-        expect(seen, hasLength(4));
+        expect(pings(seen), hasLength(4));
         http.runWithClient(
           () => discovery.updateSavedDevices([study, hall]),
           () => frames(seen),
         );
         async.flushMicrotasks();
-        expect(seen, hasLength(6));
+        expect(pings(seen), hasLength(6));
         async.elapse(const Duration(seconds: 15));
-        expect(seen, hasLength(8));
+        expect(pings(seen), hasLength(8));
+        // Each sweep also looks for a frame on its own hotspot
+        expect(seen.length - pings(seen).length, 6);
         discovery.stopDiscovery();
         async.elapse(const Duration(minutes: 1));
-        expect(seen, hasLength(8));
+        expect(pings(seen), hasLength(8));
       });
     });
 
@@ -230,5 +248,186 @@ void main() {
         discovery.stopDiscovery();
       });
     });
+  });
+
+  group('a frame on its own hotspot (esp32-photoframe #90)', () {
+    Future<void> probe(http.Response Function(http.Request) answer) =>
+        http.runWithClient(
+          discovery.probeHotspot,
+          () => MockClient((r) async => answer(r)),
+        );
+
+    test('is listed by its name when it answers as a frame', () async {
+      await probe((r) {
+        expect(r.url.toString(), 'http://192.168.4.1/api/system-info');
+        return http.Response(
+          jsonEncode({'device_name': 'Booth', 'device_id': 'aabbcc'}),
+          200,
+        );
+      });
+      await pumpEventQueue();
+      expect(discovery.currentDevices.single.name, 'Booth');
+      expect(discovery.currentDevices.single.host, kHotspotHost);
+      expect(discovery.currentOnlineHosts, contains(kHotspotHost));
+      // Over WiFi, kept for the frame found, let go when discovery stops
+      expect(bindings, [true]);
+      await discovery.stopDiscovery();
+      expect(bindings, [true, false]);
+    });
+
+    test('is told apart from other hotspot frames by its id', () async {
+      await probe(
+        (_) => http.Response(
+          jsonEncode({'device_name': 'Booth', 'device_id': '3c84271a2b3c'}),
+          200,
+        ),
+      );
+      final found = discovery.currentDevices.single;
+      expect(found.hotspotSsid, 'PhotoFrame - A2B3C');
+      expect(discovery.currentOnlineHosts, contains(found.onlineKey));
+    });
+
+    test('a saved one is online while the phone sees its hotspot', () async {
+      const booth = Device(
+        name: 'Booth',
+        host: kHotspotHost,
+        hotspotSsid: 'PhotoFrame - AAAAA',
+      );
+      const hall = Device(
+        name: 'Hall',
+        host: kHotspotHost,
+        hotspotSsid: 'PhotoFrame - BBBBB',
+      );
+      hotspots.visible = {'HomeNet', 'PhotoFrame - AAAAA'};
+      final seen = <http.Request>[];
+      await http.runWithClient(
+        () async {
+          discovery.startOnlineCheck([booth, hall]);
+          await pumpEventQueue();
+        },
+        () => MockClient((r) async {
+          seen.add(r);
+          throw const SocketException('not on its hotspot');
+        }),
+      );
+      // Not pinged: unreachable unless the phone is on its hotspot
+      expect(pings(seen), isEmpty);
+      expect(online.last, {booth.onlineKey});
+    });
+
+    test('with a password, still listed, by a generic name', () async {
+      await probe(
+        (_) => http.Response('{"error":"authentication required"}', 401),
+      );
+      expect(discovery.currentDevices.single.name, 'PhotoFrame');
+    });
+
+    test('anything else at that address is not taken for a frame', () async {
+      await probe((_) => http.Response('<html>router</html>', 200));
+      await probe((_) => http.Response('{"model":"router"}', 200));
+      await probe((_) => http.Response('denied', 401));
+      expect(discovery.currentDevices, isEmpty);
+    });
+
+    test('a frame that left its hotspot drops off the list', () async {
+      await probe((_) => http.Response(jsonEncode({'device_id': 'a'}), 200));
+      expect(discovery.currentDevices, hasLength(1));
+      await probe((_) => throw const SocketException('gone'));
+      await pumpEventQueue();
+      expect(discovery.currentDevices, isEmpty);
+      expect(found.last, isEmpty);
+    });
+
+    test(
+      'a frame replaced by something else is dropped, the WiFi let go',
+      () async {
+        await probe((_) => http.Response(jsonEncode({'device_id': 'a'}), 200));
+        await probe((_) => http.Response('{"model":"router"}', 200));
+        await pumpEventQueue();
+        expect(discovery.currentDevices, isEmpty);
+        expect(bindings.last, isFalse);
+      },
+    );
+
+    test('nothing there leaves the list alone', () async {
+      await probe((_) => throw const SocketException('unreachable'));
+      expect(discovery.currentDevices, isEmpty);
+      expect(bindings, [true, false]); // WiFi let go again
+    });
+  });
+
+  test('a hotspot just joined is waited for until the app is bound to it', () {
+    fakeAsync((async) {
+      var checks = 0;
+      final binding = WifiBinding((_) async {}, () async => ++checks >= 3);
+      bool? bound;
+      binding.waitUntilBound().then((b) => bound = b);
+      async.elapse(const Duration(seconds: 2));
+      expect(bound, isTrue);
+      expect(checks, 3);
+
+      final never = WifiBinding((_) async {}, () async => false);
+      bound = null;
+      never.waitUntilBound(timeout: const Duration(seconds: 3)).then((b) {
+        bound = b;
+      });
+      async.elapse(const Duration(seconds: 4));
+      expect(bound, isFalse);
+    });
+  });
+
+  test('the WiFi binding stays while anyone holds it', () async {
+    final calls = <bool>[];
+    final binding = WifiBinding((wifiOnly) async => calls.add(wifiOnly));
+    final frame = Object(), probe = Object();
+    await binding.hold(frame);
+    await binding.hold(frame);
+    // A new holder binds again, to a network joined since (setup's hotspot)
+    await binding.hold(probe);
+    await binding.release(probe); // the device list closing
+    expect(calls, [true, true]);
+    expect(binding.isHeldBy(frame), isTrue);
+    await binding.release(frame);
+    await binding.release(frame);
+    expect(calls, [true, true, false]);
+  });
+
+  test(
+    'an internet request goes out unbound, and the binding comes back',
+    () async {
+      final calls = <bool>[];
+      final binding = WifiBinding((wifiOnly) async => calls.add(wifiOnly));
+      final frame = Object();
+      expect(await binding.overInternet(() async => 1), 1);
+      expect(calls, isEmpty); // nobody held it
+      await binding.hold(frame);
+      final gate = Completer<void>();
+      final first = binding.overInternet(() => gate.future);
+      final second = binding.overInternet(() async {});
+      await binding.hold(Object()); // waits for the requests
+      expect(calls, [true, false]);
+      gate.complete();
+      await Future.wait([first, second]);
+      expect(calls, [true, false, true]);
+      await expectLater(
+        binding.overInternet(() async => throw StateError('offline')),
+        throwsStateError,
+      );
+      expect(calls, [true, false, true, false, true]);
+    },
+  );
+
+  test('a ping that answers after discovery stopped is dropped', () async {
+    final answer = Completer<http.Response>();
+    await http.runWithClient(
+      () async => discovery.startOnlineCheck([
+        const Device(name: 'Study', host: 'study.local'),
+      ]),
+      () => MockClient((r) => answer.future),
+    );
+    await discovery.stopDiscovery();
+    answer.complete(http.Response('{}', 200));
+    await pumpEventQueue();
+    expect(online, isEmpty);
   });
 }

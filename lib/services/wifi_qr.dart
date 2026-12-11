@@ -42,3 +42,11 @@ WifiQr? parseWifiQr(String raw) {
     type: fields['T'] ?? '',
   );
 }
+
+/// The `WIFI:` payload for joining [ssid] with [password], the reserved
+/// characters escaped as the frame's own QR codes do
+String wifiQrPayload(String ssid, String password) {
+  String esc(String s) =>
+      s.replaceAllMapped(RegExp(r'[\\;,:"]'), (m) => '\\${m[0]}');
+  return 'WIFI:T:WPA;S:${esc(ssid)};P:${esc(password)};;';
+}

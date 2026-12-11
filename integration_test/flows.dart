@@ -309,7 +309,11 @@ void appFlows({required bool onDevice}) {
       // the button into view before tapping
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Configure Device'));
+      await tester.scrollUntilVisible(
+        find.text('Configure Device'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Configure Device'));
       await pumpUntil(tester, find.textContaining('configured successfully'));
