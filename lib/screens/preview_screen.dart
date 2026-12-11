@@ -1115,7 +1115,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
               setState(() => _strength = v);
               _onParamChanged();
             }),
-            _buildSlider('Shadow Boost', _shadowBoost, 0.0, 1.0, (v) {
+            _buildSlider('Shadow Boost', _shadowBoost, -1.0, 1.0, (v) {
               setState(() => _shadowBoost = v);
               _onParamChanged();
             }),

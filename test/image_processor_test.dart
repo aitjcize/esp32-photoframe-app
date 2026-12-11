@@ -177,6 +177,18 @@ void main() {
       expect(buf.data[0], greaterThan(64));
     });
 
+    test('a negative S-curve shadow boost compresses the shadows', () {
+      final buf = solid(2, 1, 64, 64, 64);
+      // Second pixel in the highlights, which the shadow boost leaves alone
+      buf.data.setRange(4, 7, [192, 192, 192]);
+      final ref = solid(2, 1, 64, 64, 64);
+      ref.data.setRange(4, 7, [192, 192, 192]);
+      applyScurveTonemap(buf, 1.0, -0.5, 1.5, 0.5);
+      applyScurveTonemap(ref, 1.0, 0.0, 1.5, 0.5);
+      expect(buf.data[0], lessThan(64));
+      expect(buf.data[4], ref.data[4]);
+    });
+
     test('S-curve strength 0 is a no-op', () {
       final buf = solid(1, 1, 64, 192, 10);
       applyScurveTonemap(buf, 0, 1, 1, 0.5);

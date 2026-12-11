@@ -143,6 +143,27 @@ void main() {
     expect(find.text('Contrast'), findsNothing);
   });
 
+  testWidgets('shadow boost runs from -1 and keeps a negative value', (
+    tester,
+  ) async {
+    await open(tester, settings: {'toneMode': 'scurve', 'shadowBoost': -0.5});
+    final slider = tester.widget<Slider>(
+      find.descendant(
+        of: find
+            .ancestor(
+              of: find.text('Shadow Boost'),
+              matching: find.byType(Column),
+            )
+            .first,
+        matching: find.byType(Slider),
+      ),
+    );
+    expect(slider.min, -1.0);
+    expect(slider.max, 1.0);
+    expect(slider.value, -0.5);
+    expect(find.text('-0.50'), findsOneWidget);
+  });
+
   testWidgets('settings stored as 32-bit floats still match their preset', (
     tester,
   ) async {
