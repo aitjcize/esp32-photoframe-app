@@ -1,0 +1,3 @@
+- Standalone hotspot frames (firmware v2.24.0): set a frame up to make its own WiFi hotspot, and the app joins that hotspot when you open the frame.
+- A hotspot frame shows as online while its hotspot is in range.
+- Shadow Boost goes negative, to darken shadows.

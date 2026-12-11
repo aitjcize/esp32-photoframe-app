@@ -18,7 +18,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # of the product and file versions while build-number is used as the build suffix.
 # Written by `scripts/version.sh set X.Y.Z` in a release commit, which is then
 # tagged vX.Y.Z; the release workflow checks the two match.
-version: 1.10.0+11000
+version: 1.11.0+11100
 
 environment:
   sdk: ^3.11.4
