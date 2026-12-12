@@ -22,6 +22,8 @@ version: 1.11.0+11100
 
 environment:
   sdk: ^3.11.4
+  # The Flutter CI and F-Droid build with
+  flutter: 3.50.2
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
