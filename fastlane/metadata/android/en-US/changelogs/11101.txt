@@ -1,0 +1,2 @@
+- The hotspot choice is called Hotspot everywhere, as on the frame's web page.
+- The app now records the Flutter version it is built with.
