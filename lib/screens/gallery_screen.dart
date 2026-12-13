@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../models/album.dart' show Album, PhotoInfo;
 import '../providers/device_provider.dart';
+import '../services/api_client.dart' show ApiException;
 import '../services/saved_devices.dart';
 import 'ai_generation_screen.dart';
 import 'preview_screen.dart';
@@ -412,6 +413,63 @@ class _GalleryScreenState extends State<GalleryScreen> {
     }
   }
 
+  Future<void> _moveSelectedImages() async {
+    final provider = context.read<DeviceProvider>();
+    // The selection outlives switching albums: leave out only an album that
+    // holds all of it
+    final targets = provider.albums
+        .map((a) => a.name)
+        .where((name) => !_selectedImages.every((p) => p.startsWith('$name/')))
+        .toList();
+    final target = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Move to album'),
+        children: [
+          for (final name in targets)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, name),
+              child: Text(name),
+            ),
+        ],
+      ),
+    );
+    if (target == null || !mounted) return;
+
+    final api = provider.apiClient;
+    if (api == null) return;
+
+    // Those already there stay put
+    final toMove = _selectedImages
+        .where((p) => !p.startsWith('$target/'))
+        .toList();
+    final count = toMove.length;
+    int moved = 0;
+    String? reason;
+    for (final filepath in toMove) {
+      try {
+        await api.moveImage(filepath, target);
+        moved++;
+      } catch (e) {
+        reason ??= describeMoveFailure(e);
+      }
+    }
+
+    if (mounted) {
+      setState(() => _selectedImages.clear());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            reason == null
+                ? 'Moved $moved image(s) to $target'
+                : 'Moved $moved of $count image(s) to $target: $reason',
+          ),
+        ),
+      );
+      if (_selectedAlbum != null) _selectAlbum(_selectedAlbum!);
+    }
+  }
+
   Future<void> _deleteSelectedImages() async {
     final count = _selectedImages.length;
     final confirmed = await showDialog<bool>(
@@ -536,6 +594,12 @@ class _GalleryScreenState extends State<GalleryScreen> {
                   }),
                   tooltip: 'Select all',
                 ),
+                if (albums.length > 1)
+                  IconButton(
+                    icon: const Icon(Icons.drive_file_move_outline),
+                    onPressed: _moveSelectedImages,
+                    tooltip: 'Move selected',
+                  ),
                 IconButton(
                   icon: const Icon(Icons.delete),
                   onPressed: _deleteSelectedImages,
@@ -758,6 +822,20 @@ class _GalleryScreenState extends State<GalleryScreen> {
       ),
     );
   }
+}
+
+/// Why the frame would not move an image, for the owner. Firmware older
+/// than the move route answers 404 (or, in hotspot mode, a redirect).
+String describeMoveFailure(Object error) {
+  if (error is! ApiException) return '$error';
+  const own404s = {'Image not found', 'Album not found', 'Storage not found'};
+  final status = error.statusCode;
+  if ((status == 404 && !own404s.contains(error.body)) ||
+      (status >= 300 && status < 400) ||
+      status == 405) {
+    return "update the frame's firmware to move images";
+  }
+  return error.body.isEmpty ? 'HTTP $status' : error.body;
 }
 
 class _NewAlbumButton extends StatelessWidget {

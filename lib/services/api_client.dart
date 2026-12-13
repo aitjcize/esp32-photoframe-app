@@ -305,6 +305,17 @@ class ApiClient {
     _checkResponse(response);
   }
 
+  /// Moves an album image, with its thumbnail, into another album
+  /// (esp32-photoframe #182). Older firmware has no such route.
+  Future<void> moveImage(String filepath, String album) async {
+    final response = await _client.post(
+      _uri('/api/move'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'filepath': filepath, 'album': album}),
+    );
+    _checkResponse(response);
+  }
+
   // --- OTA ---
 
   Future<Map<String, dynamic>> getOtaStatus() async {

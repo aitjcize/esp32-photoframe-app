@@ -6,6 +6,7 @@ import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/screens/ai_generation_screen.dart';
 import 'package:esp32_photoframe_app/screens/gallery_screen.dart';
 import 'package:esp32_photoframe_app/screens/preview_screen.dart';
+import 'package:esp32_photoframe_app/services/api_client.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -210,6 +211,94 @@ void main() {
       await tapAndSettle(tester, find.byTooltip('Delete selected'));
       await tapAndSettle(tester, find.text('Delete'));
       expect(find.text('Deleted 0 image(s)'), findsOneWidget);
+    });
+
+    testWidgets('moving the selection files it under the album picked', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.longPress(tiles().first);
+      await tester.pumpAndSettle();
+      await tapAndSettle(tester, find.byTooltip('Move selected'));
+      // The album being viewed is not offered.
+      expect(
+        find.descendant(
+          of: find.byType(SimpleDialog),
+          matching: find.byType(SimpleDialogOption),
+        ),
+        findsOneWidget,
+      );
+      await tapAndSettle(
+        tester,
+        find.widgetWithText(SimpleDialogOption, 'Trips'),
+      );
+      expect(frame.albums['Default'], ['b.epdgz']);
+      expect(frame.albums['Trips'], ['c.epdgz', 'a.epdgz']);
+      expect(find.text('Moved 1 image(s) to Trips'), findsOneWidget);
+      expect(tiles(), findsOneWidget);
+      expect(find.text('Living room'), findsOneWidget);
+    });
+
+    testWidgets('a refused move says why', (tester) async {
+      frame.albums['Trips']!.add('a.epdgz');
+      await open(tester);
+      await tester.longPress(tiles().first);
+      await tester.pumpAndSettle();
+      await tapAndSettle(tester, find.byTooltip('Select all'));
+      await tapAndSettle(tester, find.byTooltip('Move selected'));
+      await tapAndSettle(
+        tester,
+        find.widgetWithText(SimpleDialogOption, 'Trips'),
+      );
+      expect(
+        find.text(
+          'Moved 1 of 2 image(s) to Trips: '
+          'That album has an image of the same name',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a selection kept across albums is offered the album viewed', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.longPress(tiles().first);
+      await tester.pumpAndSettle();
+      await tapAndSettle(tester, find.text('Trips'));
+      await tapAndSettle(tester, find.byTooltip('Move selected'));
+      expect(find.widgetWithText(SimpleDialogOption, 'Trips'), findsOneWidget);
+      expect(find.widgetWithText(SimpleDialogOption, 'Default'), findsNothing);
+    });
+
+    testWidgets('images already in the album picked are left alone', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.longPress(tiles().first);
+      await tester.pumpAndSettle();
+      await tapAndSettle(tester, find.text('Trips'));
+      await tapAndSettle(tester, tiles().first);
+      expect(find.text('2 selected'), findsOneWidget);
+      await tapAndSettle(tester, find.byTooltip('Move selected'));
+      await tapAndSettle(
+        tester,
+        find.widgetWithText(SimpleDialogOption, 'Trips'),
+      );
+      expect(frame.requestsTo('POST', '/api/move'), hasLength(1));
+      expect(frame.albums['Trips'], ['c.epdgz', 'a.epdgz']);
+      expect(find.text('Moved 1 image(s) to Trips'), findsOneWidget);
+    });
+
+    testWidgets('dismissing the album list moves nothing', (tester) async {
+      await open(tester);
+      await tester.longPress(tiles().first);
+      await tester.pumpAndSettle();
+      await tapAndSettle(tester, find.byTooltip('Move selected'));
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      expect(frame.requestsTo('POST', '/api/move'), isEmpty);
     });
 
     testWidgets('a cancelled delete keeps the selection', (tester) async {
@@ -446,6 +535,35 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.byType(PreviewScreen), findsNothing);
+    });
+  });
+
+  group('describeMoveFailure', () {
+    test("the frame's own refusals are passed on", () {
+      const refusals = {
+        'Image not found': 404,
+        'Album not found': 404,
+        'Storage not found': 404,
+        'That album has an image of the same name': 409,
+      };
+      refusals.forEach((body, status) {
+        expect(describeMoveFailure(ApiException(status, body)), body);
+      });
+    });
+
+    test('firmware without the move route is told to update', () {
+      const update = "update the frame's firmware to move images";
+      expect(
+        describeMoveFailure(const ApiException(404, 'This URI does not exist')),
+        update,
+      );
+      expect(describeMoveFailure(const ApiException(302, '')), update);
+      expect(describeMoveFailure(const ApiException(405, '')), update);
+    });
+
+    test('anything else says what it can', () {
+      expect(describeMoveFailure(const ApiException(500, '')), 'HTTP 500');
+      expect(describeMoveFailure(Exception('offline')), 'Exception: offline');
     });
   });
 }

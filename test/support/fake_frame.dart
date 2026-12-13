@@ -384,6 +384,23 @@ class FakeFrame {
         return removed
             ? _json({'status': 'success'})
             : http.Response('{"error":"not found"}', 404);
+      case 'POST /api/move':
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        final path = body['filepath'] as String;
+        final slash = path.indexOf('/');
+        final name = path.substring(slash + 1);
+        final from = albums[path.substring(0, slash)];
+        final to = albums[body['album']];
+        if (from == null || !from.contains(name)) {
+          return http.Response('Image not found', 404);
+        }
+        if (to == null) return http.Response('Album not found', 404);
+        if (to.contains(name)) {
+          return http.Response('That album has an image of the same name', 409);
+        }
+        from.remove(name);
+        to.add(name);
+        return _json({'status': 'success'});
       case 'GET /api/ota/status':
         final status = otaStatus.length > 1
             ? otaStatus.removeAt(0)

@@ -122,6 +122,13 @@ final _endpoints = <_Endpoint>[
     '/api/delete',
     body: {'filepath': 'Default/a.epdgz'},
   ),
+  _Endpoint(
+    'moveImage',
+    (a) => a.moveImage('Default/a.epdgz', 'Trips'),
+    'POST',
+    '/api/move',
+    body: {'filepath': 'Default/a.epdgz', 'album': 'Trips'},
+  ),
   _Endpoint('getOtaStatus', (a) => a.getOtaStatus(), 'GET', '/api/ota/status'),
   _Endpoint(
     'checkOtaUpdate',
