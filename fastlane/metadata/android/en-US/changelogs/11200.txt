@@ -1,0 +1,1 @@
+- Move selected pictures to another album from the gallery (needs frame firmware v2.25.0 or later).
