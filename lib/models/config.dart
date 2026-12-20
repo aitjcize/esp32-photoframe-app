@@ -38,6 +38,9 @@ class DeviceConfig {
   // Whether the device firmware understands rotate_cron. Old firmware only has
   // rotate_interval, so it silently ignores cron rules it can't express.
   final bool supportsCron;
+  // rotate_schedules (esp32-photoframe #180): every source setting is a
+  // schedule's. Null on older firmware, whose source settings are below.
+  final List<Map<String, dynamic>>? rotateSchedules;
   final String rotationMode; // "storage" or "url"
   final String sdRotationMode; // "sequential" or "random"
   final String imageUrl;
@@ -81,6 +84,7 @@ class DeviceConfig {
     required this.autoRotate,
     required this.rotateCron,
     this.supportsCron = true,
+    this.rotateSchedules,
     required this.rotationMode,
     required this.sdRotationMode,
     required this.imageUrl,
@@ -130,6 +134,13 @@ class DeviceConfig {
               : const ['0 */12 *']),
       // Old firmware reports rotate_interval and no rotate_cron.
       supportsCron: json.containsKey('rotate_cron'),
+      rotateSchedules: json['rotate_schedules'] is List
+          ? [
+              for (final s in json['rotate_schedules'] as List)
+                if (s is Map)
+                  Map<String, dynamic>.of(s.cast<String, dynamic>()),
+            ]
+          : null,
       rotationMode: json['rotation_mode'] as String? ?? 'storage',
       sdRotationMode: json['sd_rotation_mode'] as String? ?? 'sequential',
       imageUrl: json['image_url'] as String? ?? '',

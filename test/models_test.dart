@@ -110,6 +110,25 @@ void main() {
   });
 
   group('DeviceConfig', () {
+    test('rotate_schedules only from firmware that has them', () {
+      expect(DeviceConfig.fromJson({}).rotateSchedules, isNull);
+      final c = DeviceConfig.fromJson({
+        'rotate_schedules': [
+          {
+            'id': '00000000',
+            'cron': ['0 8 *'],
+          },
+          'junk',
+        ],
+      });
+      expect(c.rotateSchedules, [
+        {
+          'id': '00000000',
+          'cron': ['0 8 *'],
+        },
+      ]);
+    });
+
     test('an empty config has the firmware defaults', () {
       final c = DeviceConfig.fromJson({});
       expect(c.displayOrientation, 'landscape');

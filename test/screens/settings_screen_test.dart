@@ -489,6 +489,78 @@ void main() {
     });
   });
 
+  group('per-schedule sources (#180)', () {
+    setUp(() {
+      frame.config['rotate_schedules'] = [
+        {
+          'id': '00000000',
+          'cron': ['0 */12 *'],
+          'source': 'storage',
+          'order': 'random',
+        },
+        {
+          'id': '3f9a12c4',
+          'cron': ['*/15 7-9 1-5'],
+          'source': 'url',
+          'url': 'http://ha.local/dash.png',
+          'access_token': 'tok',
+          'http_header_value': 'v',
+        },
+      ];
+    });
+
+    testWidgets('no device-wide source; each schedule shows its own', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.scrollUntilVisible(find.text('Rotation Schedule'), 200);
+      expect(find.textContaining('Storage, shuffled'), findsOneWidget);
+      expect(find.textContaining('URL: ha.local'), findsOneWidget);
+      expect(find.text('Storage Rotation Order'), findsNothing);
+      expect(find.text('Image URL'), findsNothing);
+      expect(find.text('Custom Header'), findsNothing);
+    });
+
+    testWidgets('the editor saves rotate_schedules alone', (tester) async {
+      shrinkText(tester);
+      await open(tester);
+      await tapTile(tester, 'Rotation Schedule');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(frame.patches.last.keys, ['rotate_schedules']);
+      final sent = (frame.patches.last['rotate_schedules'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(sent.map((s) => s['id']), ['00000000', '3f9a12c4']);
+      expect(sent[1], containsPair('access_token', 'tok'));
+    });
+
+    testWidgets('export leaves out the schedules\' secrets', (tester) async {
+      final clipboard = <String>[];
+      await open(tester);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            clipboard.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await tapTile(tester, 'Export Config');
+      final exported = jsonDecode(clipboard.single) as Map<String, dynamic>;
+      final url = (exported['rotate_schedules'] as List)[1] as Map;
+      expect(url['url'], 'http://ha.local/dash.png');
+      expect(url.containsKey('access_token'), isFalse);
+      expect(url.containsKey('http_header_value'), isFalse);
+    });
+  });
+
   testWidgets('a cron schedule is saved as edited', (tester) async {
     shrinkText(tester);
     await open(tester);

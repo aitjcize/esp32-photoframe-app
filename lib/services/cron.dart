@@ -5,6 +5,8 @@
 // comma lists; day-of-week 0/7 = Sunday. Ported from the device webapp's
 // cron.js (kept in sync).
 
+import 'dart:math';
+
 class CronRule {
   final Set<int> minute;
   final Set<int> hour;
@@ -138,7 +140,20 @@ class ScheduleCard {
   int fromHour;
   int toHour;
   List<String> times; // "HH:MM"
-  String? raw; // advanced override (single expression)
+  String? raw; // advanced override: a rule per line (or separated by ';')
+
+  // A frame schedule's settings (rotate_schedules, esp32-photoframe #180);
+  // unused on firmware before it
+  String id;
+  String source; // storage | url
+  String order; // random | sequential
+  String url;
+  String accessToken;
+  String headerKey;
+  String headerValue;
+  bool saveDownloaded;
+  bool manageConfig; // the URL's server may change the frame's settings
+  Map<String, dynamic> extra; // fields this app doesn't know, sent back as is
 
   ScheduleCard({
     this.daysMode = 'everyday',
@@ -150,8 +165,30 @@ class ScheduleCard {
     this.toHour = 23,
     List<String>? times,
     this.raw,
+    this.id = '',
+    this.source = 'storage',
+    this.order = 'random',
+    this.url = '',
+    this.accessToken = '',
+    this.headerKey = '',
+    this.headerValue = '',
+    this.saveDownloaded = false,
+    this.manageConfig = false,
+    Map<String, dynamic>? extra,
   }) : customDays = customDays ?? <int>{1, 2, 3, 4, 5},
-       times = times ?? <String>['08:00'];
+       times = times ?? <String>['08:00'],
+       extra = extra ?? <String, dynamic>{};
+
+  void copySettingsFrom(ScheduleCard o) {
+    source = o.source;
+    order = o.order;
+    url = o.url;
+    accessToken = o.accessToken;
+    headerKey = o.headerKey;
+    headerValue = o.headerValue;
+    saveDownloaded = o.saveDownloaded;
+    manageConfig = o.manageConfig;
+  }
 }
 
 String _daysToCron(ScheduleCard c) {
@@ -178,7 +215,14 @@ List<String> compileCard(ScheduleCard c) {
   // Advanced mode owns the card whenever raw is non-null — an emptied field
   // must compile to an (invalid) empty rule, not the hidden builder state.
   final raw = c.raw;
-  if (raw != null) return [raw.trim()];
+  if (raw != null) {
+    final rules = raw
+        .split(RegExp(r'[\n;]'))
+        .map((r) => r.trim())
+        .where((r) => r.isNotEmpty)
+        .toList();
+    return rules.isEmpty ? [''] : rules;
+  }
   final dow = _daysToCron(c);
 
   if (c.mode == 'interval') {
@@ -341,6 +385,131 @@ List<ScheduleCard> cardsFromCron(List<String>? exprs) {
   return exprs.map(cardFromCron).toList();
 }
 
+/// One card for a schedule's rules: times on the same days merge, anything
+/// else is advanced, a rule per line.
+ScheduleCard cardFromRules(List<String> rules) {
+  if (rules.length <= 1) {
+    return cardFromCron(rules.isEmpty ? '0 */12 *' : rules.first);
+  }
+  final cards = rules.map(cardFromCron).toList();
+  final first = cards.first;
+  bool sameDays(ScheduleCard c) =>
+      c.daysMode == first.daysMode &&
+      (c.daysMode != 'custom' ||
+          (c.customDays.length == first.customDays.length &&
+              c.customDays.containsAll(first.customDays)));
+  if (cards.every((c) => c.raw == null && c.mode == 'times' && sameDays(c))) {
+    first.times = cards.expand((c) => c.times).toList()..sort();
+    // Merged times may make a rule too long for the frame
+    if (compileCard(first).every(isValidCron)) return first;
+  }
+  return ScheduleCard(raw: rules.join('\n'));
+}
+
+/// A new schedule's id: 8 lowercase hex digits.
+String newScheduleId() {
+  final r = Random.secure();
+  return List.generate(8, (_) => r.nextInt(16).toRadixString(16)).join();
+}
+
+/// The firmware's url_same_server(): scheme, host and port; '' for no URL.
+String serverOf(String url) =>
+    (RegExp(
+              r'^[a-z]+://[^/?#]*',
+              caseSensitive: false,
+            ).firstMatch(url.trim())?.group(0) ??
+            '')
+        .toLowerCase();
+
+/// A URL the frame takes for a schedule: http(s), under 256 characters.
+bool scheduleUrlValid(String url) {
+  final u = url.trim();
+  return u.length < 256 && RegExp(r'^https?://\S+$').hasMatch(u);
+}
+
+/// [card] moved onto a server other schedules use: it takes their switch.
+void adoptManageConfig(List<ScheduleCard> cards, ScheduleCard card) {
+  final server = serverOf(card.url);
+  if (server.isEmpty) return;
+  for (final c in cards) {
+    if (!identical(c, card) && serverOf(c.url) == server) {
+      card.manageConfig = c.manageConfig;
+      return;
+    }
+  }
+}
+
+/// manage_config belongs to a server: [card]'s applies to every card on it.
+void shareManageConfig(List<ScheduleCard> cards, ScheduleCard card) {
+  final server = serverOf(card.url);
+  if (server.isEmpty) return;
+  for (final c in cards) {
+    if (serverOf(c.url) == server) c.manageConfig = card.manageConfig;
+  }
+}
+
+/// A card per frame schedule (rotate_schedules), with its id and settings.
+List<ScheduleCard> cardsFromSchedules(List<Map<String, dynamic>> schedules) {
+  if (schedules.isEmpty) return [ScheduleCard(id: newScheduleId())];
+  final cards = schedules.map((s) {
+    final cron = (s['cron'] as List?)?.map((e) => e.toString()).toList();
+    final card = cardFromRules(cron ?? const []);
+    String str(String key) => s[key] is String ? s[key] as String : '';
+    card
+      ..id = str('id')
+      ..source = s['source'] == 'url' ? 'url' : 'storage'
+      ..order = s['order'] == 'sequential' ? 'sequential' : 'random'
+      ..url = str('url')
+      ..accessToken = str('access_token')
+      ..headerKey = str('http_header_key')
+      ..headerValue = str('http_header_value')
+      ..saveDownloaded = s['save_downloaded_images'] == true
+      ..manageConfig = s['manage_config'] == true
+      ..extra = Map<String, dynamic>.of(s);
+    return card;
+  }).toList();
+  // Shown as the frame decides it: on only if every URL schedule on the
+  // server is (schedules_may_manage)
+  for (final card in cards) {
+    final server = serverOf(card.url);
+    final fetching = cards.where(
+      (c) => c.source == 'url' && serverOf(c.url) == server,
+    );
+    if (server.isNotEmpty && fetching.isNotEmpty) {
+      card.manageConfig = fetching.every((c) => c.manageConfig);
+    }
+  }
+  return cards;
+}
+
+/// rotate_schedules as the frame takes it.
+List<Map<String, dynamic>> schedulesFromCards(List<ScheduleCard> cards) => [
+  for (final c in cards)
+    {
+      ...c.extra,
+      'id': c.id,
+      'cron': compileCard(c),
+      'source': c.source,
+      'order': c.order,
+      // A storage schedule keeps its URL for later, but the frame refuses a
+      // bad one, out of sight here
+      'url': c.source == 'url' || scheduleUrlValid(c.url) ? c.url.trim() : '',
+      'access_token': c.accessToken,
+      'http_header_key': c.headerKey,
+      'http_header_value': c.headerValue,
+      'save_downloaded_images': c.saveDownloaded,
+      'manage_config': c.manageConfig,
+    },
+];
+
+/// One line for a schedule's list tile: its rules and where it rotates from.
+String describeSchedule(ScheduleCard c) {
+  final from = c.source == 'url'
+      ? 'URL: ${Uri.tryParse(c.url)?.host ?? c.url}'
+      : 'Storage, ${c.order == 'sequential' ? 'in order' : 'shuffled'}';
+  return '${describeCard(c)} \u2022 $from';
+}
+
 String _daysLabel(ScheduleCard c) {
   switch (c.daysMode) {
     case 'weekdays':
@@ -373,7 +542,9 @@ String _timeLabel(String hhmm) {
 
 String describeCard(ScheduleCard c) {
   final raw = c.raw;
-  if (raw != null && raw.trim().isNotEmpty) return 'Custom: ${raw.trim()}';
+  if (raw != null && raw.trim().isNotEmpty) {
+    return 'Custom: ${compileCard(c).join('; ')}';
+  }
   final days = _daysLabel(c);
   if (c.mode == 'interval') {
     final unit = c.unit == 'hours' ? 'hours' : 'minutes';

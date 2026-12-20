@@ -282,4 +282,148 @@ void main() {
     ], sleep: const QuietHours(true, 0, 23 * 60 + 59));
     expect(find.text('No upcoming rotations for this schedule.'), findsOne);
   });
+
+  group('frame schedules (#180)', () {
+    late List<Object?> out;
+
+    Future<void> openSchedules(
+      WidgetTester tester,
+      List<Map<String, dynamic>> schedules,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 0.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      out = [];
+      await pumpPushed<Object>(
+        tester,
+        providerFor(FakeFrame()),
+        RotationScheduleScreen(schedules: schedules),
+        out,
+        size: const Size(420, 3000),
+      );
+    }
+
+    Map<String, dynamic> url(String id, String cron, String u) => {
+      'id': id,
+      'cron': [cron],
+      'source': 'url',
+      'url': u,
+    };
+
+    List<Map<String, dynamic>> saved() =>
+        (out.single as List).cast<Map<String, dynamic>>();
+
+    const manage = "Let this server manage the frame's settings";
+
+    testWidgets('each schedule edits its own source', (tester) async {
+      await openSchedules(tester, [
+        {
+          'id': '00000001',
+          'cron': ['0 7 *', '0 9 *'],
+          'future_field': 1,
+        },
+        url('00000002', '0 12 *', 'http://ha.local/dash.png'),
+      ]);
+      expect(find.text('Image URL'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Access Token (optional)'),
+        'tok',
+      );
+      await tester.pumpAndSettle();
+      await save(tester);
+      final s = saved();
+      // Both rules stay in the first schedule, with what the app doesn't know
+      expect(s[0]['cron'], ['0 7,9 *']);
+      expect(s[0]['future_field'], 1);
+      expect(s[0]['source'], 'storage');
+      expect(s[1], containsPair('access_token', 'tok'));
+      expect(s[1], containsPair('id', '00000002'));
+    });
+
+    testWidgets('a URL schedule needs a valid URL', (tester) async {
+      await openSchedules(tester, [url('00000001', '0 8 *', 'http://a/')]);
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Image URL'),
+        'ftp://a',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Enter an http:// or https:// URL'), findsOneWidget);
+      expect(saveEnabled(tester), isFalse);
+    });
+
+    testWidgets('schedules on one server share its manage switch', (
+      tester,
+    ) async {
+      await openSchedules(tester, [
+        url('00000001', '0 8 *', 'http://srv:9607/image/a'),
+        url('00000002', '0 9 *', 'http://srv:9607/image/b'),
+        url('00000003', '0 10 *', 'http://ha.local/c.png'),
+      ]);
+      expect(
+        find.textContaining('Applies to every schedule using this server.'),
+        findsNWidgets(2),
+      );
+      await tester.tap(find.widgetWithText(SwitchListTile, manage).at(1));
+      await tester.pumpAndSettle();
+      final switches = tester
+          .widgetList<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, manage),
+          )
+          .map((w) => w.value);
+      expect(switches, [true, true, false]);
+      await save(tester);
+      expect(saved().map((s) => s['manage_config']), [true, true, false]);
+    });
+
+    testWidgets('a URL moved onto a managing server takes its switch', (
+      tester,
+    ) async {
+      await openSchedules(tester, [
+        {
+          ...url('00000001', '0 8 *', 'http://srv/image/a'),
+          'manage_config': true,
+        },
+        url('00000002', '0 9 *', 'http://ha.local/c.png'),
+      ]);
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Image URL').at(1),
+        'http://srv/image/b',
+      );
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved().map((s) => s['manage_config']), [true, true]);
+    });
+
+    testWidgets('a new schedule starts from the last one\'s settings', (
+      tester,
+    ) async {
+      await openSchedules(tester, [
+        {...url('3f9a12c4', '0 8 *', 'http://a/'), 'access_token': 'tok'},
+      ]);
+      await tester.tap(find.text('Add another schedule'));
+      await tester.pumpAndSettle();
+      await save(tester);
+      final s = saved();
+      expect(s[1], containsPair('url', 'http://a/'));
+      expect(s[1], containsPair('access_token', 'tok'));
+      expect(s[1]['id'], matches(RegExp(r'^[0-9a-f]{8}$')));
+      expect(s[1]['id'], isNot('3f9a12c4'));
+    });
+
+    testWidgets('advanced keeps every rule of the schedule', (tester) async {
+      await openSchedules(tester, [
+        {
+          'id': '00000001',
+          'cron': ['0 7 *', '30 12 *'],
+        },
+      ]);
+      await tester.tap(find.text('Advanced (cron)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Schedule 2'), findsNothing);
+      await tester.tap(find.text('Use builder'));
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(saved().single['cron'], ['0 7 *', '30 12 *']);
+      expect(saved().single['id'], '00000001');
+    });
+  });
 }

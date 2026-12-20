@@ -271,86 +271,100 @@ class SettingsScreen extends StatelessWidget {
                   value: config.autoRotate,
                   onChanged: (v) => provider.updateConfig({'auto_rotate': v}),
                 ),
-                ListTile(
-                  title: const Text('Rotation Schedule'),
-                  subtitle: Text(summarizeSchedule(config.rotateCron)),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _editSchedule(context, provider, config),
-                ),
-                ListTile(
-                  title: const Text('Source'),
-                  subtitle: Text(
-                    config.rotationMode == 'url' ? 'URL' : 'Storage',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _showPicker(
-                    context,
-                    provider,
-                    'Rotation Source',
-                    'rotation_mode',
-                    {'storage': 'Storage', 'url': 'URL'},
-                  ),
-                ),
-                if (config.rotationMode == 'storage')
+                if (config.rotateSchedules != null)
+                  // Every source setting is a schedule's (#180)
                   ListTile(
-                    title: const Text('Storage Rotation Order'),
-                    subtitle: Text(config.sdRotationMode),
+                    title: const Text('Rotation Schedule'),
+                    subtitle: Text(
+                      cardsFromSchedules(
+                        config.rotateSchedules!,
+                      ).map(describeSchedule).join('\n'),
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _editSchedules(context, provider, config),
+                  )
+                else ...[
+                  ListTile(
+                    title: const Text('Rotation Schedule'),
+                    subtitle: Text(summarizeSchedule(config.rotateCron)),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _editSchedule(context, provider, config),
+                  ),
+                  ListTile(
+                    title: const Text('Source'),
+                    subtitle: Text(
+                      config.rotationMode == 'url' ? 'URL' : 'Storage',
+                    ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => _showPicker(
                       context,
                       provider,
-                      'Storage Rotation Order',
-                      'sd_rotation_mode',
-                      {'sequential': 'Sequential', 'random': 'Random'},
+                      'Rotation Source',
+                      'rotation_mode',
+                      {'storage': 'Storage', 'url': 'URL'},
                     ),
                   ),
-                if (config.rotationMode == 'url') ...[
-                  ListTile(
-                    title: const Text('Image URL'),
-                    subtitle: Text(
-                      config.imageUrl.isEmpty ? 'Not set' : config.imageUrl,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  if (config.rotationMode == 'storage')
+                    ListTile(
+                      title: const Text('Storage Rotation Order'),
+                      subtitle: Text(config.sdRotationMode),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _showPicker(
+                        context,
+                        provider,
+                        'Storage Rotation Order',
+                        'sd_rotation_mode',
+                        {'sequential': 'Sequential', 'random': 'Random'},
+                      ),
                     ),
-                    trailing: const Icon(Icons.edit),
-                    onTap: () => _editText(
-                      context,
-                      provider,
-                      'Image URL',
-                      config.imageUrl,
-                      'image_url',
+                  if (config.rotationMode == 'url') ...[
+                    ListTile(
+                      title: const Text('Image URL'),
+                      subtitle: Text(
+                        config.imageUrl.isEmpty ? 'Not set' : config.imageUrl,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.edit),
+                      onTap: () => _editText(
+                        context,
+                        provider,
+                        'Image URL',
+                        config.imageUrl,
+                        'image_url',
+                      ),
                     ),
-                  ),
-                  SwitchListTile(
-                    title: const Text('Save Downloaded Images'),
-                    value: config.saveDownloadedImages,
-                    onChanged: (v) =>
-                        provider.updateConfig({'save_downloaded_images': v}),
-                  ),
-                  ListTile(
-                    title: const Text('Access Token'),
-                    subtitle: Text(
-                      config.accessToken.isEmpty ? 'Not set' : '\u2022' * 8,
+                    SwitchListTile(
+                      title: const Text('Save Downloaded Images'),
+                      value: config.saveDownloadedImages,
+                      onChanged: (v) =>
+                          provider.updateConfig({'save_downloaded_images': v}),
                     ),
-                    trailing: const Icon(Icons.edit),
-                    onTap: () => _editText(
-                      context,
-                      provider,
-                      'Access Token',
-                      config.accessToken,
-                      'access_token',
+                    ListTile(
+                      title: const Text('Access Token'),
+                      subtitle: Text(
+                        config.accessToken.isEmpty ? 'Not set' : '\u2022' * 8,
+                      ),
+                      trailing: const Icon(Icons.edit),
+                      onTap: () => _editText(
+                        context,
+                        provider,
+                        'Access Token',
+                        config.accessToken,
+                        'access_token',
+                      ),
                     ),
-                  ),
-                  ListTile(
-                    title: const Text('Custom Header'),
-                    subtitle: Text(
-                      config.httpHeaderKey.isEmpty
-                          ? 'Not set'
-                          : '${config.httpHeaderKey}: ${config.httpHeaderValue}',
+                    ListTile(
+                      title: const Text('Custom Header'),
+                      subtitle: Text(
+                        config.httpHeaderKey.isEmpty
+                            ? 'Not set'
+                            : '${config.httpHeaderKey}: ${config.httpHeaderValue}',
+                      ),
+                      trailing: const Icon(Icons.edit),
+                      onTap: () => _editHeader(context, provider),
                     ),
-                    trailing: const Icon(Icons.edit),
-                    onTap: () => _editHeader(context, provider),
-                  ),
+                  ],
                 ],
 
                 // === Sleep Schedule (legacy quiet-hours, pre-cron firmware
@@ -566,7 +580,7 @@ class SettingsScreen extends StatelessWidget {
     final sleep = !config.supportsCron && config.sleepScheduleEnabled
         ? QuietHours(true, config.sleepScheduleStart, config.sleepScheduleEnd)
         : null;
-    final result = await Navigator.of(context).push<List<String>>(
+    final result = await Navigator.of(context).push<Object>(
       MaterialPageRoute(
         builder: (_) => RotationScheduleScreen(
           initial: config.rotateCron,
@@ -575,7 +589,7 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
     );
-    if (result == null) return;
+    if (result is! List<String>) return;
 
     final legacyInterval = cronToInterval(result);
     // Old firmware predates rotate_cron: it only understands rotate_interval
@@ -613,6 +627,22 @@ class SettingsScreen extends StatelessWidget {
       updates['rotate_interval'] = legacyInterval;
     }
     provider.updateConfig(updates);
+  }
+
+  Future<void> _editSchedules(
+    BuildContext context,
+    DeviceProvider provider,
+    DeviceConfig config,
+  ) async {
+    final result = await Navigator.of(context).push<Object>(
+      MaterialPageRoute(
+        builder: (_) =>
+            RotationScheduleScreen(schedules: config.rotateSchedules),
+      ),
+    );
+    if (result is List<Map<String, dynamic>>) {
+      provider.updateConfig({'rotate_schedules': result});
+    }
   }
 
   String _formatMinutes(int minutesFromMidnight) {
@@ -1007,6 +1037,16 @@ class SettingsScreen extends StatelessWidget {
       final config = Map<String, dynamic>.of(
         await provider.apiClient!.getRawConfig(),
       )..removeWhere((key, _) => _secretConfigKeys.contains(key));
+      // A schedule's too; import keeps what a schedule leaves out
+      if (config['rotate_schedules'] is List) {
+        config['rotate_schedules'] = [
+          for (final s in config['rotate_schedules'] as List)
+            s is Map
+                ? (Map<String, dynamic>.of(s.cast<String, dynamic>())
+                    ..removeWhere((key, _) => _secretConfigKeys.contains(key)))
+                : s,
+        ];
+      }
       final jsonStr = const JsonEncoder.withIndent('  ').convert(config);
       await Clipboard.setData(ClipboardData(text: jsonStr));
       if (context.mounted) {

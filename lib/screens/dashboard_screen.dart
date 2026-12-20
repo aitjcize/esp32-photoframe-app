@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../models/config.dart';
 import '../providers/device_provider.dart';
 import '../services/cron.dart';
 import '../services/saved_devices.dart';
@@ -219,10 +220,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         'Schedule',
                         summarizeSchedule(config.rotateCron),
                       ),
-                      _InfoRow(
-                        'Source',
-                        config.rotationMode == 'url' ? 'URL' : 'Storage',
-                      ),
+                      _InfoRow('Source', _sources(config)),
                       _InfoRow(
                         'Deep Sleep',
                         config.deepSleepEnabled ? 'Enabled' : 'Disabled',
@@ -286,4 +284,16 @@ class _InfoRow extends StatelessWidget {
       ),
     );
   }
+}
+
+// Where the frame rotates from: each schedule's source on firmware with
+// schedules (#180), else the device-wide one
+String _sources(DeviceConfig config) {
+  final modes =
+      config.rotateSchedules?.map((s) => s['source']).toSet() ??
+      {config.rotationMode};
+  return [
+    if (modes.any((m) => m != 'url')) 'Storage',
+    if (modes.contains('url')) 'URL',
+  ].join(', ');
 }

@@ -3,16 +3,21 @@ import 'package:flutter/material.dart';
 import '../services/cron.dart';
 
 /// Full-screen editor for the rotation schedule. Pops with the compiled
-/// `List<String>` of cron expressions (or null if cancelled).
+/// `List<String>` of cron expressions, or with [schedules] given, the frame's
+/// `rotate_schedules` (null if cancelled).
 class RotationScheduleScreen extends StatefulWidget {
   final List<String> initial;
+  // The frame's schedules, each with its own image source (#180); null on
+  // firmware before them, whose source is device-wide
+  final List<Map<String, dynamic>>? schedules;
   final QuietHours? sleep;
   // False when the device runs pre-cron firmware, which only understands a
   // single every-day interval. Drives an advisory banner.
   final bool supportsCron;
   const RotationScheduleScreen({
     super.key,
-    required this.initial,
+    this.initial = const [],
+    this.schedules,
     this.sleep,
     this.supportsCron = true,
   });
@@ -27,7 +32,9 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.supportsCron) {
+    if (widget.schedules != null) {
+      _cards = cardsFromSchedules(widget.schedules!);
+    } else if (widget.supportsCron) {
       _cards = cardsFromCron(widget.initial);
     } else {
       // Pre-cron firmware only understands a single every-day interval. Derive
@@ -54,6 +61,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     return card;
   }
 
+  bool get _withSettings => widget.schedules != null;
   List<String> get _compiled => compileCards(_cards);
   int get _totalRules => _compiled.length;
 
@@ -101,7 +109,19 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   // The device rejects the whole config on any invalid rule or a rule set
   // over the 7-rule budget, so only allow saving a schedule it will accept.
   bool get _canSave =>
-      _compiled.isNotEmpty && _totalRules <= 7 && _compiled.every(isValidCron);
+      _compiled.isNotEmpty &&
+      _totalRules <= 7 &&
+      _compiled.every(isValidCron) &&
+      (!_withSettings ||
+          _cards.every((c) => c.source != 'url' || scheduleUrlValid(c.url)));
+
+  // A new schedule starts from the last one's settings, so a token isn't
+  // retyped
+  ScheduleCard _newCard() {
+    final card = ScheduleCard(id: newScheduleId());
+    if (_withSettings && _cards.isNotEmpty) card.copySettingsFrom(_cards.last);
+    return card;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -117,7 +137,10 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
         actions: [
           TextButton(
             onPressed: _canSave
-                ? () => Navigator.pop(context, _compiled)
+                ? () => Navigator.pop<Object>(
+                    context,
+                    _withSettings ? schedulesFromCards(_cards) : _compiled,
+                  )
                 : null,
             child: const Text('Save'),
           ),
@@ -144,7 +167,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
             OutlinedButton.icon(
               onPressed: _totalRules >= 7
                   ? null
-                  : () => setState(() => _cards.add(ScheduleCard())),
+                  : () => setState(() => _cards.add(_newCard())),
               icon: const Icon(Icons.add),
               label: const Text('Add another schedule'),
             ),
@@ -189,6 +212,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
 
   Widget _buildCard(int idx, ScheduleCard card) {
     return Card(
+      key: ObjectKey(card),
       margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -221,7 +245,18 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
                 alignment: Alignment.centerLeft,
                 child: TextButton(
                   onPressed: () => setState(() {
-                    if (card.raw == null) {
+                    if (_withSettings) {
+                      // A schedule keeps all its rules, and its settings
+                      if (card.raw == null) {
+                        card.raw = compileCard(card).join('\n');
+                      } else {
+                        final next = cardFromRules(compileCard(card))
+                          ..id = card.id
+                          ..extra = card.extra
+                          ..copySettingsFrom(card);
+                        _cards[idx] = next;
+                      }
+                    } else if (card.raw == null) {
                       final rules = compileCard(card);
                       card.raw = rules.isNotEmpty ? rules.first : '0 */12 *';
                       // A times card with several distinct minutes compiles to
@@ -244,6 +279,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
                   ),
                 ),
               ),
+            if (_withSettings) ..._buildSource(card),
           ],
         ),
       ),
@@ -251,17 +287,127 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   }
 
   Widget _buildRaw(ScheduleCard card) {
-    final valid = card.raw == null || isValidCron(card.raw!);
+    final valid = compileCard(card).every(isValidCron);
     return TextFormField(
       initialValue: card.raw,
+      minLines: 1,
+      maxLines: _withSettings ? 7 : 1,
       decoration: InputDecoration(
         labelText: 'Cron expression',
-        helperText: 'minute hour day-of-week',
+        helperText: _withSettings
+            ? 'minute hour day-of-week, a rule per line'
+            : 'minute hour day-of-week',
         border: const OutlineInputBorder(),
         errorText: valid ? null : 'Invalid cron expression',
       ),
       onChanged: (v) => setState(() => card.raw = v),
     );
+  }
+
+  // Where the schedule's pictures come from
+  List<Widget> _buildSource(ScheduleCard card) {
+    final server = serverOf(card.url);
+    final shared =
+        server.isNotEmpty &&
+        _cards.any((c) => !identical(c, card) && serverOf(c.url) == server);
+    Widget field(
+      String label,
+      String value,
+      ValueChanged<String> onChanged, {
+      String? hint,
+      String? error,
+      bool obscure = false,
+    }) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: TextFormField(
+        initialValue: value,
+        obscureText: obscure,
+        decoration: InputDecoration(
+          labelText: label,
+          helperText: hint,
+          errorText: error,
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+        onChanged: (v) => setState(() => onChanged(v)),
+      ),
+    );
+    return [
+      const Divider(height: 24),
+      Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        children: [
+          _dropdown<String>(
+            label: 'Source',
+            value: card.source,
+            items: const {'storage': 'Storage', 'url': 'URL'},
+            onChanged: (v) => setState(() {
+              card.source = v;
+              adoptManageConfig(_cards, card);
+            }),
+          ),
+          if (card.source == 'storage')
+            _dropdown<String>(
+              label: 'Order',
+              value: card.order,
+              items: const {'random': 'Random', 'sequential': 'In order'},
+              onChanged: (v) => setState(() => card.order = v),
+            ),
+        ],
+      ),
+      if (card.source == 'url') ...[
+        field(
+          'Image URL',
+          card.url,
+          (v) {
+            card.url = v;
+            adoptManageConfig(_cards, card);
+          },
+          error: scheduleUrlValid(card.url)
+              ? null
+              : 'Enter an http:// or https:// URL',
+        ),
+        field(
+          'Access Token (optional)',
+          card.accessToken,
+          (v) => card.accessToken = v,
+          hint: 'Sent as Authorization: Bearer, to this URL only',
+          obscure: true,
+        ),
+        field(
+          'Custom Header Name',
+          card.headerKey,
+          (v) => card.headerKey = v.trim(),
+        ),
+        field(
+          'Custom Header Value',
+          card.headerValue,
+          (v) => card.headerValue = v,
+          obscure: true,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Save Downloaded Images'),
+          value: card.saveDownloaded,
+          onChanged: (v) => setState(() => card.saveDownloaded = v),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text("Let this server manage the frame's settings"),
+          subtitle: Text(
+            'Its responses may change this frame\'s settings, as the '
+            'PhotoFrame server does. Only for a server you trust.'
+            '${shared ? ' Applies to every schedule using this server.' : ''}',
+          ),
+          value: card.manageConfig,
+          onChanged: (v) => setState(() {
+            card.manageConfig = v;
+            shareManageConfig(_cards, card);
+          }),
+        ),
+      ],
+    ];
   }
 
   // Simplified editor for pre-cron firmware: a single every-day interval.

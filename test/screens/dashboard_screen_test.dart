@@ -76,6 +76,24 @@ void main() {
     expect(row(tester, 'Deep Sleep'), 'Disabled');
   });
 
+  testWidgets('every schedule\'s source is listed', (tester) async {
+    frame.config['rotate_schedules'] = [
+      {
+        'id': '00000000',
+        'cron': ['0 8 *'],
+        'source': 'url',
+      },
+      {
+        'id': '00000001',
+        'cron': ['0 9 *'],
+        'source': 'storage',
+      },
+    ];
+    await open(tester);
+    await tester.scrollUntilVisible(find.text('Deep Sleep'), 200);
+    expect(row(tester, 'Source'), 'Storage, URL');
+  });
+
   testWidgets('no battery, no battery row; no image, no image card', (
     tester,
   ) async {

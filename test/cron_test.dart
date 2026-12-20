@@ -268,4 +268,100 @@ void main() {
       expect(cronToInterval(['0 9 *', '0 18 *']), isNull);
     });
   });
+
+  group('frame schedules (#180)', () {
+    Map<String, dynamic> sched(List<String> cron, [Map<String, dynamic>? f]) =>
+        {'id': '', 'cron': cron, ...?f};
+
+    test('a schedule is a card, and back the same', () {
+      final schedules = [
+        sched(
+          ['*/15 7-9 1-5'],
+          {
+            'id': '3f9a12c4',
+            'source': 'url',
+            'order': 'random',
+            'url': 'http://ha.local/d.png',
+            'access_token': 'tok',
+            'http_header_key': 'X-Key',
+            'http_header_value': 'v',
+            'save_downloaded_images': true,
+            'manage_config': true,
+            'future_field': 1,
+          },
+        ),
+        sched(['0 7 *', '30 12 *'], {'order': 'sequential'}),
+        sched(['15 8-20 *', '0 9 0']),
+      ];
+      final cards = cardsFromSchedules(schedules);
+      expect(cards, hasLength(3));
+      // Times on the same days are one builder card; anything else advanced
+      expect(cards[1].times, ['07:00', '12:30']);
+      expect(cards[2].raw, '15 8-20 *\n0 9 0');
+      final back = schedulesFromCards(cards);
+      expect(back[0], schedules[0]);
+      expect(back[1]['cron'], ['0 7 *', '30 12 *']);
+      expect(back[1]['order'], 'sequential');
+      expect(back[2]['cron'], ['15 8-20 *', '0 9 0']);
+      // What a schedule leaves out gets the defaults
+      expect(back[2]['source'], 'storage');
+      expect(back[2]['manage_config'], false);
+    });
+
+    test('keeps rules apart when merging them would be too long', () {
+      const a = '5 0,1,2,3,4,5,6,7,8,9 *';
+      const b = '5 10,11,12,13,14,15,16,17,18,19 *';
+      final card = cardFromRules([a, b]);
+      expect(card.raw, '$a\n$b');
+      expect(compileCard(card), [a, b]);
+      // ';' separates rules too
+      expect(compileCard(ScheduleCard(raw: '0 7 *; 0 9 *')), [
+        '0 7 *',
+        '0 9 *',
+      ]);
+    });
+
+    test('a server manages the frame only as all its schedules do', () {
+      expect(serverOf(' HTTP://Srv:9607/image?x'), 'http://srv:9607');
+      expect(serverOf(''), '');
+      final cards = cardsFromSchedules([
+        sched(
+          ['0 7 *'],
+          {'source': 'url', 'url': 'http://srv:9607/a', 'manage_config': true},
+        ),
+        sched(['0 8 *'], {'source': 'url', 'url': 'http://SRV:9607/b'}),
+        sched(
+          ['0 9 *'],
+          {'source': 'url', 'url': 'http://ha/', 'manage_config': true},
+        ),
+        // A dormant URL has no say
+        sched(['0 10 *'], {'url': 'http://ha/old'}),
+      ]);
+      expect(cards.map((c) => c.manageConfig), [false, false, true, true]);
+      cards[1].manageConfig = true;
+      shareManageConfig(cards, cards[1]);
+      expect(cards.map((c) => c.manageConfig), [true, true, true, true]);
+    });
+
+    test('a bad dormant URL is not sent, and a moved URL takes its server\'s '
+        'switch', () {
+      final cards = cardsFromSchedules([
+        sched(
+          ['0 7 *'],
+          {'source': 'url', 'url': 'http://a/x', 'manage_config': true},
+        ),
+        sched(['0 8 *'], {'url': 'ftp://b/x'}),
+      ]);
+      expect(schedulesFromCards(cards)[1]['url'], '');
+      cards[1].url = 'http://A/y';
+      adoptManageConfig(cards, cards[1]);
+      expect(cards[1].manageConfig, isTrue);
+      expect(schedulesFromCards(cards)[1]['url'], 'http://A/y');
+    });
+
+    test('new ids are 8 hex digits', () {
+      expect(newScheduleId(), matches(RegExp(r'^[0-9a-f]{8}$')));
+      expect(newScheduleId(), isNot(newScheduleId()));
+    });
+  });
 }
