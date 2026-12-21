@@ -1,0 +1,1 @@
+- Edit each rotation schedule's image source, URL, token and header on its own (needs frame firmware v2.26.0 or later).
