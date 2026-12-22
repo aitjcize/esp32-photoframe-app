@@ -28,12 +28,16 @@ class RotationScheduleScreen extends StatefulWidget {
 
 class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   late List<ScheduleCard> _cards;
+  // The frame's schedules shown open; the rest show a one-line summary
+  final Set<ScheduleCard> _open = Set.identity();
 
   @override
   void initState() {
     super.initState();
     if (widget.schedules != null) {
       _cards = cardsFromSchedules(widget.schedules!);
+      // A lone schedule opens; several start as their summaries
+      if (_cards.length == 1) _open.add(_cards.single);
     } else if (widget.supportsCron) {
       _cards = cardsFromCron(widget.initial);
     } else {
@@ -167,7 +171,11 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
             OutlinedButton.icon(
               onPressed: _totalRules >= 7
                   ? null
-                  : () => setState(() => _cards.add(_newCard())),
+                  : () => setState(() {
+                      final card = _newCard();
+                      _cards.add(card);
+                      _open.add(card);
+                    }),
               icon: const Icon(Icons.add),
               label: const Text('Add another schedule'),
             ),
@@ -210,7 +218,76 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     );
   }
 
+  // What keeps a schedule from being saved, for its collapsed summary
+  String? _problem(ScheduleCard card) {
+    if (!compileCard(card).every(isValidCron)) return 'Invalid cron rule';
+    if (card.source == 'url' && !scheduleUrlValid(card.url)) {
+      return 'Needs an http:// or https:// image URL';
+    }
+    return null;
+  }
+
   Widget _buildCard(int idx, ScheduleCard card) {
+    final remove = _cards.length > 1
+        ? IconButton(
+            icon: const Icon(Icons.delete_outline),
+            tooltip: 'Remove schedule ${idx + 1}',
+            onPressed: () => setState(() {
+              _open.remove(card);
+              _cards.removeAt(idx);
+            }),
+          )
+        : null;
+    if (!_withSettings) return _buildPlainCard(idx, card, remove);
+    final problem = _problem(card);
+    final theme = Theme.of(context);
+    final open = _open.contains(card);
+    return Card(
+      key: ObjectKey(card),
+      margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            title: Text(
+              'Schedule ${idx + 1}',
+              style: theme.textTheme.titleSmall,
+            ),
+            subtitle: Text(
+              problem == null
+                  ? describeSchedule(card)
+                  : '${describeSchedule(card)} \u2022 $problem',
+              style: problem == null
+                  ? null
+                  : TextStyle(color: theme.colorScheme.error),
+            ),
+            onTap: () =>
+                setState(() => open ? _open.remove(card) : _open.add(card)),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ?remove,
+                Icon(open ? Icons.expand_less : Icons.expand_more),
+              ],
+            ),
+          ),
+          if (open)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: _cardBody(idx, card),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // A schedule of firmware without rotate_schedules: its rules only, shown
+  // whole
+  Widget _buildPlainCard(int idx, ScheduleCard card, Widget? remove) {
     return Card(
       key: ObjectKey(card),
       margin: const EdgeInsets.only(bottom: 12),
@@ -226,64 +303,62 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const Spacer(),
-                if (_cards.length > 1)
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () => setState(() => _cards.removeAt(idx)),
-                  ),
+                ?remove,
               ],
             ),
-            if (card.raw != null) _buildRaw(card) else _buildBuilder(card),
-            const SizedBox(height: 8),
-            Text(
-              describeCard(card),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            // Raw cron editing is meaningless on pre-cron firmware.
-            if (widget.supportsCron)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: () => setState(() {
-                    if (_withSettings) {
-                      // A schedule keeps all its rules, and its settings
-                      if (card.raw == null) {
-                        card.raw = compileCard(card).join('\n');
-                      } else {
-                        final next = cardFromRules(compileCard(card))
-                          ..id = card.id
-                          ..extra = card.extra
-                          ..copySettingsFrom(card);
-                        _cards[idx] = next;
-                      }
-                    } else if (card.raw == null) {
-                      final rules = compileCard(card);
-                      card.raw = rules.isNotEmpty ? rules.first : '0 */12 *';
-                      // A times card with several distinct minutes compiles to
-                      // several rules; split the extras into their own advanced
-                      // cards so none are lost.
-                      if (rules.length > 1) {
-                        _cards.insertAll(
-                          idx + 1,
-                          rules.skip(1).map((r) => ScheduleCard(raw: r)),
-                        );
-                      }
-                    } else {
-                      // Re-derive the builder state from the edited expression
-                      // when possible; unmappable ones stay in advanced mode.
-                      _cards[idx] = cardFromCron(card.raw!);
-                    }
-                  }),
-                  child: Text(
-                    card.raw != null ? 'Use builder' : 'Advanced (cron)',
-                  ),
-                ),
-              ),
-            if (_withSettings) ..._buildSource(card),
+            ..._cardBody(idx, card),
           ],
         ),
       ),
     );
+  }
+
+  List<Widget> _cardBody(int idx, ScheduleCard card) {
+    return [
+      if (card.raw != null) _buildRaw(card) else _buildBuilder(card),
+      const SizedBox(height: 8),
+      Text(describeCard(card), style: Theme.of(context).textTheme.bodySmall),
+      // Raw cron editing is meaningless on pre-cron firmware.
+      if (widget.supportsCron)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => setState(() {
+              if (_withSettings) {
+                // A schedule keeps all its rules, and its settings
+                if (card.raw == null) {
+                  card.raw = compileCard(card).join('\n');
+                } else {
+                  final next = cardFromRules(compileCard(card))
+                    ..id = card.id
+                    ..extra = card.extra
+                    ..copySettingsFrom(card);
+                  _cards[idx] = next;
+                  if (_open.remove(card)) _open.add(next);
+                }
+              } else if (card.raw == null) {
+                final rules = compileCard(card);
+                card.raw = rules.isNotEmpty ? rules.first : '0 */12 *';
+                // A times card with several distinct minutes compiles to
+                // several rules; split the extras into their own advanced
+                // cards so none are lost.
+                if (rules.length > 1) {
+                  _cards.insertAll(
+                    idx + 1,
+                    rules.skip(1).map((r) => ScheduleCard(raw: r)),
+                  );
+                }
+              } else {
+                // Re-derive the builder state from the edited expression
+                // when possible; unmappable ones stay in advanced mode.
+                _cards[idx] = cardFromCron(card.raw!);
+              }
+            }),
+            child: Text(card.raw != null ? 'Use builder' : 'Advanced (cron)'),
+          ),
+        ),
+      if (_withSettings) ..._buildSource(card),
+    ];
   }
 
   Widget _buildRaw(ScheduleCard card) {

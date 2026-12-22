@@ -312,6 +312,14 @@ void main() {
     List<Map<String, dynamic>> saved() =>
         (out.single as List).cast<Map<String, dynamic>>();
 
+    // Several schedules start as their summaries; opens each
+    Future<void> openAll(WidgetTester tester) async {
+      while (find.byIcon(Icons.expand_more).evaluate().isNotEmpty) {
+        await tester.tap(find.byIcon(Icons.expand_more).first);
+        await tester.pumpAndSettle();
+      }
+    }
+
     const manage = "Let this server manage the frame's settings";
 
     testWidgets('each schedule edits its own source', (tester) async {
@@ -323,6 +331,7 @@ void main() {
         },
         url('00000002', '0 12 *', 'http://ha.local/dash.png'),
       ]);
+      await openAll(tester);
       expect(find.text('Image URL'), findsOneWidget);
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Access Token (optional)'),
@@ -337,6 +346,56 @@ void main() {
       expect(s[0]['source'], 'storage');
       expect(s[1], containsPair('access_token', 'tok'));
       expect(s[1], containsPair('id', '00000002'));
+    });
+
+    testWidgets('several schedules show as summaries until opened', (
+      tester,
+    ) async {
+      await openSchedules(tester, [
+        {
+          'id': '00000001',
+          'cron': ['0 7 *'],
+        },
+        url('00000002', '0 12 *', 'http://ha.local/dash.png'),
+      ]);
+      expect(find.text('Image URL'), findsNothing);
+      expect(
+        find.text('Rotate at 7:00 AM, every day \u2022 Storage, shuffled'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('URL: ha.local'), findsOneWidget);
+
+      await tester.tap(find.text('Schedule 2'));
+      await tester.pumpAndSettle();
+      expect(find.text('Image URL'), findsOneWidget);
+      await tester.tap(find.text('Schedule 2'));
+      await tester.pumpAndSettle();
+      expect(find.text('Image URL'), findsNothing);
+      // Closed is only how it's shown: everything is saved
+      await save(tester);
+      expect(saved()[1], containsPair('url', 'http://ha.local/dash.png'));
+    });
+
+    testWidgets('a lone schedule and a new one open', (tester) async {
+      await openSchedules(tester, [url('00000001', '0 8 *', 'http://a/')]);
+      expect(find.text('Image URL'), findsOneWidget);
+      await tester.tap(find.text('Add another schedule'));
+      await tester.pumpAndSettle();
+      expect(find.text('Image URL'), findsNWidgets(2));
+    });
+
+    testWidgets("a closed schedule says what keeps it from saving", (
+      tester,
+    ) async {
+      await openSchedules(tester, [
+        url('00000001', '0 8 *', 'http://a/'),
+        url('00000002', '0 9 *', 'ftp://b'),
+      ]);
+      expect(
+        find.textContaining('Needs an http:// or https:// image URL'),
+        findsOneWidget,
+      );
+      expect(saveEnabled(tester), isFalse);
     });
 
     testWidgets('a URL schedule needs a valid URL', (tester) async {
@@ -358,6 +417,7 @@ void main() {
         url('00000002', '0 9 *', 'http://srv:9607/image/b'),
         url('00000003', '0 10 *', 'http://ha.local/c.png'),
       ]);
+      await openAll(tester);
       expect(
         find.textContaining('Applies to every schedule using this server.'),
         findsNWidgets(2),
@@ -384,6 +444,7 @@ void main() {
         },
         url('00000002', '0 9 *', 'http://ha.local/c.png'),
       ]);
+      await openAll(tester);
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Image URL').at(1),
         'http://srv/image/b',
