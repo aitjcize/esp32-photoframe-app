@@ -16,10 +16,11 @@ test:
 test-android:
 	cd android && ./gradlew :app:testDebugUnitTest
 
-# The release scripts (scripts/version.sh).
+# Release versioning and Xcode Cloud setup.
 test-scripts:
-	shellcheck scripts/*.sh
+	shellcheck scripts/*.sh ios/ci_scripts/*.sh
 	sh scripts/version_test.sh
+	sh scripts/ci_post_clone_test.sh
 
 # The same as test, with line coverage in coverage/lcov.info and a summary printed.
 coverage:
