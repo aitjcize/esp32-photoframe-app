@@ -78,6 +78,8 @@ class HotspotJoinFailedException implements Exception {
   String toString() => 'Could not join "$ssid"';
 }
 
+typedef _ConfigRead = ({int revision, DeviceConfig config});
+
 class DeviceProvider extends ChangeNotifier {
   DeviceProvider({
     ApiClientFactory apiClientFactory = _defaultApiClient,
@@ -119,6 +121,66 @@ class DeviceProvider extends ChangeNotifier {
   BatteryInfo? _batteryInfo;
   SensorInfo? _sensorInfo;
   DeviceConfig? _config;
+  int _configRevision = 0;
+  int _lastAppliedRevision = 0;
+
+  Future<SystemInfo> _readIdentity(ApiClient client, Device device) async {
+    final info = await client.getSystemInfo();
+    // Every hotspot frame uses the same IP. The phone can switch at any time.
+    final reached = hotspotSsidFor(info.deviceId);
+    if (device.isHotspot &&
+        device.hotspotSsid.isNotEmpty &&
+        reached.isNotEmpty &&
+        reached != device.hotspotSsid) {
+      throw WrongHotspotFrameException(reached, device.hotspotSsid);
+    }
+    return info;
+  }
+
+  Future<void> _acceptIdentity(SystemInfo info) async {
+    final device = _device;
+    if (device == null) return;
+    if (_systemInfo != null && _systemInfo!.deviceId != info.deviceId) {
+      _lastAppliedRevision = ++_configRevision;
+      _config = null;
+    }
+    _systemInfo = info;
+    if (info.deviceId.isNotEmpty) {
+      await SavedDevices.checkWakeIdentity(device, info.deviceId);
+    }
+  }
+
+  Future<_ConfigRead> _readConfig(ApiClient client) async {
+    final revision = ++_configRevision;
+    final config = await client.getConfig();
+    final device = _device;
+    if (_isCurrent(client) &&
+        device != null &&
+        device.isHotspot &&
+        device.hotspotSsid.isNotEmpty) {
+      await _readIdentity(client, device);
+    }
+    return (revision: revision, config: config);
+  }
+
+  Future<void> _acceptConfig(_ConfigRead reply) async {
+    // An older GET cannot undo a PATCH or a later successful config read.
+    if (reply.revision <= _lastAppliedRevision) return;
+    _lastAppliedRevision = reply.revision;
+    _config = reply.config;
+    final device = _device;
+    if (device == null) return;
+    try {
+      await SavedDevices.cacheWakeConfig(
+        device,
+        _systemInfo?.deviceId ?? '',
+        reply.config.bluetoothWake,
+      );
+    } catch (e) {
+      debugPrint('Could not cache wake module: $e');
+    }
+  }
+
   List<Album> _albums = [];
   String? _currentImage;
   bool _loading = false;
@@ -270,20 +332,8 @@ class DeviceProvider extends ChangeNotifier {
 
     return _firstRequest(
       client,
-      () async {
-        final info = await client.getSystemInfo();
-        // Every hotspot frame is at the same address
-        final reached = hotspotSsidFor(info.deviceId);
-        if (device.isHotspot &&
-            device.hotspotSsid.isNotEmpty &&
-            reached.isNotEmpty &&
-            reached != device.hotspotSsid) {
-          throw WrongHotspotFrameException(reached, device.hotspotSsid);
-        }
-        return info;
-      },
-      onAnswered: (info) {
-        _systemInfo = info;
+      () => _readIdentity(client, device),
+      onAnswered: (info) async {
         // A hotspot frame saved without its hotspot (set up from an iPhone)
         // learns it, so it is told apart from other hotspot frames from now on
         final learned = hotspotSsidFor(info.deviceId);
@@ -294,6 +344,7 @@ class DeviceProvider extends ChangeNotifier {
             learned.isNotEmpty) {
           _device = current.copyWith(hotspotSsid: learned);
         }
+        await _acceptIdentity(info);
       },
     );
   }
@@ -319,8 +370,8 @@ class DeviceProvider extends ChangeNotifier {
     final client = _apiClient!;
     _firstRequest(
       client,
-      client.getConfig,
-      onAnswered: (config) => _config = config,
+      () => _readConfig(client),
+      onAnswered: _acceptConfig,
     ).ignore();
     await SavedDevices.addDevice(_device!);
   }
@@ -360,7 +411,7 @@ class DeviceProvider extends ChangeNotifier {
   Future<T> _firstRequest<T>(
     ApiClient client,
     Future<T> Function() request, {
-    required void Function(T reply) onAnswered,
+    required Future<void> Function(T reply) onAnswered,
   }) async {
     final T reply;
     try {
@@ -401,7 +452,8 @@ class DeviceProvider extends ChangeNotifier {
       rethrow;
     }
     if (!_isCurrent(client)) return reply;
-    onAnswered(reply);
+    await onAnswered(reply);
+    if (!_isCurrent(client)) return reply;
     _noteAnswered();
     notifyListeners();
     return reply;
@@ -410,7 +462,7 @@ class DeviceProvider extends ChangeNotifier {
   void _retryFirstRequest<T>(
     ApiClient client,
     Future<T> Function() request,
-    void Function(T reply) onAnswered, {
+    Future<void> Function(T reply) onAnswered, {
     required Duration after,
   }) {
     _retryTimer?.cancel();
@@ -509,8 +561,8 @@ class DeviceProvider extends ChangeNotifier {
         if (adopted != null && identical(adopted, _apiClient)) {
           _firstRequest(
             adopted,
-            adopted.getConfig,
-            onAnswered: (config) => _config = config,
+            () => _readConfig(adopted!),
+            onAnswered: _acceptConfig,
           ).ignore();
         }
         throw const FramePasswordException(
@@ -528,9 +580,9 @@ class DeviceProvider extends ChangeNotifier {
     // Try the new password straight away rather than leave it to the next
     // keep-alive, and pick up the frame's view of protection on or off.
     final confirmClient = _apiClient!;
-    final DeviceConfig config;
+    final _ConfigRead reply;
     try {
-      config = await confirmClient.getConfig().timeout(_passwordRequestTimeout);
+      reply = await _readConfig(confirmClient).timeout(_passwordRequestTimeout);
     } catch (e) {
       // Refused with the new password: if the old one still works, the frame
       // did not keep the change after all, so go back to it.
@@ -571,7 +623,8 @@ class DeviceProvider extends ChangeNotifier {
       );
     }
     if (!identical(confirmClient, _apiClient)) return;
-    _config = config;
+    final config = reply.config;
+    unawaited(_acceptConfig(reply));
     // The new password is answered: the periodic requests may run with it.
     _noteAnswered();
     notifyListeners();
@@ -838,17 +891,17 @@ class DeviceProvider extends ChangeNotifier {
     final client = _apiClient;
     if (client == null || _wifiBinding.awayForInternet) return;
     try {
-      final results = await Future.wait([
+      final results = await Future.wait<dynamic>([
         client.getProcessingSettings().timeout(const Duration(seconds: 5)),
         client.getPaletteSettings().timeout(const Duration(seconds: 5)),
-        client.getConfig().timeout(const Duration(seconds: 5)),
+        // An unrelated rendering endpoint can fail or finish much later.
+        _refreshConfig(background: true),
       ]);
       // A client since replaced (new password, other frame) may have read
       // settings that no longer hold.
       if (!_isCurrent(client)) return;
       _processingSettings = results[0] as Map<String, dynamic>;
       _paletteSettings = results[1] as Map<String, dynamic>;
-      _config = results[2] as DeviceConfig;
       _noteAnswered();
       notifyListeners();
     } catch (e) {
@@ -877,8 +930,11 @@ class DeviceProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      _systemInfo = await _apiClient!.getSystemInfo();
-      if (identical(client, _apiClient)) _noteAnswered();
+      final info = await _readIdentity(client, _device!);
+      if (!_isCurrent(client)) return;
+      await _acceptIdentity(info);
+      if (!_isCurrent(client)) return;
+      _noteAnswered();
       // Update device name from system info
       if (_systemInfo != null && _device != null) {
         // copyWith, so the stored password survives the rename.
@@ -967,7 +1023,25 @@ class DeviceProvider extends ChangeNotifier {
   Future<void> updateConfig(Map<String, dynamic> updates) async {
     if (_apiClient == null) return;
     try {
-      await _apiClient!.updateConfig(updates);
+      final client = _apiClient!;
+      final device = _device!;
+      if (device.isHotspot &&
+          device.hotspotSsid.isNotEmpty &&
+          updates.keys.any((key) => key.startsWith('bt_wake_'))) {
+        await _readIdentity(client, device);
+        if (!_isCurrent(client)) return;
+      }
+      await client.updateConfig(updates);
+      if (!_isCurrent(client)) return;
+      _lastAppliedRevision = ++_configRevision;
+      // A successful change may be followed by a failed readback at sleep.
+      // Never keep offering the previous module after disable or replacement.
+      if (updates['bt_wake_enabled'] == false ||
+          (updates.containsKey('bt_wake_mac') &&
+              updates['bt_wake_mac'] != _config?.bluetoothWake?.mac)) {
+        await SavedDevices.clearWakeTarget(_device!);
+        if (!_isCurrent(client)) return;
+      }
       await _refreshConfig();
       notifyListeners();
     } catch (e) {
@@ -996,9 +1070,19 @@ class DeviceProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> _refreshConfig() async {
+  Future<void> _refreshConfig({bool background = false}) async {
     final client = _apiClient!;
-    _config = await client.getConfig();
+    final response = _readConfig(client);
+    final reply = await (background
+        ? response.timeout(const Duration(seconds: 5))
+        : response);
+    if (!_isCurrent(client)) return;
+    await _acceptConfig(reply);
+    if (!_isCurrent(client) || reply.revision != _lastAppliedRevision) return;
+    if (background) {
+      notifyListeners();
+      return;
+    }
     // A hotspot frame has no time server: it takes the phone's clock, once a
     // connection (esp32-photoframe #90)
     if (_config!.isHotspot && !_clockSet) {

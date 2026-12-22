@@ -3,13 +3,16 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/bluetooth_wake.dart';
 import '../models/device.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
 import '../services/device_discovery.dart';
 import '../services/saved_devices.dart';
 import '../services/wifi_qr.dart';
+import 'bluetooth_wake_dialog.dart';
 import 'provisioning_screen.dart';
 import 'wifi_qr_scan_screen.dart';
 
@@ -28,6 +31,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
       widget.createDiscovery?.call() ?? DeviceDiscovery();
   List<Device> _discoveredDevices = [];
   List<Device> _savedDevices = [];
+  final _targets = <Device, WakeTarget>{};
   Set<String> _onlineHosts = {};
   StreamSubscription<List<Device>>? _sub;
   StreamSubscription<Set<String>>? _onlineSub;
@@ -47,9 +51,35 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
   Future<void> _loadSavedDevices() async {
     final devices = await SavedDevices.load();
+    final prefs = await SharedPreferences.getInstance();
     if (mounted) {
+      _targets.clear();
+      for (final device in devices) {
+        final target = SavedDevices.wakeTarget(prefs, device);
+        if (target != null) _targets[device] = target;
+      }
       setState(() => _savedDevices = devices);
       _discovery.startOnlineCheck(devices);
+    }
+  }
+
+  Future<void> _wake(Device device, WakeTarget target) async {
+    final id = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => BluetoothWakeDialog(device: device, target: target),
+    );
+    if (id == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Wake pulse sent. Give the frame a moment, then tap it to connect.',
+        ),
+      ),
+    );
+    if (id != target.localId) {
+      await SavedDevices.rememberModule(device, target, id);
+      if (mounted) await _loadSavedDevices();
     }
   }
 
@@ -388,10 +418,21 @@ class _DevicesScreenState extends State<DevicesScreen> {
                         ? device.host
                         : device.hotspotSsid,
                   ),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.close, size: 18),
-                    onPressed: () => _removeSavedDevice(device),
-                    tooltip: 'Remove',
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_targets[device] case final target?)
+                        IconButton(
+                          icon: const Icon(Icons.bluetooth),
+                          tooltip: 'Wake via Bluetooth',
+                          onPressed: () => _wake(device, target),
+                        ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () => _removeSavedDevice(device),
+                        tooltip: 'Remove',
+                      ),
+                    ],
                   ),
                   onTap: () => _connectToDevice(device),
                 );

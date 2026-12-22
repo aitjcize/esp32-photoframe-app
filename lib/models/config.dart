@@ -1,4 +1,5 @@
 import '../services/cron.dart';
+import 'bluetooth_wake.dart';
 
 class DeviceConfig {
   // General
@@ -56,6 +57,7 @@ class DeviceConfig {
 
   // Power
   final bool deepSleepEnabled;
+  final BluetoothWakeConfig? bluetoothWake;
 
   // Home Assistant
   final String haUrl;
@@ -96,6 +98,7 @@ class DeviceConfig {
     required this.sleepScheduleStart,
     required this.sleepScheduleEnd,
     required this.deepSleepEnabled,
+    this.bluetoothWake,
     required this.haUrl,
     required this.openaiApiKey,
     required this.googleApiKey,
@@ -151,6 +154,7 @@ class DeviceConfig {
       sleepScheduleEnabled: json['sleep_schedule_enabled'] as bool? ?? false,
       sleepScheduleStart: (json['sleep_schedule_start'] as num?)?.toInt() ?? 0,
       sleepScheduleEnd: (json['sleep_schedule_end'] as num?)?.toInt() ?? 0,
+      bluetoothWake: BluetoothWakeConfig.parse(json),
       deepSleepEnabled: json['deep_sleep_enabled'] as bool? ?? false,
       haUrl: json['ha_url'] as String? ?? '',
       openaiApiKey: json['openai_api_key'] as String? ?? '',

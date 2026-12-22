@@ -13,6 +13,30 @@ Companion app for the [esp32-photoframe](https://github.com/aitjcize/esp32-photo
 - **Device settings** -- WiFi, orientation, auto-rotate, sleep schedule, OTA updates with Stable and Dev channels on supported frames
 - **WiFi provisioning** -- set up new devices directly from the app
 
+## Wake a sleeping frame over Bluetooth
+
+ESP Frame can send a short pulse directly from this phone to a nearby
+Newbit XY-MB026A. No Home Assistant, server or WiFi connection is needed
+to send the pulse. Keep the module powered while the frame sleeps.
+
+1. Check your wiring. A dedicated GPIO uses active high. Sharing the Wake
+   button requires **hardware inversion and a pulse limiter**. A five-second
+   hold can reset WiFi. The app writes 01 then 00 to IO1 (service F000,
+   characteristic F001) about 100 ms apart and retries a failed release.
+   If the app stops or the BLE link drops, software cannot guarantee release.
+2. While the frame is awake, connect over WiFi and open **Settings → Power →
+   Bluetooth Wake**. This appears only when the firmware reports supported
+   pins. Select the connected pin and enable wake. Optionally enter the
+   module MAC address, such as `AA:BB:CC:DD:EE:FF`, then save.
+3. In **Devices**, tap the Bluetooth icon beside the saved frame. Android
+   uses the configured MAC. On iOS, which hides MAC addresses, or without a
+   configured MAC, tap **Scan nearby** and select the module. If several
+   look alike, power off the others first. The phone remembers the selection
+   after a successful wake. Scan again to replace it.
+4. Tap **Wake** to send the pulse. Wait for WiFi to start and tap the
+   frame to connect. Reconnect while awake to pick up settings changed
+   elsewhere. Remove the saved frame to clear the phone's association.
+
 ## Download
 
 **Android:**

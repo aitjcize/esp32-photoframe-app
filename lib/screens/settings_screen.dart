@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../models/bluetooth_wake.dart';
 import '../models/config.dart';
 import '../models/device.dart';
 import '../models/wifi_network.dart';
@@ -18,6 +19,7 @@ import '../services/hostname.dart';
 import '../services/saved_devices.dart';
 import '../services/wifi_qr.dart';
 import '../services/wifi_save.dart';
+import 'bluetooth_wake_dialog.dart';
 import 'rotation_schedule_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -419,6 +421,34 @@ class SettingsScreen extends StatelessWidget {
                   onChanged: (v) =>
                       provider.updateConfig({'deep_sleep_enabled': v}),
                 ),
+
+                if (config.bluetoothWake case final wake?)
+                  ListTile(
+                    title: const Text('Bluetooth Wake'),
+                    subtitle: Text(wake.enabled ? 'GPIO ${wake.gpio}' : 'Off'),
+                    trailing: const Icon(Icons.bluetooth),
+                    onTap: () async {
+                      final result = await showDialog<BluetoothWakeConfig>(
+                        context: context,
+                        builder: (_) => BluetoothWakeSettings(config: wake),
+                      );
+                      if (result == null || !context.mounted) return;
+                      await provider.updateConfig(result.toPatch());
+                      if (context.mounted &&
+                          !mapEquals(
+                            provider.config?.bluetoothWake?.toPatch(),
+                            result.toPatch(),
+                          )) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Could not confirm Bluetooth Wake settings.',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                  ),
 
                 // === Home Assistant ===
                 _SectionHeader('Home Assistant'),
@@ -1034,9 +1064,12 @@ class SettingsScreen extends StatelessWidget {
       // Without the secrets the frame reports: the clipboard is readable by
       // other apps and synced to other devices. Import leaves keys that are
       // missing as they are, so the target frame keeps its own.
-      final config = Map<String, dynamic>.of(
-        await provider.apiClient!.getRawConfig(),
-      )..removeWhere((key, _) => _secretConfigKeys.contains(key));
+      final config =
+          Map<String, dynamic>.of(await provider.apiClient!.getRawConfig())
+            ..removeWhere(
+              (key, _) =>
+                  _secretConfigKeys.contains(key) || key.startsWith('bt_wake_'),
+            );
       // A schedule's too; import keeps what a schedule leaves out
       if (config['rotate_schedules'] is List) {
         config['rotate_schedules'] = [
@@ -1101,6 +1134,8 @@ class SettingsScreen extends StatelessWidget {
 
     try {
       final config = jsonDecode(controller.text.trim()) as Map<String, dynamic>;
+      // A different frame has its own wiring and module.
+      config.removeWhere((key, _) => key.startsWith('bt_wake_'));
       await provider.apiClient!.setRawConfig(config);
       await provider.refreshConfig();
       if (context.mounted) {
@@ -1252,8 +1287,10 @@ class SettingsScreen extends StatelessWidget {
     if (confirmed != true) return;
 
     try {
+      final device = provider.device!;
       await provider.apiClient!.factoryReset();
       provider.disconnect();
+      await SavedDevices.clearWakeTarget(device);
       if (context.mounted) {
         context.go('/devices');
         ScaffoldMessenger.of(context).showSnackBar(

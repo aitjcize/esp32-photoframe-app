@@ -55,7 +55,7 @@
 <body>
   <div class="container">
     <h1>Privacy Policy</h1>
-    <p class="last-updated">Last updated: April 20, 2026</p>
+    <p class="last-updated">Last updated: December 22, 2026</p>
 
     <p>ESP Frame ("the App") is the companion app for the open-source
     <a href="https://github.com/aitjcize/esp32-photoframe">esp32-photoframe</a>
@@ -64,16 +64,17 @@
 
     <h2>1. Data We Collect</h2>
     <p><strong>We do not collect, transmit, or store any personal data on external
-    servers.</strong> The App communicates only with ESP32 photo frame devices on
-    your local network. There is no analytics, telemetry, or tracking of any
-    kind.</p>
+    servers.</strong> The App manages frames locally over Wi-Fi and can wake
+    them via a nearby Bluetooth module. There is no analytics, telemetry, or
+    tracking of any kind.</p>
 
     <h2>2. Information Stored on Your Device</h2>
     <p>The App stores the following data locally on your device using shared
     preferences:</p>
     <ul>
       <li><strong>Saved devices</strong> &mdash; hostname, port, and display name of
-        ESP32 photo frame devices you have connected to.</li>
+        ESP32 photo frame devices you have connected to. If Bluetooth Wake is
+        enabled, the app caches the frame ID and wake module identifiers.</li>
       <li><strong>Cached metadata</strong> &mdash; album names and image file names
         for each saved device, used to speed up the user interface.</li>
     </ul>
@@ -102,8 +103,11 @@
       <li><strong>Camera &amp; photo library</strong> &mdash; to select or capture
         photos for display on your photo frame.</li>
       <li><strong>Location (Android)</strong> &mdash; required by Android to perform
-        Wi-Fi scanning during device setup. The App does not track or store your
-        location.</li>
+        Wi-Fi scanning during device setup and Bluetooth scanning on Android 11
+        and earlier. The App does not track or store your location.</li>
+      <li><strong>Bluetooth / Nearby devices</strong> &mdash; to find and connect
+        to a wake module at your request. Nearby scan results stay on your
+        phone. Only the chosen module identifier is saved locally.</li>
       <li><strong>Local network / Bonjour (iOS)</strong> &mdash; to discover photo
         frame devices on your network.</li>
       <li><strong>Wi-Fi state</strong> &mdash; to connect to the photo frame's

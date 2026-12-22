@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/bluetooth_wake.dart';
 import '../models/device.dart';
 
 /// Saved frames. Name, host, port and hotspot name live in preferences; each
@@ -94,10 +95,63 @@ class SavedDevices {
     await save(devices);
   }
 
+  // Separate from the device list so password saves and config refreshes
+  // can't overwrite one another's changes.
+  static String _wakeKey(Device device) => 'bluetooth_wake:${_id(device)}';
+
+  static WakeTarget? wakeTarget(SharedPreferences prefs, Device device) {
+    final values = prefs.getStringList(_wakeKey(device));
+    if (values == null || values.length != 3) return null;
+    return (frameId: values[0], mac: values[1], localId: values[2]);
+  }
+
+  static Future<void> checkWakeIdentity(Device device, String frameId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final target = wakeTarget(prefs, device);
+    if (target != null && target.frameId != frameId) {
+      await prefs.remove(_wakeKey(device));
+    }
+  }
+
+  static Future<void> cacheWakeConfig(
+    Device device,
+    String frameId,
+    BluetoothWakeConfig? config,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final old = wakeTarget(prefs, device);
+    if (config == null || !config.enabled) {
+      if (old != null) await prefs.remove(_wakeKey(device));
+    } else if (old?.frameId != frameId || old?.mac != config.mac) {
+      await prefs.setStringList(_wakeKey(device), [frameId, config.mac, '']);
+    }
+  }
+
+  static Future<void> rememberModule(
+    Device device,
+    WakeTarget target,
+    String id,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (wakeTarget(prefs, device) == target) {
+      await prefs.setStringList(_wakeKey(device), [
+        target.frameId,
+        target.mac,
+        id,
+      ]);
+    }
+  }
+
+  static Future<void> clearWakeTarget(Device device) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_wakeKey(device));
+  }
+
   static Future<void> removeDevice(Device device) async {
     final devices = await load();
     devices.removeWhere((d) => d == device);
     await save(devices);
+    await clearWakeTarget(device);
     await _secure.delete(key: _passwordKey(device));
     await _secure.delete(key: _hotspotPasswordKey(device));
   }

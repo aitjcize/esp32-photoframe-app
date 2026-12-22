@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_frame.dart';
 import '../support/harness.dart';
@@ -96,6 +97,49 @@ void main() {
     expect(frame.patches, isEmpty);
     expect(find.text('UTC0'), findsOneWidget);
   });
+
+  testWidgets(
+    'Bluetooth wake follows the firmware pins and caches only enabled targets',
+    (tester) async {
+      frame.config.addAll({
+        'bt_wake_pins': [6, 7],
+        'bt_wake_gpio': 6,
+        'bt_wake_enabled': false,
+      });
+      final provider = await open(tester);
+      await tapTile(tester, 'Bluetooth Wake');
+      expect(find.textContaining('hardware inversion'), findsOneWidget);
+      await tester.tap(find.text('Enable XY-MB026A'));
+      await tester.tap(find.text('GPIO 6 (Wake)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('GPIO 7').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('active-high'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '00:00:00:00:00:00');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a valid module MAC'), findsOneWidget);
+      expect(frame.patches, isEmpty);
+      await tester.enterText(find.byType(TextField), 'aa:bb:cc:dd:ee:ff');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(frame.patches.single, {
+        'bt_wake_enabled': true,
+        'bt_wake_gpio': 7,
+        'bt_wake_mac': 'AA:BB:CC:DD:EE:FF',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        SavedDevices.wakeTarget(prefs, provider.device!)!.mac,
+        'AA:BB:CC:DD:EE:FF',
+      );
+      await tapTile(tester, 'Bluetooth Wake');
+      await tester.tap(find.text('Enable XY-MB026A'));
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(SavedDevices.wakeTarget(prefs, provider.device!), isNull);
+    },
+  );
 
   group('standalone hotspot (esp32-photoframe #90)', () {
     testWidgets('older firmware offers no switch', (tester) async {
@@ -611,6 +655,10 @@ void main() {
 
     testWidgets('export copies the config without its secrets', (tester) async {
       frame.config.addAll({
+        'bt_wake_pins': [6],
+        'bt_wake_enabled': true,
+        'bt_wake_gpio': 6,
+        'bt_wake_mac': 'AA:BB:CC:DD:EE:FF',
         'openai_api_key': 'sk-1',
         'access_token': 'tok',
         'wifi_password': 'pw',
@@ -621,6 +669,7 @@ void main() {
       final exported = jsonDecode(clipboard.single) as Map<String, dynamic>;
       expect(exported['device_name'], 'Study');
       expect(exported['timezone'], 'UTC0');
+      expect(clipboard.single, isNot(contains('bt_wake_')));
       for (final secret in [
         'openai_api_key',
         'google_api_key',
@@ -645,7 +694,7 @@ void main() {
       await tapTile(tester, 'Import Config');
       await tester.enterText(
         find.byType(TextField),
-        '{"timezone": "JST-9", "deep_sleep_enabled": false}',
+        '{"timezone": "JST-9", "deep_sleep_enabled": false, "bt_wake_enabled": true}',
       );
       await tester.tap(find.text('Import'));
       await tester.pumpAndSettle();
@@ -717,12 +766,20 @@ void main() {
     testWidgets('factory reset, once confirmed, resets and leaves', (
       tester,
     ) async {
+      frame.config.addAll({
+        'bt_wake_pins': [6],
+        'bt_wake_enabled': true,
+        'bt_wake_gpio': 6,
+      });
       await open(tester);
+      final prefs = await SharedPreferences.getInstance();
+      expect(SavedDevices.wakeTarget(prefs, frameDevice), isNotNull);
       await tapTile(tester, 'Factory Reset');
       expect(find.textContaining('cannot be undone'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Reset'));
       await tester.pumpAndSettle();
       expect(frame.factoryReset, isTrue);
+      expect(SavedDevices.wakeTarget(prefs, frameDevice), isNull);
       expect(find.text('Device has been factory reset'), findsOneWidget);
     });
 
