@@ -146,6 +146,10 @@ class FakeFrame {
     {'state': 'idle', 'current_version': 'v2.21.0', 'latest_version': '-'},
   ];
 
+  /// Hold or drop a reply after the frame has already saved the selection.
+  Future<void>? channelReply;
+  Future<void>? installReply;
+
   /// Becomes [otaStatus] when the app asks the frame to check for updates.
   List<Map<String, dynamic>> otaAfterCheck = [
     {'state': 'checking', 'current_version': 'v2.21.0', 'latest_version': '-'},
@@ -406,12 +410,30 @@ class FakeFrame {
             ? otaStatus.removeAt(0)
             : otaStatus.first;
         return _json(status);
+      case 'PUT /api/ota/channel':
+        final channel = jsonDecode(request.body)['channel'];
+        otaStatus = [
+          {
+            'state': 'idle',
+            'current_version': otaStatus.first['current_version'],
+            'channel': channel,
+          },
+        ];
+        await channelReply;
+        return _json({'status': 'success'});
       case 'POST /api/ota/check':
         otaStatus = [...otaAfterCheck];
-        return _json({'status': 'checking'});
+        return _json({'status': 'success'});
       case 'POST /api/ota/update':
+        final target = otaStatus.first;
+        if (target['channel'] != null &&
+            (request.headers['x-ota-channel'] != target['channel'] ||
+                request.headers['x-ota-version'] != target['latest_version'])) {
+          return _json({'status': 'error', 'message': 'Check again.'});
+        }
         otaStatus = [...otaAfterUpdate];
-        return _json({'status': 'started'});
+        await installReply;
+        return _json({'status': 'success'});
       case 'GET /api/settings/processing':
         return _json(processingSettings);
       case 'GET /api/settings/palette':

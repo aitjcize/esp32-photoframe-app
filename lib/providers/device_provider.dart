@@ -185,6 +185,12 @@ class DeviceProvider extends ChangeNotifier {
 
   Device? get device => _device;
   ApiClient? get apiClient => _apiClient;
+
+  /// Background requests wait for the first authenticated reply. A typo
+  /// must cost only one of the frame's limited password attempts.
+  ApiClient? get verifiedApiClient =>
+      _keepAliveTimer != null && !_lockedOut ? _apiClient : null;
+
   SystemInfo? get systemInfo => _systemInfo;
   BatteryInfo? get batteryInfo => _batteryInfo;
   SensorInfo? get sensorInfo => _sensorInfo;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -324,14 +325,62 @@ class ApiClient {
     return jsonDecode(response.body);
   }
 
-  Future<void> checkOtaUpdate() async {
-    final response = await _client.post(_uri('/api/ota/check'));
-    _checkResponse(response);
+  Future<void> setOtaChannel(String channel) =>
+      _sendOta('PUT', '/api/ota/channel', channel: channel);
+
+  // The synchronous check can spend 30 seconds fetching a release.
+  Future<void> checkOtaUpdate() =>
+      _sendOta('POST', '/api/ota/check', timeout: const Duration(minutes: 1));
+
+  // Older frames have no channel. On newer ones pass the exact offer the
+  // user confirmed, even if another client has since switched channels.
+  Future<void> startOtaUpdate({({String channel, String version})? target}) =>
+      _sendOta('POST', '/api/ota/update', target: target);
+
+  Future<void> _sendOta(
+    String method,
+    String path, {
+    String? channel,
+    ({String channel, String version})? target,
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    // Abort the transport before reading status back. Never retry an install.
+    final abort = Completer<void>();
+    final request = http.AbortableRequest(
+      method,
+      _uri(path),
+      abortTrigger: abort.future,
+    );
+    if (channel != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode({'channel': channel});
+    }
+    if (target != null) {
+      request.headers['X-OTA-Channel'] = target.channel;
+      request.headers['X-OTA-Version'] = target.version;
+    }
+    final response = await _client
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(
+          timeout,
+          onTimeout: () {
+            abort.complete();
+            throw TimeoutException('No reply from the frame');
+          },
+        );
+    _checkOtaResponse(response);
   }
 
-  Future<void> startOtaUpdate() async {
-    final response = await _client.post(_uri('/api/ota/update'));
+  // The firmware can reject an OTA action with HTTP 200.
+  void _checkOtaResponse(http.Response response) {
     _checkResponse(response);
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (data['status'] == 'success') return;
+    throw ApiException(
+      response.statusCode,
+      data['message'] as String? ?? 'Unexpected OTA response',
+    );
   }
 
   // --- Processing Settings ---

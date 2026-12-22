@@ -751,6 +751,320 @@ void main() {
       }
     }
 
+    const stableOffer = {
+      'state': 'update_available',
+      'current_version': 'v2.21.0',
+      'latest_version': 'v2.22.0',
+      'channel': 'stable',
+    };
+
+    testWidgets('switching to Dev clears the old offer and pins the new one', (
+      tester,
+    ) async {
+      frame.otaStatus = [stableOffer];
+      frame.otaAfterCheck = [
+        {...stableOffer, 'latest_version': 'dev-42ba790', 'channel': 'dev'},
+      ];
+      await open(tester);
+      await tapTile(tester, 'Release channel');
+      expect(find.textContaining('unstable'), findsOneWidget);
+      await tester.tap(find.text('Dev'));
+      await tester.pumpAndSettle();
+      final request = frame.requestsTo('PUT', '/api/ota/channel').single;
+      expect(jsonDecode(request.body), {'channel': 'dev'});
+      expect(frame.requestsTo('PATCH', '/api/config'), isEmpty);
+      expect(find.text('Dev'), findsOneWidget);
+      expect(find.text('Install'), findsNothing);
+      expect(find.text('v2.22.0'), findsNothing);
+
+      await tapTile(tester, 'Check');
+      await tapTile(tester, 'Install');
+      expect(find.textContaining('dev-42ba790 (Dev)'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Install').last);
+      await poll(tester, 3);
+      final headers = frame
+          .requestsTo('POST', '/api/ota/update')
+          .single
+          .headers;
+      expect(headers['x-ota-channel'], 'dev');
+      expect(headers['x-ota-version'], 'dev-42ba790');
+    });
+
+    testWidgets(
+      'a busy frame keeps the selected channel and drops the stale offer',
+      (tester) async {
+        frame.otaStatus = [
+          {...stableOffer, 'channel': 'dev'},
+        ];
+        frame.failures['PUT /api/ota/channel'] = 409;
+        await open(tester);
+        await tapTile(tester, 'Release channel');
+        await tester.tap(find.text('Stable'));
+        await tester.pumpAndSettle();
+        expect(find.text('Dev'), findsOneWidget);
+        expect(find.textContaining('in progress'), findsOneWidget);
+        expect(find.text('Install'), findsNothing);
+      },
+    );
+
+    testWidgets('switching back to Stable needs a fresh check', (tester) async {
+      frame.otaStatus = [
+        {...stableOffer, 'channel': 'dev', 'current_version': 'dev-42ba790'},
+      ];
+      await open(tester);
+      await tapTile(tester, 'Release channel');
+      expect(find.textContaining('Check, then Install'), findsOneWidget);
+      await tester.tap(find.text('Stable'));
+      await tester.pumpAndSettle();
+      expect(find.text('Stable'), findsOneWidget);
+      expect(find.text('dev-42ba790'), findsOneWidget);
+      expect(find.text('Install'), findsNothing);
+      expect(
+        jsonDecode(frame.requestsTo('PUT', '/api/ota/channel').single.body),
+        {'channel': 'stable'},
+      );
+    });
+
+    testWidgets('a changed offer is rejected without an unguarded retry', (
+      tester,
+    ) async {
+      frame.otaStatus = [stableOffer];
+      await open(tester);
+      await tapTile(tester, 'Install');
+      frame.otaStatus = [
+        {...stableOffer, 'channel': 'dev', 'latest_version': 'dev-81230fe'},
+      ];
+      await tester.tap(find.widgetWithText(FilledButton, 'Install').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Failed to install: Check again.'), findsOneWidget);
+      expect(find.text('Dev'), findsOneWidget);
+      expect(find.text('Stable'), findsNothing);
+      expect(find.text('Install'), findsNothing);
+      final headers = frame
+          .requestsTo('POST', '/api/ota/update')
+          .single
+          .headers;
+      expect(headers['x-ota-channel'], 'stable');
+      expect(headers['x-ota-version'], 'v2.22.0');
+    });
+
+    testWidgets('OTA waits for the frame to accept a replacement password', (
+      tester,
+    ) async {
+      frame.otaStatus = [stableOffer];
+      final provider = await open(tester);
+      await tester.scrollUntilVisible(find.text('Release channel'), 200);
+      await tester.pumpAndSettle();
+      frame.password = 'changed';
+      final before = frame.requests.length;
+      final gate = Completer<void>();
+      frame.gate = gate.future;
+      await provider.setPassword('typo');
+      await tester.pump();
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(frame.requests.skip(before).map((r) => r.url.path), [
+        '/api/config',
+      ]);
+      expect(provider.needsPassword, isTrue);
+      await provider.setPassword('changed');
+      await tester.pumpAndSettle();
+      expect(provider.needsPassword, isFalse);
+      expect(find.text('Release channel'), findsOneWidget);
+    });
+
+    testWidgets('a lost channel reply reads back the committed choice', (
+      tester,
+    ) async {
+      frame.otaStatus = [stableOffer];
+      final reply = Completer<void>();
+      frame.channelReply = reply.future;
+      await open(tester);
+      await tapTile(tester, 'Release channel');
+      await tester.tap(find.text('Dev'));
+      await tester.pumpAndSettle();
+      reply.completeError(Exception('lost reply'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dev'), findsOneWidget);
+      expect(find.text('Install'), findsNothing);
+      expect(find.textContaining('Failed to change'), findsNothing);
+      frame.channelReply = null;
+      await tapTile(tester, 'Release channel');
+      await tester.tap(find.text('Stable'));
+      await tester.pumpAndSettle();
+      expect(find.text('Stable'), findsOneWidget);
+      expect(frame.requestsTo('PUT', '/api/ota/channel'), hasLength(2));
+    });
+
+    testWidgets(
+      'a stalled channel write with a failed read hides the selection',
+      (tester) async {
+        frame.otaStatus = [stableOffer];
+        final reply = Completer<void>();
+        frame.channelReply = reply.future;
+        await open(tester);
+        await tapTile(tester, 'Release channel');
+        frame.failures['GET /api/ota/status'] = 500;
+        await tester.tap(find.text('Dev'));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 11));
+        await tester.pumpAndSettle();
+        expect(find.text('Release channel'), findsNothing);
+        expect(find.textContaining('change release channel'), findsOneWidget);
+        reply.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('Stable'), findsNothing);
+      },
+    );
+
+    testWidgets('a busy channel refusal polls until the install finishes', (
+      tester,
+    ) async {
+      frame.otaStatus = [
+        stableOffer,
+        {...stableOffer, 'state': 'downloading'},
+        {...stableOffer, 'state': 'idle'},
+      ];
+      frame.failures['PUT /api/ota/channel'] = 409;
+      await open(tester);
+      await tapTile(tester, 'Release channel');
+      await tester.tap(find.text('Dev'));
+      await tester.pumpAndSettle();
+      final tile = find.widgetWithText(ListTile, 'Release channel');
+      expect(tester.widget<ListTile>(tile).enabled, isFalse);
+      expect(find.textContaining('in progress'), findsOneWidget);
+      await poll(tester, 2);
+      expect(tester.widget<ListTile>(tile).enabled, isTrue);
+      expect(find.text('Install'), findsNothing);
+    });
+
+    testWidgets(
+      'a refused switch keeps a competing check from offering Install',
+      (tester) async {
+        frame.otaStatus = [
+          stableOffer,
+          {...stableOffer, 'state': 'checking'},
+          stableOffer,
+        ];
+        frame.failures['PUT /api/ota/channel'] = 409;
+        await open(tester);
+        await tapTile(tester, 'Release channel');
+        await tester.tap(find.text('Dev'));
+        await poll(tester, 3);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('in progress'), findsOneWidget);
+        expect(find.text('Install'), findsNothing);
+        expect(find.text('Stable'), findsOneWidget);
+      },
+    );
+
+    for (final result in ['success', 'error']) {
+      testWidgets('a refused switch preserves install $result', (tester) async {
+        frame.otaStatus = [
+          stableOffer,
+          {...stableOffer, 'state': 'installing'},
+          {
+            ...stableOffer,
+            'state': result,
+            if (result == 'error') 'error_message': 'Signature mismatch',
+          },
+        ];
+        frame.failures['PUT /api/ota/channel'] = 409;
+        await open(tester);
+        await tapTile(tester, 'Release channel');
+        await tester.tap(find.text('Dev'));
+        await poll(tester, 3);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('in progress'), findsOneWidget);
+        expect(
+          find.text(
+            result == 'success'
+                ? 'Update successful! Device will reboot...'
+                : 'Signature mismatch',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Install'), findsNothing);
+      });
+    }
+
+    for (final cause in ['timeout', 'disconnect']) {
+      testWidgets('install $cause polls status without repeating the POST', (
+        tester,
+      ) async {
+        frame.otaStatus = [stableOffer];
+        frame.otaAfterUpdate = [
+          {...stableOffer, 'state': 'downloading'},
+          {...stableOffer, 'state': 'success'},
+        ];
+        final reply = Completer<void>();
+        frame.installReply = reply.future;
+        await open(tester);
+        await tapTile(tester, 'Install');
+        await tester.tap(find.widgetWithText(FilledButton, 'Install').last);
+        await tester.pumpAndSettle();
+        if (cause == 'disconnect') {
+          reply.completeError(Exception('Connection closed'));
+          await tester.pump();
+        } else {
+          await tester.pump(const Duration(seconds: 11));
+        }
+        await poll(tester, 3);
+        expect(
+          find.text('Update successful! Device will reboot...'),
+          findsOneWidget,
+        );
+        expect(frame.requestsTo('POST', '/api/ota/update'), hasLength(1));
+        if (!reply.isCompleted) reply.complete();
+        await tester.pumpAndSettle();
+      });
+    }
+
+    testWidgets('a stalled status refresh cannot hide an OTA refusal', (
+      tester,
+    ) async {
+      frame.otaStatus = [stableOffer];
+      frame.failures['PUT /api/ota/channel'] = 409;
+      await open(tester);
+      await tapTile(tester, 'Release channel');
+      final put = Completer<void>();
+      frame.gate = put.future;
+      await tester.tap(find.text('Dev'));
+      await tester.pumpAndSettle();
+      final refresh = Completer<void>();
+      frame.gate = refresh.future;
+      put.complete();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 11));
+      expect(find.textContaining('in progress'), findsOneWidget);
+      expect(find.text('Install'), findsNothing);
+      refresh.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Install'), findsNothing);
+      await tapTile(tester, 'Check');
+      await poll(tester, 3);
+      expect(frame.requestsTo('POST', '/api/ota/check'), hasLength(1));
+    });
+
+    testWidgets('a channel change cannot race a new check', (tester) async {
+      frame.otaStatus = [stableOffer];
+      await open(tester);
+      await tester.scrollUntilVisible(find.text('Check'), 200);
+      await tester.ensureVisible(find.text('Check'));
+      await tester.pumpAndSettle();
+      final gate = Completer<void>();
+      frame.gate = gate.future;
+      await tester.tap(find.text('Check'));
+      await tester.pump();
+      final tile = tester.widget<ListTile>(
+        find.widgetWithText(ListTile, 'Release channel'),
+      );
+      expect(tile.enabled, isFalse);
+      expect(find.text('Install'), findsNothing);
+      gate.complete();
+      await poll(tester, 3);
+    });
+
     testWidgets('check reports up to date', (tester) async {
       await open(tester);
       await tester.scrollUntilVisible(find.text('Check'), 300);
@@ -777,6 +1091,7 @@ void main() {
       await poll(tester, 2);
       expect(find.text('Update available: v2.22.0'), findsOneWidget);
       expect(find.text('New'), findsOneWidget);
+      expect(find.text('Release channel'), findsNothing);
 
       await tester.tap(find.text('Install'));
       await tester.pumpAndSettle();
@@ -784,7 +1099,12 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Install').last);
       await tester.pump();
       await tester.pump();
-      expect(frame.requestsTo('POST', '/api/ota/update'), hasLength(1));
+      final headers = frame
+          .requestsTo('POST', '/api/ota/update')
+          .single
+          .headers;
+      expect(headers.containsKey('x-ota-channel'), isFalse);
+      expect(headers.containsKey('x-ota-version'), isFalse);
       expect(find.text('Downloading firmware...'), findsOneWidget);
       expect(find.text('40%'), findsOneWidget);
       await poll(tester, 2);

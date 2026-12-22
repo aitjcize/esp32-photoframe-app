@@ -131,6 +131,13 @@ final _endpoints = <_Endpoint>[
   ),
   _Endpoint('getOtaStatus', (a) => a.getOtaStatus(), 'GET', '/api/ota/status'),
   _Endpoint(
+    'setOtaChannel',
+    (a) => a.setOtaChannel('dev'),
+    'PUT',
+    '/api/ota/channel',
+    body: {'channel': 'dev'},
+  ),
+  _Endpoint(
     'checkOtaUpdate',
     (a) => a.checkOtaUpdate(),
     'POST',
@@ -171,6 +178,42 @@ final _endpoints = <_Endpoint>[
 ];
 
 void main() {
+  for (final action in ['channel', 'check', 'install']) {
+    testWidgets('a timed out $action request aborts before delayed delivery', (
+      tester,
+    ) async {
+      final delivery = Completer<void>();
+      var committed = false;
+      var cancelled = false;
+      final transport = MockClient.streaming((request, stream) async {
+        await stream.drain<void>();
+        if (request is http.AbortableRequest) {
+          request.abortTrigger!.then((_) => cancelled = true);
+        }
+        await delivery.future;
+        if (cancelled) throw http.RequestAbortedException(request.url);
+        committed = true;
+        return http.StreamedResponse(
+          Stream.value(utf8.encode('{"status":"success"}')),
+          200,
+        );
+      });
+      final api = ApiClient(baseUrl: 'http://frame.local', client: transport);
+      final outcome = expectLater(switch (action) {
+        'channel' => api.setOtaChannel('dev'),
+        'check' => api.checkOtaUpdate(),
+        _ => api.startOtaUpdate(),
+      }, throwsA(isA<TimeoutException>()));
+      await tester.pump();
+      await tester.pump(Duration(seconds: action == 'check' ? 61 : 11));
+      delivery.complete();
+      await tester.pump();
+      await outcome;
+      expect(cancelled, isTrue);
+      expect(committed, isFalse);
+    });
+  }
+
   late FakeFrame frame;
   late ApiClient api;
 
@@ -265,6 +308,30 @@ void main() {
           ),
         );
       });
+    }
+  });
+
+  test('OTA actions surface a JSON error even with HTTP 200', () async {
+    final client = ApiClient(
+      baseUrl: 'http://frame',
+      client: MockClient(
+        (_) async =>
+            http.Response('{"status":"error","message":"Check again."}', 200),
+      ),
+    );
+    for (final action in [
+      client.checkOtaUpdate,
+      () => client.setOtaChannel('dev'),
+      () => client.startOtaUpdate(
+        target: (channel: 'dev', version: 'dev-42ba790'),
+      ),
+    ]) {
+      await expectLater(
+        action(),
+        throwsA(
+          isA<ApiException>().having((e) => e.body, 'body', 'Check again.'),
+        ),
+      );
     }
   });
 

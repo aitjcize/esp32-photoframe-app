@@ -10,7 +10,7 @@ Companion app for the [esp32-photoframe](https://github.com/aitjcize/esp32-photo
 - **Gallery management** -- browse albums, upload photos, batch delete
 - **Image processing** -- Floyd-Steinberg dithering, tone mapping, exposure/saturation adjustments with live preview
 - **AI image generation** -- generate images with OpenAI or Google Gemini
-- **Device settings** -- WiFi, orientation, auto-rotate, sleep schedule, OTA updates
+- **Device settings** -- WiFi, orientation, auto-rotate, sleep schedule, OTA updates with Stable and Dev channels on supported frames
 - **WiFi provisioning** -- set up new devices directly from the app
 
 ## Download
