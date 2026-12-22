@@ -1,0 +1,1 @@
+- Fix the iOS build for TestFlight. Android functionality is unchanged.
