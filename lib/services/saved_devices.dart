@@ -97,20 +97,53 @@ class SavedDevices {
 
   // Separate from the device list so password saves and config refreshes
   // can't overwrite one another's changes.
-  static String _wakeKey(Device device) => 'bluetooth_wake:${_id(device)}';
+  static const _wakePrefix = 'bluetooth_wake:';
+  static String _wakeKey(Device device) => '$_wakePrefix${_id(device)}';
 
   static WakeTarget? wakeTarget(SharedPreferences prefs, Device device) {
-    final values = prefs.getStringList(_wakeKey(device));
-    if (values == null || values.length != 3) return null;
-    return (frameId: values[0], mac: values[1], localId: values[2]);
+    return _readTarget(prefs, _wakeKey(device));
+  }
+
+  static WakeTarget? _readTarget(SharedPreferences prefs, String key) {
+    final values = prefs.getStringList(key);
+    if (values == null) return null;
+    final mode = switch (values.length) {
+      3 => WakeMode.pulse, // Original phone associations predate LINK.
+      4 => WakeMode.parse(values[3]),
+      _ => null,
+    };
+    if (mode == null) return null;
+    return (frameId: values[0], mac: values[1], localId: values[2], mode: mode);
   }
 
   static Future<void> checkWakeIdentity(Device device, String frameId) async {
     final prefs = await SharedPreferences.getInstance();
-    final target = wakeTarget(prefs, device);
-    if (target != null && target.frameId != frameId) {
+    final previous = prefs.getStringList(_wakeKey(device))?.firstOrNull;
+    if (previous != null && previous != frameId) {
       await prefs.remove(_wakeKey(device));
     }
+  }
+
+  static Iterable<String> _wakeKeys(
+    SharedPreferences prefs,
+    Device device,
+    String frameId,
+  ) sync* {
+    final here = _wakeKey(device);
+    yield here;
+    if (frameId.isEmpty) return;
+    for (final key in prefs.getKeys()) {
+      if (key != here &&
+          key.startsWith(_wakePrefix) &&
+          prefs.getStringList(key)?.firstOrNull == frameId) {
+        yield key;
+      }
+    }
+  }
+
+  static Future<bool> hasWakeAssociation(Device device, String frameId) async {
+    final prefs = await SharedPreferences.getInstance();
+    return _wakeKeys(prefs, device, frameId).any(prefs.containsKey);
   }
 
   static Future<void> cacheWakeConfig(
@@ -119,12 +152,26 @@ class SavedDevices {
     BluetoothWakeConfig? config,
   ) async {
     final prefs = await SharedPreferences.getInstance();
-    final old = wakeTarget(prefs, device);
-    if (config == null || !config.enabled) {
-      if (old != null) await prefs.remove(_wakeKey(device));
-    } else if (old?.frameId != frameId || old?.mac != config.mac) {
-      await prefs.setStringList(_wakeKey(device), [frameId, config.mac, '']);
+    // A .local name and an IP address can be shortcuts to the same frame.
+    final writes = <Future<bool>>[];
+    for (final key in _wakeKeys(prefs, device, frameId)) {
+      final old = _readTarget(prefs, key);
+      if (config == null || !config.enabled) {
+        if (prefs.containsKey(key)) writes.add(prefs.remove(key));
+      } else if (old?.frameId != frameId ||
+          old?.mac != config.mac ||
+          old?.mode != config.effectiveMode) {
+        writes.add(
+          prefs.setStringList(key, [
+            frameId,
+            config.mac,
+            '',
+            config.effectiveMode.name,
+          ]),
+        );
+      }
     }
+    await Future.wait(writes);
   }
 
   static Future<void> rememberModule(
@@ -138,20 +185,61 @@ class SavedDevices {
         target.frameId,
         target.mac,
         id,
+        target.mode.name,
       ]);
     }
   }
 
-  static Future<void> clearWakeTarget(Device device) async {
+  /// Drop the old radio destination immediately. Keep only the frame ID
+  /// so a successful readback can refresh all of its saved shortcuts.
+  static Future<void> invalidateWakeTarget(
+    Device device,
+    String frameId,
+  ) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_wakeKey(device));
+    await Future.wait([
+      for (final key in _wakeKeys(prefs, device, frameId))
+        if (prefs.containsKey(key)) prefs.setStringList(key, [frameId]),
+    ]);
+  }
+
+  static Future<void> clearWakeTarget(Device device, {String? frameId}) async {
+    final prefs = await SharedPreferences.getInstance();
+    await cacheWakeConfig(
+      device,
+      frameId ?? wakeTarget(prefs, device)?.frameId ?? '',
+      null,
+    );
+  }
+
+  /// A WiFi mode switch changes the address of the same physical frame.
+  static Future<void> moveDevice(
+    Device old,
+    Device next,
+    String frameId,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final target = wakeTarget(prefs, old);
+    await removeDevice(old);
+    await addDevice(next);
+    if (target != null && frameId.isNotEmpty && target.frameId == frameId) {
+      await prefs.setStringList(_wakeKey(next), [
+        frameId,
+        target.mac,
+        target.localId,
+        target.mode.name,
+      ]);
+    } else {
+      await prefs.remove(_wakeKey(next));
+    }
   }
 
   static Future<void> removeDevice(Device device) async {
     final devices = await load();
     devices.removeWhere((d) => d == device);
     await save(devices);
-    await clearWakeTarget(device);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_wakeKey(device));
     await _secure.delete(key: _passwordKey(device));
     await _secure.delete(key: _hotspotPasswordKey(device));
   }

@@ -34,7 +34,11 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
     setState(() {
       _error = null;
       _found = [];
-      _busy = scan ? 'Looking for nearby modules…' : 'Sending wake pulse…';
+      _busy = scan
+          ? 'Looking for nearby modules…'
+          : widget.target.mode == WakeMode.link
+          ? 'Connecting to wake the frame…'
+          : 'Sending wake pulse…';
     });
     try {
       if (scan) {
@@ -44,7 +48,7 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
         }
         _found = devices;
       } else {
-        await BluetoothWake.wake(_id);
+        await BluetoothWake.wake(_id, mode: widget.target.mode);
         if (mounted) Navigator.pop(context, _id);
       }
     } catch (e) {
@@ -67,7 +71,13 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Only use a Newbit XY-MB026A wired to this frame.'),
+            Text(
+              'Only use the Newbit ${widget.target.mode.module} wired to this frame.',
+            ),
+            if (widget.target.mode == WakeMode.link)
+              const Text(
+                'A brief connection triggers LINK. Check the module identity before waking.',
+              ),
             if (_id.isNotEmpty) Text('Module: $_id'),
             if (!_useMac && !busy) ...[
               if (_ios)
@@ -133,6 +143,7 @@ class BluetoothWakeSettings extends StatefulWidget {
 }
 
 class _BluetoothWakeSettingsState extends State<BluetoothWakeSettings> {
+  late WakeMode? _mode = widget.config.mode;
   late bool _enabled = widget.config.enabled;
   late int _pin = widget.config.gpio;
   late final _mac = TextEditingController(text: widget.config.mac);
@@ -152,7 +163,13 @@ class _BluetoothWakeSettingsState extends State<BluetoothWakeSettings> {
     }
     Navigator.pop(
       context,
-      BluetoothWakeConfig(widget.config.pins, _enabled, _pin, address),
+      BluetoothWakeConfig(
+        widget.config.pins,
+        _enabled,
+        _pin,
+        address,
+        mode: _mode,
+      ),
     );
   }
 
@@ -167,10 +184,34 @@ class _BluetoothWakeSettingsState extends State<BluetoothWakeSettings> {
         children: [
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Enable XY-MB026A'),
+            title: Text(_mode == null ? 'Enable XY-MBO26A' : 'Enable wake'),
             value: _enabled,
             onChanged: (v) => setState(() => _enabled = v),
           ),
+          if (_mode != null) ...[
+            const Text('Newbit module'),
+            DropdownButton<WakeMode>(
+              value: _mode,
+              isExpanded: true,
+              items: [
+                for (final mode in WakeMode.values)
+                  DropdownMenuItem(value: mode, child: Text(mode.module)),
+              ],
+              onChanged: (mode) {
+                if (mode == null || mode == _mode) return;
+                setState(() {
+                  _mode = mode;
+                  _mac.clear();
+                  _invalid = false;
+                });
+              },
+            ),
+            Text(
+              _mode == WakeMode.link
+                  ? 'Any connection can wake the frame. Verify LINK is low when idle and high when connected.'
+                  : 'Send a short pulse to IO1 over Bluetooth.',
+            ),
+          ],
           DropdownButton<int>(
             value: _pin,
             isExpanded: true,
@@ -198,8 +239,10 @@ class _BluetoothWakeSettingsState extends State<BluetoothWakeSettings> {
               errorText: _invalid ? 'Enter a valid module MAC' : null,
             ),
           ),
-          const Text(
-            'Wake from the Devices list. On iOS or without a MAC, choose the nearby module there.',
+          Text(
+            _mode != widget.config.mode
+                ? 'Enter the new module MAC or choose it in Devices. On iOS, always choose the module in Devices.'
+                : 'Wake from the Devices list. On iOS or without a MAC, choose the nearby module there.',
           ),
         ],
       ),

@@ -108,8 +108,9 @@ void main() {
       });
       final provider = await open(tester);
       await tapTile(tester, 'Bluetooth Wake');
+      expect(find.text('Newbit module'), findsNothing);
       expect(find.textContaining('hardware inversion'), findsOneWidget);
-      await tester.tap(find.text('Enable XY-MB026A'));
+      await tester.tap(find.text('Enable XY-MBO26A'));
       await tester.tap(find.text('GPIO 6 (Wake)'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('GPIO 7').last);
@@ -134,14 +135,76 @@ void main() {
         'AA:BB:CC:DD:EE:FF',
       );
       await tapTile(tester, 'Bluetooth Wake');
-      await tester.tap(find.text('Enable XY-MB026A'));
+      await tester.tap(find.text('Enable XY-MBO26A'));
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(SavedDevices.wakeTarget(prefs, provider.device!), isNull);
     },
   );
 
+  testWidgets(
+    'choose LINK alongside GPIO and save it while the frame is awake',
+    (tester) async {
+      frame.config.addAll({
+        'bt_wake_pins': [6, 7],
+        'bt_wake_gpio': 7,
+        'bt_wake_enabled': false,
+        'bt_wake_mode': 'pulse',
+        'bt_wake_mac': 'AA:BB:CC:DD:EE:FF',
+      });
+      final provider = await open(tester);
+      await tapTile(tester, 'Bluetooth Wake');
+      await tester.tap(find.text('Enable wake'));
+      await tester.tap(find.text('XY-MBO26A'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('XY-MBO6BA').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Any connection'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+      expect(find.textContaining('Enter the new module MAC'), findsOneWidget);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(frame.patches.single, {
+        'bt_wake_enabled': true,
+        'bt_wake_gpio': 7,
+        'bt_wake_mode': 'link',
+        'bt_wake_mac': '',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        SavedDevices.wakeTarget(prefs, provider.device!)!.mode.name,
+        'link',
+      );
+      expect(find.textContaining('XY-MBO6BA · GPIO 7'), findsOneWidget);
+    },
+  );
+
   group('standalone hotspot (esp32-photoframe #90)', () {
+    Future<void> connectWithWake(WidgetTester tester, String wifiMode) async {
+      frame.config.addAll({
+        'wifi_mode': wifiMode,
+        'bt_wake_pins': [6],
+        'bt_wake_gpio': 6,
+        'bt_wake_enabled': true,
+        'bt_wake_mode': 'link',
+      });
+      await open(tester);
+      final prefs = await SharedPreferences.getInstance();
+      final target = SavedDevices.wakeTarget(prefs, frameDevice)!;
+      await SavedDevices.rememberModule(frameDevice, target, 'phone-id');
+    }
+
+    Future<void> expectMovedWake() async {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = (await SavedDevices.load()).single;
+      expect(SavedDevices.wakeTarget(prefs, frameDevice), isNull);
+      expect(SavedDevices.wakeTarget(prefs, saved)?.localId, 'phone-id');
+      expect(SavedDevices.wakeTarget(prefs, saved)?.mode.name, 'link');
+    }
+
     testWidgets('older firmware offers no switch', (tester) async {
       await open(tester);
       expect(find.text('Hotspot'), findsNothing);
@@ -149,8 +212,7 @@ void main() {
 
     testWidgets('a frame on WiFi switches once confirmed, then the app '
         'goes back to the device list', (tester) async {
-      frame.config['wifi_mode'] = 'sta';
-      await open(tester);
+      await connectWithWake(tester, 'sta');
       await tapTile(tester, 'Hotspot');
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
@@ -194,6 +256,7 @@ void main() {
       expect(find.text(routeMarker('/devices')), findsOneWidget);
       // Saved with its hotspot, which the app joins to reach it
       final saved = (await SavedDevices.load()).single;
+      await expectMovedWake();
       expect(saved.host, kHotspotHost);
       expect(
         (saved.hotspotSsid, saved.hotspotPassword),
@@ -243,8 +306,7 @@ void main() {
 
     testWidgets('a hotspot frame joins a network: the saved one by default, '
         'with its saved password', (tester) async {
-      frame.config['wifi_mode'] = 'hotspot';
-      await open(tester);
+      await connectWithWake(tester, 'hotspot');
       expect(find.text('WiFi SSID'), findsNothing);
       await tapTile(tester, 'WiFi: Hotspot');
       expect(find.widgetWithText(TextField, 'HomeNet'), findsOneWidget);
@@ -262,6 +324,7 @@ void main() {
         {'mode': 'sta', 'ssid': 'HomeNet'},
       );
       expect(find.text(routeMarker('/devices')), findsOneWidget);
+      await expectMovedWake();
       // Saved where it will be: its name on the network
       expect((await SavedDevices.load()).map((d) => d.host), ['study.local']);
     });
@@ -694,7 +757,7 @@ void main() {
       await tapTile(tester, 'Import Config');
       await tester.enterText(
         find.byType(TextField),
-        '{"timezone": "JST-9", "deep_sleep_enabled": false, "bt_wake_enabled": true}',
+        '{"timezone": "JST-9", "deep_sleep_enabled": false, "bt_wake_enabled": true, "BT_WAKE_MAC": "", "BT_Wake_Mode": "link"}',
       );
       await tester.tap(find.text('Import'));
       await tester.pumpAndSettle();

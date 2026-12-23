@@ -425,7 +425,11 @@ class SettingsScreen extends StatelessWidget {
                 if (config.bluetoothWake case final wake?)
                   ListTile(
                     title: const Text('Bluetooth Wake'),
-                    subtitle: Text(wake.enabled ? 'GPIO ${wake.gpio}' : 'Off'),
+                    subtitle: Text(
+                      wake.enabled
+                          ? '${wake.effectiveMode.module} · GPIO ${wake.gpio}'
+                          : 'Off',
+                    ),
                     trailing: const Icon(Icons.bluetooth),
                     onTap: () async {
                       final result = await showDialog<BluetoothWakeConfig>(
@@ -1068,7 +1072,8 @@ class SettingsScreen extends StatelessWidget {
           Map<String, dynamic>.of(await provider.apiClient!.getRawConfig())
             ..removeWhere(
               (key, _) =>
-                  _secretConfigKeys.contains(key) || key.startsWith('bt_wake_'),
+                  _secretConfigKeys.contains(key) ||
+                  key.toLowerCase().startsWith('bt_wake_'),
             );
       // A schedule's too; import keeps what a schedule leaves out
       if (config['rotate_schedules'] is List) {
@@ -1135,7 +1140,7 @@ class SettingsScreen extends StatelessWidget {
     try {
       final config = jsonDecode(controller.text.trim()) as Map<String, dynamic>;
       // A different frame has its own wiring and module.
-      config.removeWhere((key, _) => key.startsWith('bt_wake_'));
+      config.removeWhere((key, _) => key.toLowerCase().startsWith('bt_wake_'));
       await provider.apiClient!.setRawConfig(config);
       await provider.refreshConfig();
       if (context.mounted) {
@@ -1165,8 +1170,8 @@ class SettingsScreen extends StatelessWidget {
     final provider = context.read<DeviceProvider>();
     final old = provider.device;
     if (old != null) {
-      await SavedDevices.removeDevice(old);
-      await SavedDevices.addDevice(
+      await SavedDevices.moveDevice(
+        old,
         Device(
           name: old.name,
           host: host,
@@ -1175,6 +1180,7 @@ class SettingsScreen extends StatelessWidget {
           hotspotSsid: hotspotSsid,
           hotspotPassword: hotspotPassword,
         ),
+        provider.systemInfo?.deviceId ?? '',
       );
     }
     if (!context.mounted) return;
@@ -1288,9 +1294,10 @@ class SettingsScreen extends StatelessWidget {
 
     try {
       final device = provider.device!;
+      final frameId = provider.systemInfo?.deviceId;
       await provider.apiClient!.factoryReset();
       provider.disconnect();
-      await SavedDevices.clearWakeTarget(device);
+      await SavedDevices.clearWakeTarget(device, frameId: frameId);
       if (context.mounted) {
         context.go('/devices');
         ScaffoldMessenger.of(context).showSnackBar(

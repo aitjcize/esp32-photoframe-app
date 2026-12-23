@@ -78,7 +78,7 @@ class HotspotJoinFailedException implements Exception {
   String toString() => 'Could not join "$ssid"';
 }
 
-typedef _ConfigRead = ({int revision, DeviceConfig config});
+typedef _ConfigRead = ({int revision, DeviceConfig config, String frameId});
 
 class DeviceProvider extends ChangeNotifier {
   DeviceProvider({
@@ -150,17 +150,32 @@ class DeviceProvider extends ChangeNotifier {
     }
   }
 
+  Future<String> _verifyWakeIdentity(ApiClient client, Device device) async {
+    final known = _systemInfo?.deviceId ?? '';
+    final actual = (await _readIdentity(client, device)).deviceId;
+    if (_isCurrent(client) && known.isNotEmpty && actual != known) {
+      await SavedDevices.checkWakeIdentity(device, actual);
+      throw StateError(
+        'Frame identity changed. Reconnect before configuring wake.',
+      );
+    }
+    return actual;
+  }
+
   Future<_ConfigRead> _readConfig(ApiClient client) async {
     final revision = ++_configRevision;
     final config = await client.getConfig();
     final device = _device;
+    var frameId = _systemInfo?.deviceId ?? '';
     if (_isCurrent(client) &&
         device != null &&
-        device.isHotspot &&
-        device.hotspotSsid.isNotEmpty) {
-      await _readIdentity(client, device);
+        (config.bluetoothWake != null ||
+            _config?.bluetoothWake != null ||
+            (device.isHotspot && device.hotspotSsid.isNotEmpty) ||
+            await SavedDevices.hasWakeAssociation(device, frameId))) {
+      frameId = await _verifyWakeIdentity(client, device);
     }
-    return (revision: revision, config: config);
+    return (revision: revision, config: config, frameId: frameId);
   }
 
   Future<void> _acceptConfig(_ConfigRead reply) async {
@@ -173,7 +188,7 @@ class DeviceProvider extends ChangeNotifier {
     try {
       await SavedDevices.cacheWakeConfig(
         device,
-        _systemInfo?.deviceId ?? '',
+        reply.frameId,
         reply.config.bluetoothWake,
       );
     } catch (e) {
@@ -1025,10 +1040,9 @@ class DeviceProvider extends ChangeNotifier {
     try {
       final client = _apiClient!;
       final device = _device!;
-      if (device.isHotspot &&
-          device.hotspotSsid.isNotEmpty &&
-          updates.keys.any((key) => key.startsWith('bt_wake_'))) {
-        await _readIdentity(client, device);
+      var frameId = _systemInfo?.deviceId;
+      if (updates.keys.any((key) => key.startsWith('bt_wake_'))) {
+        frameId = await _verifyWakeIdentity(client, device);
         if (!_isCurrent(client)) return;
       }
       await client.updateConfig(updates);
@@ -1037,9 +1051,12 @@ class DeviceProvider extends ChangeNotifier {
       // A successful change may be followed by a failed readback at sleep.
       // Never keep offering the previous module after disable or replacement.
       if (updates['bt_wake_enabled'] == false ||
+          (updates.containsKey('bt_wake_mode') &&
+              updates['bt_wake_mode'] !=
+                  _config?.bluetoothWake?.effectiveMode.name) ||
           (updates.containsKey('bt_wake_mac') &&
               updates['bt_wake_mac'] != _config?.bluetoothWake?.mac)) {
-        await SavedDevices.clearWakeTarget(_device!);
+        await SavedDevices.invalidateWakeTarget(device, frameId ?? '');
         if (!_isCurrent(client)) return;
       }
       await _refreshConfig();
@@ -1106,6 +1123,19 @@ class DeviceProvider extends ChangeNotifier {
   }) async {
     final client = _apiClient;
     if (client == null) return null;
+    final device = _device!;
+    final frameId = _systemInfo?.deviceId ?? '';
+    if (_config?.bluetoothWake != null ||
+        await SavedDevices.hasWakeAssociation(device, frameId)) {
+      final verified = await _verifyWakeIdentity(
+        client,
+        device,
+      ).timeout(ApiClient.wifiModeTimeout);
+      if (verified.isEmpty || verified != frameId) {
+        throw StateError('Reconnect to the frame before switching WiFi mode.');
+      }
+    }
+    if (!_isCurrent(client)) throw StateError('Frame disconnected.');
     return client.setWifiMode(mode, ssid: ssid, password: password);
   }
 

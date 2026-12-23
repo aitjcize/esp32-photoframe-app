@@ -71,9 +71,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
     );
     if (id == null || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
+      SnackBar(
         content: Text(
-          'Wake pulse sent. Give the frame a moment, then tap it to connect.',
+          target.mode == WakeMode.link
+              ? 'Connected and disconnected. Give the frame a moment, then tap it to connect.'
+              : 'Wake pulse sent. Give the frame a moment, then tap it to connect.',
         ),
       ),
     );

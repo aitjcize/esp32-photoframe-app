@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:universal_ble/universal_ble.dart';
 
+import '../models/bluetooth_wake.dart';
+
 class WakeException implements Exception {
   const WakeException(this.message);
   final String message;
@@ -49,10 +51,15 @@ class BluetoothWake {
       ..sort((a, b) => (b.rssi ?? -128).compareTo(a.rssi ?? -128));
   }
 
-  static Future<void> wake(String id) async {
+  static Future<void> wake(String id, {WakeMode mode = WakeMode.pulse}) async {
     await _ready();
     try {
       await UniversalBle.connect(id, timeout: _timeout);
+      if (mode == WakeMode.link) {
+        // LINK is asserted by the connection itself, without a GATT write.
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        return;
+      }
       final services = await UniversalBle.discoverServices(
         id,
         timeout: _timeout,
@@ -82,13 +89,26 @@ class BluetoothWake {
         }
       }
       throw const WakeException(
-        'No writable XY-MB026A output found. Check your module selection.',
+        'No writable XY-MBO26A output found. Check your module selection.',
       );
     } finally {
+      var disconnected = false;
       try {
-        await UniversalBle.disconnect(id, timeout: const Duration(seconds: 2));
+        const timeout = Duration(seconds: 2);
+        await UniversalBle.disconnect(id, timeout: timeout).timeout(timeout);
+        // The plugin can log a teardown error without throwing.
+        if (mode == WakeMode.link) {
+          disconnected =
+              await UniversalBle.getConnectionState(id, timeout: timeout) ==
+              BleConnectionState.disconnected;
+        }
       } catch (_) {
-        // Disconnection may itself have interrupted the write.
+        // Preserve the original write error when IO1 is used.
+      }
+      if (mode == WakeMode.link && !disconnected) {
+        throw const WakeException(
+          'Could not confirm disconnection. Check the module and its LINK output.',
+        );
       }
     }
   }
