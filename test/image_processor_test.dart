@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:esp32_photoframe_app/services/epaper/image_processor.dart';
 import 'package:esp32_photoframe_app/services/epaper/palettes.dart';
 import 'package:esp32_photoframe_app/services/epaper/presets.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
@@ -313,26 +315,6 @@ void main() {
       });
     }
 
-    test('Floyd-Steinberg spreads the error 7/16 right and 3/5/1 down', () {
-      // Worked by hand on a 2x2 mid-gray, RGB distance to black/white:
-      // (0,0) 128 -> white, error -127
-      // (1,0) 128 - 127*7/16 = 72.4 -> black, error +72.4
-      // (0,1) 128 - 127*5/16 + 72.4*3/16 = 101.9 -> black, error +101.9
-      // (1,1) 128 - 127/16 + 72.4*5/16 + 101.9*7/16 = 187.3 -> white
-      final buf = solid(2, 2, 128, 128, 128);
-      applyErrorDiffusionDither(
-        buf,
-        ColorMethod.rgb,
-        bw,
-        bw,
-        DitherAlgorithm.floydSteinberg,
-      );
-      expect(
-        [for (var i = 0; i < buf.data.length; i += 4) buf.data[i]],
-        [255, 0, 0, 255],
-      );
-    });
-
     // The textbook kernels, as (dx, dy, numerator) over a divisor, written
     // out independently of the code under test.
     const kernels = {
@@ -387,6 +369,34 @@ void main() {
       return out;
     }
 
+    /// [referenceDither] of the image amid its own mirror images, cut out.
+    List<int> borderedDither(List<int> gray, int w, DitherAlgorithm a) {
+      final h = gray.length ~/ w;
+      // The image, mirrored to and fro: 0 1 2 2 1 0 0 1 2 ...
+      List<int> mirrored(int n) => [
+        for (var i = 0; i < 100; i++) ...[
+          for (var j = 0; j < n; j++) j,
+          for (var j = n - 1; j >= 0; j--) j,
+        ],
+      ];
+      // 32 before the copy that starts at 2n * 50, and more than enough after
+      List<int> around(int n) =>
+          mirrored(n).sublist(2 * n * 50 - 32, 2 * n * 50 + n + 2);
+      final xs = around(w), ys = around(h);
+      final out = referenceDither(
+        [
+          for (final y in ys)
+            for (final x in xs) gray[y * w + x],
+        ],
+        xs.length,
+        a,
+      );
+      return [
+        for (var y = 0; y < h; y++)
+          for (var x = 0; x < w; x++) out[(y + 32) * xs.length + x + 32],
+      ];
+    }
+
     for (final algorithm in DitherAlgorithm.values) {
       test('${algorithm.name} matches the textbook kernel on a ramp', () {
         // A diagonal ramp with odd steps, so no pixel sits on the threshold.
@@ -405,9 +415,106 @@ void main() {
         applyErrorDiffusionDither(buf, ColorMethod.rgb, bw, bw, algorithm);
         expect([
           for (var i = 0; i < buf.data.length; i += 4) buf.data[i],
-        ], referenceDither(gray, w, algorithm));
+        ], borderedDither(gray, w, algorithm));
       });
     }
+
+    /// The longest run of one color along a row or column.
+    int longestRun(PixelBuffer buf, int at, {required bool row}) {
+      var best = 0, run = 0;
+      List<int>? last;
+      for (var i = 0; i < (row ? buf.width : buf.height); i++) {
+        final color = row ? rgbAt(buf, i, at) : rgbAt(buf, at, i);
+        run = listEquals(color, last) ? run + 1 : 1;
+        best = max(best, run);
+        last = color;
+      }
+      return best;
+    }
+
+    // Flat colors whose interior has no solid rows or columns
+    for (final (name, pair, (r, g, b), algorithm) in [
+      ('Spectra 6', spectra6, (150, 170, 200), DitherAlgorithm.floydSteinberg),
+      ('Spectra 6', spectra6, (150, 170, 200), DitherAlgorithm.stucki),
+      ('Spectra 6', spectra6, (120, 150, 185), DitherAlgorithm.sierra),
+      (
+        '16 grays',
+        makeGrayscale(levels: 16),
+        (170, 170, 170),
+        DitherAlgorithm.floydSteinberg,
+      ),
+    ]) {
+      test('a flat $name area breaks up at its edges like inside, '
+          '${algorithm.name}', () {
+        final buf = solid(240, 120, r, g, b);
+        applyErrorDiffusionDither(
+          buf,
+          ColorMethod.rgb,
+          pair.theoretical.toArray(),
+          pair.perceived.toArray(),
+          algorithm,
+        );
+        final rows = [
+          for (var y = 40; y < 120; y++) longestRun(buf, y, row: true),
+        ].reduce(max);
+        final columns = [
+          for (var x = 80; x < 240; x++) longestRun(buf, x, row: false),
+        ].reduce(max);
+        expect(longestRun(buf, 0, row: true), lessThanOrEqualTo(rows));
+        expect(longestRun(buf, 0, row: false), lessThanOrEqualTo(columns));
+      });
+    }
+
+    test('the image is mirrored into its background', () {
+      // Columns 2..4 and rows 1..2 are the image, numbered from 1
+      final buf = solid(7, 4, 0, 0, 0);
+      bool background(int i) =>
+          i % 7 < 2 || i % 7 > 4 || i ~/ 7 < 1 || i ~/ 7 > 2;
+      for (var i = 0, n = 0; i < 28; i++) {
+        if (!background(i)) buf.data[i * 4] = ++n;
+      }
+      mirrorIntoBackground(buf, background);
+      expect(
+        [for (var i = 0; i < 28; i++) buf.data[i * 4]],
+        [
+          2, 1, 1, 2, 3, 3, 2, //
+          2, 1, 1, 2, 3, 3, 2, //
+          5, 4, 4, 5, 6, 6, 5, //
+          5, 4, 4, 5, 6, 6, 5,
+        ],
+      );
+    });
+
+    test('a background without an image is left alone', () {
+      final buf = solid(3, 3, 7, 7, 7);
+      mirrorIntoBackground(buf, (_) => true);
+      expect(colorsOf(buf), {'7,7,7'});
+    });
+
+    test('a letterboxed image starts like one without bars', () {
+      const params = ProcessingParams(
+        compressDynamicRange: false,
+        colorMethod: ColorMethod.rgb,
+      );
+      final image = img.encodePng(
+        imageOf(120, 60, img.ColorRgb8(150, 170, 200)),
+      );
+      final boxed = PixelBuffer.fromImage(
+        processImage(
+          image,
+          nativeWidth: 120,
+          nativeHeight: 100,
+          scaleMode: ScaleMode.fit,
+          backgroundColor: 'black',
+          params: params,
+        ).processed,
+      );
+      final rows = [
+        for (var y = 40; y < 80; y++) longestRun(boxed, y, row: true),
+      ].reduce(max);
+      expect(longestRun(boxed, 20, row: true), lessThanOrEqualTo(rows));
+      expect(rgbAt(boxed, 60, 19), [0, 0, 0]);
+    });
 
     test('output colors come from the output palette, matched on the '
         'dither palette', () {

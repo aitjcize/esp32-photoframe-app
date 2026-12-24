@@ -377,6 +377,53 @@ const _diffusionMatrices = <DitherAlgorithm, List<List<double>>>{
   ],
 };
 
+/// Mirrors index [i], possibly outside 0..n-1, back into the image: -1 -> 0,
+/// -2 -> 1, n -> n-1, and so on for borders wider than the image.
+int _reflect(int i, int n) {
+  final m = i % (2 * n);
+  return m < n ? m : 2 * n - 1 - m;
+}
+
+/// Fills background pixels with the image mirrored at its edges, so that
+/// dithering reaches those edges warmed up on image content, not on the bars.
+/// The caller paints the background again afterwards.
+void mirrorIntoBackground(PixelBuffer buf, bool Function(int) isBackground) {
+  final width = buf.width;
+  final height = buf.height;
+  var top = height, bottom = -1, left = width, right = -1;
+  for (var y = 0; y < height; y++) {
+    for (var x = 0; x < width; x++) {
+      if (isBackground(y * width + x)) continue;
+      top = math.min(top, y);
+      bottom = math.max(bottom, y);
+      left = math.min(left, x);
+      right = math.max(right, x);
+    }
+  }
+  if (bottom < 0) return;
+
+  int source(int i, int first, int last) => i < first
+      ? math.min(last, 2 * first - i - 1)
+      : i > last
+      ? math.max(first, 2 * last - i + 1)
+      : i;
+  final data = buf.data;
+  for (var y = 0; y < height; y++) {
+    for (var x = 0; x < width; x++) {
+      if (!isBackground(y * width + x)) continue;
+      final from =
+          (source(y, top, bottom) * width + source(x, left, right)) * 4;
+      final to = (y * width + x) * 4;
+      data[to] = data[from];
+      data[to + 1] = data[from + 1];
+      data[to + 2] = data[from + 2];
+    }
+  }
+}
+
+/// Dithers [buf] with a border mirrored from its edges and dropped again: the
+/// first rows and columns receive no error, so a flat area would come out in
+/// one color along them. As epaper-image-convert does it.
 void applyErrorDiffusionDither(
   PixelBuffer buf,
   ColorMethod method,
@@ -384,12 +431,28 @@ void applyErrorDiffusionDither(
   List<List<int>> ditherPaletteArray,
   DitherAlgorithm algorithm,
 ) {
-  final width = buf.width;
-  final height = buf.height;
-  final data = buf.data;
+  final matrix = _diffusionMatrices[algorithm]!;
+
+  // Top and left warm the error up, right and bottom only take it in
+  const warmUp = 32;
+  final padX = matrix.map((e) => e[0].abs().toInt()).reduce(math.max);
+  final padY = matrix.map((e) => e[1].toInt()).reduce(math.max);
+  final width = warmUp + buf.width + padX;
+  final height = warmUp + buf.height + padY;
+  final data = Uint8List(width * height * 4);
+  for (var y = 0; y < height; y++) {
+    final row = _reflect(y - warmUp, buf.height) * buf.width;
+    for (var x = 0; x < width; x++) {
+      final from = (row + _reflect(x - warmUp, buf.width)) * 4;
+      final to = (y * width + x) * 4;
+      data[to] = buf.data[from];
+      data[to + 1] = buf.data[from + 1];
+      data[to + 2] = buf.data[from + 2];
+      data[to + 3] = buf.data[from + 3];
+    }
+  }
 
   final errors = Float32List(width * height * 3);
-  final matrix = _diffusionMatrices[algorithm]!;
 
   // Pre-compute LAB values for dither palette if using LAB method
   final ditherPaletteLab = method == ColorMethod.lab
@@ -447,6 +510,11 @@ void applyErrorDiffusionDither(
         }
       }
     }
+  }
+
+  for (var y = 0; y < buf.height; y++) {
+    final from = ((y + warmUp) * width + warmUp) * 4;
+    buf.data.setRange(y * buf.width * 4, (y + 1) * buf.width * 4, data, from);
   }
 }
 
@@ -817,6 +885,7 @@ dynamic _processInIsolate(_ProcessParams p) {
   final buf = PixelBuffer(Uint8List.fromList(p.rgbaData), p.width, p.height);
 
   preprocessImage(buf, p.params, p.palette.perceived);
+  if (p.bgMask case final mask?) mirrorIntoBackground(buf, (i) => mask[i] == 1);
 
   final outputPalette = p.usePerceivedOutput
       ? p.palette.perceived
@@ -1075,6 +1144,7 @@ ProcessResult processImage(
 
   // Preprocess (exposure, saturation, tone mapping, dynamic range compression)
   preprocessImage(buf, params, palette.perceived);
+  if (bgMask case final mask?) mirrorIntoBackground(buf, (i) => mask[i]);
 
   // Dither
   final outputPalette = usePerceivedOutput
