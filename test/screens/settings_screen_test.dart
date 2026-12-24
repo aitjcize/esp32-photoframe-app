@@ -940,22 +940,28 @@ void main() {
       await open(tester);
       final prefs = await SharedPreferences.getInstance();
       expect(SavedDevices.wakeTarget(prefs, frameDevice), isNotNull);
+      const other = Device(name: 'Other', host: 'other.local');
+      await SavedDevices.addDevice(frameDevice);
+      await SavedDevices.addDevice(other);
       await tapTile(tester, 'Factory Reset');
       expect(find.textContaining('cannot be undone'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Reset'));
       await tester.pumpAndSettle();
       expect(frame.factoryReset, isTrue);
       expect(SavedDevices.wakeTarget(prefs, frameDevice), isNull);
+      expect(await SavedDevices.load(), [other]);
       expect(find.text('Device has been factory reset'), findsOneWidget);
     });
 
     testWidgets('a refused factory reset stays', (tester) async {
       await open(tester);
+      await SavedDevices.addDevice(frameDevice);
       frame.failures['POST /api/factory-reset'] = 500;
       await tapTile(tester, 'Factory Reset');
       await tester.tap(find.widgetWithText(FilledButton, 'Reset'));
       await tester.pumpAndSettle();
       expect(frame.factoryReset, isFalse);
+      expect(await SavedDevices.load(), [frameDevice]);
       expect(find.textContaining('Failed:'), findsOneWidget);
     });
 

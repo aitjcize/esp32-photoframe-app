@@ -1314,6 +1314,8 @@ class SettingsScreen extends StatelessWidget {
       await provider.apiClient!.factoryReset();
       provider.disconnect();
       await SavedDevices.clearWakeTarget(device, frameId: frameId);
+      // It has to be set up again, which saves it anew
+      await SavedDevices.removeDevice(device);
       if (context.mounted) {
         context.go('/devices');
         ScaffoldMessenger.of(context).showSnackBar(
