@@ -116,6 +116,7 @@ class FakeSetupBle implements BluetoothSetup {
   );
   final commands = <String>[];
   bool denied = false;
+  bool nothingNear = false;
   bool dropSave = false;
   bool unreachable = false;
   bool asleep = false;
@@ -123,6 +124,7 @@ class FakeSetupBle implements BluetoothSetup {
   @override
   Future<List<SetupFrame>> scan() async {
     if (denied) throw StateError('Denied');
+    if (nothingNear) return [];
     return [
       asleep
           ? SetupFrame(qr.ssid, -70, wakeId: 'n32')
@@ -384,6 +386,53 @@ void main() {
       // Both kinds in one list
       expect(find.text(FakeSetupBle.qr.ssid), findsOneWidget);
       expect(find.text('PhotoFrame - 1A2B'), findsOneWidget);
+    });
+  });
+
+  for (final denied in [false, true]) {
+    testWidgets('iOS with nothing over Bluetooth offers the hotspot, '
+        'denied = $denied', (tester) async {
+      final ble = FakeSetupBle()
+        ..denied = denied
+        ..nothingNear = true;
+      await withScreen(tester, isIOS: true, ble: ble, () async {
+        await wait(tester);
+        expect(find.textContaining('found over Bluetooth'), findsOneWidget);
+        await tester.tap(find.text('Use WiFi hotspot instead'));
+        await tester.pumpAndSettle();
+        expect(find.text("I've Connected"), findsOneWidget);
+      });
+    });
+  }
+
+  testWidgets('iOS retries a failed hotspot setup over the hotspot', (
+    tester,
+  ) async {
+    ap.saveReply = 'error';
+    final ble = FakeSetupBle()..nothingNear = true;
+    await withScreen(tester, isIOS: true, ble: ble, () async {
+      await wait(tester);
+      await tester.tap(find.text('Use WiFi hotspot instead'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text("I've Connected"));
+      await tester.pumpAndSettle();
+      await configure(tester, 'HomeNet');
+      await submit(tester);
+      expect(find.textContaining('returned an error'), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text("I've Connected"), findsOneWidget);
+    });
+  });
+
+  testWidgets('iOS finds a frame on a second search', (tester) async {
+    final ble = FakeSetupBle()..nothingNear = true;
+    await withScreen(tester, isIOS: true, ble: ble, () async {
+      await wait(tester);
+      ble.nothingNear = false;
+      await tester.tap(find.text('Retry'));
+      await wait(tester);
+      expect(find.text(FakeSetupBle.qr.ssid), findsOneWidget);
     });
   });
 

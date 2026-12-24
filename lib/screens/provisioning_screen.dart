@@ -67,6 +67,9 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   BluetoothSetup? _bluetooth;
   bool _viaBle = false;
   bool _canJoin = true;
+  // Bluetooth found nothing, and iOS can't look for hotspots
+  bool _noneNearby = false;
+  bool _wifiOnly = false;
 
   // Step 3: WiFi networks from device, or the frame's own hotspot instead
   // (esp32-photoframe #90)
@@ -147,6 +150,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       _frames = [];
       _viaBle = false;
       _canJoin = true;
+      _noneNearby = false;
+      _wifiOnly = wifiOnly;
       _hotspotMode = false;
       _hotspotSsid = _hotspotPassword = _selectedSsid = null;
       _passwordController.clear();
@@ -165,7 +170,17 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       if (!mounted) return;
     }
     if (_isIOS && found.isEmpty) {
-      _startIOSFlow();
+      if (wifiOnly || widget.bluetooth == null) return _startIOSFlow();
+      setState(() {
+        _step = _ProvisionStep.error;
+        _noneNearby = true;
+        _errorMessage =
+            'No PhotoFrame found over Bluetooth.\n\n'
+            'Make sure the frame shows its setup screen and is close, and '
+            'that Bluetooth is on and allowed for ESP Frame.\n\n'
+            'Frames with older firmware are set up over their WiFi hotspot '
+            'instead.';
+      });
       return;
     }
     // Request permissions sequentially. Either radio is enough for setup.
@@ -1106,11 +1121,13 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                 ),
                 const SizedBox(height: 24),
                 FilledButton(
-                  onPressed: _startProvisioning,
+                  // iOS: back to the hotspot steps once they were chosen
+                  onPressed: () =>
+                      _startProvisioning(wifiOnly: _isIOS && _wifiOnly),
                   child: const Text('Retry'),
                 ),
                 if (_viaBle && _hotspotMode) _hotspotDetails(),
-                if (_viaBle) _wifiInstead(),
+                if (_viaBle || _noneNearby) _wifiInstead(),
                 const SizedBox(height: 8),
                 TextButton(
                   onPressed: () => Navigator.pop(context),
