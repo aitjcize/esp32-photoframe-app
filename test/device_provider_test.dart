@@ -151,6 +151,46 @@ void main() {
       );
     });
 
+    for (final joins in [true, false]) {
+      test('a connection given up while joining sends nothing, and does not '
+          'touch the next one (joined: $joins)', () async {
+        const booth = Device(
+          name: 'Booth',
+          host: kHotspotHost,
+          hotspotSsid: 'PhotoFrame - 1A2B',
+          hotspotPassword: 'p',
+        );
+        final joining = Completer<void>();
+        final hotspot = FakeHotspotWifi()..gate = joining.future;
+        provider = providerFor(frame, hotspotWifi: hotspot);
+        final first = provider.connectToDevice(booth);
+        final given = expectLater(
+          first,
+          throwsA(isA<ConnectionReplacedException>()),
+        );
+        await settle(); // until it is joining
+        provider.disconnect();
+        hotspot.gate = null;
+        await provider.connectToDevice(frameDevice);
+        final client = provider.apiClient;
+        hotspot.joins = joins;
+        joining.complete();
+        await given;
+        await settle();
+        expect(provider.device, frameDevice);
+        expect(provider.apiClient, same(client));
+        expect(provider.hotspotJoinFailed, isFalse);
+        expect(hotspot.calls, [
+          'join PhotoFrame - 1A2B p',
+          if (joins) 'leave PhotoFrame - 1A2B',
+        ]);
+        expect(
+          frame.requests.where((r) => r.url.host == kHotspotHost),
+          isEmpty,
+        );
+      });
+    }
+
     test('a hotspot that could not be joined gets no request, and is not '
         'left', () async {
       final hotspot = FakeHotspotWifi()..joins = false;

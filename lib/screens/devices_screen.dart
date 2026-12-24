@@ -12,6 +12,7 @@ import '../services/api_client.dart';
 import '../services/device_discovery.dart';
 import '../services/saved_devices.dart';
 import '../services/wifi_qr.dart';
+import 'busy_card.dart';
 import 'bluetooth_wake_dialog.dart';
 import 'hotspot_join_dialog.dart';
 import 'provisioning_screen.dart';
@@ -26,6 +27,9 @@ class DevicesScreen extends StatefulWidget {
   @override
   State<DevicesScreen> createState() => _DevicesScreenState();
 }
+
+/// What came of connecting to a frame: one of the two is set
+typedef _Attempt = ({SystemInfo? info, Object? error});
 
 class _DevicesScreenState extends State<DevicesScreen> {
   late final DeviceDiscovery _discovery =
@@ -67,7 +71,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
   /// Opens a saved frame, waking it first if it sleeps and has a radio.
   Future<void> _open(Device device) async {
     final target = _targets[device];
+    _Attempt? first;
     if (target != null) {
+      final provider = context.read<DeviceProvider>();
+      var closed = false;
       final awake = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -83,11 +90,49 @@ class _DevicesScreenState extends State<DevicesScreen> {
             await SavedDevices.rememberModule(device, saved, id);
             if (mounted) await _loadSavedDevices();
           },
+          connect: () async {
+            first = await _connectWoken(provider, device, () => closed);
+            return first != null;
+          },
         ),
       );
-      if (awake != true || !mounted) return;
+      closed = true;
+      if (awake != true || !mounted) {
+        provider.disconnect();
+        return;
+      }
     }
-    await _connectToDevice(device);
+    await _connectToDevice(device, first: first);
+  }
+
+  /// Connects to a frame that has just started. It may miss requests while its
+  /// network settles, so one without an answer is sent again for a while. Null
+  /// when none was answered. A refusal is an answer.
+  Future<_Attempt?> _connectWoken(
+    DeviceProvider provider,
+    Device device,
+    bool Function() closed,
+  ) async {
+    const tries = 4;
+    for (var i = 1; !closed(); i++) {
+      try {
+        return (info: await provider.connectToDevice(device), error: null);
+      } on ApiException catch (e) {
+        return (info: null, error: e);
+      } on WrongHotspotFrameException catch (e) {
+        return (info: null, error: e);
+      } catch (e) {
+        if (closed()) break;
+        // Its hotspot can't be joined: the caller offers a scan
+        if (provider.hotspotJoinFailed) return (info: null, error: e);
+        if (i == tries) {
+          provider.disconnect();
+          break;
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+    }
+    return null;
   }
 
   Future<void> _startScan() async {
@@ -98,7 +143,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
     }
   }
 
-  Future<void> _connectToDevice(Device device) async {
+  /// [first] is an attempt already made.
+  Future<void> _connectToDevice(Device device, {_Attempt? first}) async {
     // A frame may require a password on its own HTTP API
     // (esp32-photoframe #130). We only learn that from the 401, so connect,
     // and ask for the password when the frame demands one -- also when a
@@ -106,7 +152,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
     var candidate = device;
     while (true) {
       if (!mounted) return;
-      _showConnectingDialog();
+      final made = first;
+      first = null;
+      if (made == null) _showConnectingDialog();
 
       final provider = context.read<DeviceProvider>();
       // Resolves the host and sends one request with the password. The
@@ -115,10 +163,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
       // them) is not spent on a single typo.
       SystemInfo sysInfo;
       try {
-        sysInfo = await provider.connectToDevice(candidate);
+        if (made?.error case final error?) throw error;
+        sysInfo = made?.info ?? await provider.connectToDevice(candidate);
       } catch (e) {
         if (!mounted) return;
-        Navigator.pop(context); // dismiss spinner
+        if (made == null) Navigator.pop(context); // dismiss spinner
         if (e is ApiException && e.isUnauthorized) {
           final password = await _promptForPassword(
             candidate,
@@ -169,7 +218,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
       }
 
       if (!mounted) return;
-      Navigator.pop(context); // dismiss spinner
+      if (made == null) Navigator.pop(context); // dismiss spinner
       // Save with original host (mDNS name), not resolved IP, and the
       // hotspot a hotspot frame is joined by
       // As the provider holds it: a hotspot frame saved without its hotspot
@@ -247,24 +296,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const PopScope(
-        canPop: false,
-        child: Center(
-          child: Card(
-            child: Padding(
-              padding: EdgeInsets.all(32),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(),
-                  SizedBox(height: 16),
-                  Text('Connecting...'),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      builder: (_) =>
+          const PopScope(canPop: false, child: BusyCard(text: 'Connecting…')),
     );
   }
 

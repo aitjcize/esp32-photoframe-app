@@ -79,6 +79,14 @@ class HotspotJoinFailedException implements Exception {
   String toString() => 'Could not join "$ssid"';
 }
 
+/// The connection was given up, or replaced by another, while it was being made.
+class ConnectionReplacedException implements Exception {
+  const ConnectionReplacedException();
+
+  @override
+  String toString() => 'The connection was cancelled';
+}
+
 /// Wakes [target], the radio of [device], and waits until the frame answers.
 /// False when the user gave up.
 typedef WakePrompt =
@@ -126,6 +134,9 @@ class DeviceProvider extends ChangeNotifier {
   /// The app's WiFi binding, for requests to internet services meanwhile
   WifiBinding get wifiBinding => _wifiBinding;
   final DateTime Function() _now;
+
+  // Counts connections and disconnects, to tell which one is current
+  int _connection = 0;
 
   // Whether this connection already set the frame's clock
   bool _clockSet = false;
@@ -497,6 +508,14 @@ class DeviceProvider extends ChangeNotifier {
   /// frame may answer later (see [_firstRequest]), so the caller can try
   /// another password or [disconnect].
   Future<SystemInfo> connectToDevice(Device device) async {
+    final connection = ++_connection;
+    // Another may have started, or this one been given up, during a wait
+    void checkCurrent() {
+      if (_disposed || connection != _connection) {
+        throw const ConnectionReplacedException();
+      }
+    }
+
     _stopKeepAlive();
     _apiClient?.dispose();
     // A late reply from the previous frame must not be taken for this one's
@@ -509,13 +528,16 @@ class DeviceProvider extends ChangeNotifier {
     _systemInfo = null;
     _clockSet = false;
     await _reachHotspot(device);
+    checkCurrent();
     // Its saved password would go to another frame the phone may be on
     if (_hotspotJoinFailed && device.hotspotSsid.isNotEmpty) {
       notifyListeners();
       throw HotspotJoinFailedException(device.hotspotSsid);
     }
-    _apiBaseUrl = await _resolve(device);
-    final client = _wakingClient(_apiBaseUrl!, device.password);
+    final baseUrl = await _resolve(device);
+    checkCurrent();
+    _apiBaseUrl = baseUrl;
+    final client = _wakingClient(baseUrl, device.password);
     _apiClient = client;
     _error = null;
     _keepAliveFailures = 0;
@@ -898,16 +920,19 @@ class DeviceProvider extends ChangeNotifier {
   // by itself: a network without internet never wins over the owner's.
   // Failing to join leaves the first request to say the frame is out of
   // reach (asleep).
-  Future<void> _joinHotspot(Device device) async {
+  Future<void> _joinHotspot(Device device, bool Function() isCurrent) async {
     final canJoin = _hotspotWifi.canJoin;
     final ssid = canJoin && device.canJoinHotspot ? device.hotspotSsid : null;
     if (_joinedHotspot != ssid) {
       await _leaveHotspot();
+      if (!isCurrent()) return;
       if (ssid != null &&
           await _hotspotWifi.join(ssid, device.hotspotPassword)) {
-        if (_device != device) {
-          // Another frame was opened while the phone was joining
-          await _hotspotWifi.leave(ssid);
+        if (!isCurrent()) {
+          // Given up, or another frame opened, while the phone was joining
+          if (_disposed || _device?.hotspotSsid != ssid) {
+            await _hotspotWifi.leave(ssid);
+          }
           return;
         }
         _joinedHotspot = ssid;
@@ -921,12 +946,15 @@ class DeviceProvider extends ChangeNotifier {
             device.hotspotSsid.isNotEmpty &&
             ssid == null &&
             await _hotspotWifi.isOn(device.hotspotSsid));
+    if (!isCurrent()) return;
     _hotspotJoinFailed = canJoin && device.isHotspot && !onIt;
   }
 
   Future<void> _reachHotspot(Device device) async {
-    await _joinHotspot(device);
-    if (_device != device) return;
+    final connection = _connection;
+    bool isCurrent() => !_disposed && connection == _connection;
+    await _joinHotspot(device, isCurrent);
+    if (!isCurrent()) return;
     // Its saved password would go to another frame the phone may be on
     if (_hotspotJoinFailed && device.hotspotSsid.isNotEmpty) return;
     await _setWifiBinding(device.isHotspot);
@@ -969,6 +997,7 @@ class DeviceProvider extends ChangeNotifier {
       wifiOnly ? _wifiBinding.hold(this) : _wifiBinding.release(this);
 
   void disconnect() {
+    _connection++;
     _setWifiBinding(false);
     _leaveHotspot();
     _stopKeepAlive();

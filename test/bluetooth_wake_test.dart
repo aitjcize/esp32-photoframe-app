@@ -1004,6 +1004,119 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('one spinner stays up from the wake until the frame opens, '
+      'through requests a starting frame misses', (tester) async {
+    final row = await _sleeping(tester);
+    row.discovery.reachable = [false, true];
+    await tester.tap(find.text(frameDevice.name));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    // It answered the check, but not the first two requests
+    for (var i = 0; i < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.text('Connecting…'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+    }
+    row.frame.unreachable = false;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+    expect(row.provider.isConnected, isTrue);
+    expect(ble.calls.where((c) => c.startsWith('connect')), hasLength(1));
+  });
+
+  testWidgets('a woken frame that never answers can be tried again, without '
+      'a second wake signal', (tester) async {
+    final row = await _sleeping(tester);
+    row.discovery.reachable = [false, true];
+    await tester.tap(find.text(frameDevice.name));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await tester.pumpAndSettle();
+    expect(find.textContaining('awake but did not answer'), findsOneWidget);
+    expect(row.provider.device, isNull);
+    row.frame.unreachable = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+    expect(ble.calls.where((c) => c.startsWith('connect')), hasLength(1));
+  });
+
+  testWidgets('connecting to a woken frame can be cancelled', (tester) async {
+    final row = await _sleeping(tester);
+    row.discovery.reachable = [true];
+    await tester.tap(find.text(frameDevice.name));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Connecting…'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    final sent = row.frame.requests.length;
+    await tester.pump(const Duration(seconds: 40));
+    expect(row.frame.requests, hasLength(sent));
+    expect(find.byType(DevicesScreen), findsOneWidget);
+    expect(row.provider.device, isNull);
+  });
+
+  testWidgets('an answer while the dialog closes neither closes the screen '
+      'below nor wakes the frame', (tester) async {
+    final row = await _sleeping(tester);
+    final answer = Completer<void>();
+    row.frame
+      ..unreachable = false
+      ..gate = answer.future;
+    row.discovery.reachable = [true];
+    await tester.tap(find.text(frameDevice.name));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Connecting…'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    answer.complete();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byType(DevicesScreen), findsOneWidget);
+    expect(find.text(routeMarker('/gallery')), findsNothing);
+    expect(row.provider.device, isNull);
+    expect(ble.calls, isEmpty);
+  });
+
+  testWidgets('a frame this phone cannot check is not signalled again before '
+      'another try to connect', (tester) async {
+    final row = await _sleeping(tester);
+    row.discovery.reachable = [null];
+    await tester.tap(find.text(frameDevice.name));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    for (var i = 0; i < 18; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await tester.pumpAndSettle();
+    int wakes() => ble.calls.where((c) => c.startsWith('connect')).length;
+    expect(find.textContaining('did not answer'), findsOneWidget);
+    expect(wakes(), 1);
+    await tester.tap(find.text('Try again'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await tester.pumpAndSettle();
+    expect(find.textContaining('did not answer'), findsOneWidget);
+    expect(wakes(), 1);
+    // It may have gone back to sleep by now
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(wakes(), 2);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump(const Duration(seconds: 12));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('waiting for the frame can be cancelled', (tester) async {
     final row = await _sleeping(tester);
     row.discovery.reachable = [false];

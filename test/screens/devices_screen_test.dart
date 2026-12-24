@@ -102,7 +102,7 @@ void main() {
     frame.gate = answer.future;
     await tester.tap(find.text('Frame'));
     await tester.pump();
-    expect(find.text('Connecting...'), findsOneWidget);
+    expect(find.text('Connecting…'), findsOneWidget);
     answer.complete();
     await tester.pumpAndSettle();
     expect(find.text(routeMarker('/gallery')), findsOneWidget);
@@ -126,7 +126,7 @@ void main() {
     await open(tester);
     await tapAndSettle(tester, find.text('Frame'));
     expect(find.text('Device is offline or unreachable'), findsOneWidget);
-    expect(find.text('Connecting...'), findsNothing);
+    expect(find.text('Connecting…'), findsNothing);
     expect(provider.device, isNull);
     expect(await SavedDevices.load(), isEmpty);
   });

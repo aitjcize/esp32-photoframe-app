@@ -44,9 +44,13 @@ class FakeHotspotWifi implements HotspotWifi {
   Future<bool> isOn(String ssid) async => currentSsid == ssid;
   final calls = <String>[];
 
+  /// While set, joining waits for it.
+  Future<void>? gate;
+
   @override
   Future<bool> join(String ssid, String password) async {
     calls.add('join $ssid $password');
+    await gate;
     return joins;
   }
 
