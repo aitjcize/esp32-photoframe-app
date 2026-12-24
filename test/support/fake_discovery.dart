@@ -81,6 +81,16 @@ class FakeDiscovery extends DeviceDiscovery {
     _ => reachable.removeAt(0),
   };
 
+  /// The frames [findAwake] finds, by their setup hotspot.
+  final Map<String, Device> awake = {};
+
+  @override
+  Future<Device?> findAwake(
+    String setupSsid, {
+    Duration settle = Duration.zero,
+    Duration stale = Duration.zero,
+  }) async => awake[setupSsid];
+
   @override
   void updateSavedDevices(List<Device> savedDevices) =>
       startOnlineCheck(savedDevices);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:esp32_photoframe_app/models/bluetooth_wake.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/screens/devices_screen.dart';
@@ -13,7 +14,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:universal_ble/universal_ble.dart';
 
+import '../support/fake_ble.dart';
 import '../support/fake_discovery.dart';
 import '../support/fake_frame.dart';
 import '../support/harness.dart';
@@ -628,6 +631,134 @@ void main() {
       await setUpFrame(tester, '');
       expect(discovery.awaited, isEmpty);
       expect(discovery.searches, 1);
+    });
+  });
+
+  group('a frame that is set up but not saved, found over Bluetooth', () {
+    late FakeBle ble;
+    const ssid = 'PhotoFrame - 1A2B3';
+    const hall = Device(name: 'Hall', host: 'frame', id: 'aabbccd1a2b3');
+    const asleep = 'Asleep · Tap to wake';
+
+    setUp(() {
+      ble = FakeBle()
+        ..granted = true
+        ..named = {'radio-1': 'Frame 1A2B3'};
+      UniversalBle.setInstance(ble);
+    });
+    tearDown(() => UniversalBle.setInstance(FakeBle()));
+
+    // Long enough for a search or a wake to end; the scan's stream only
+    // cancels in real time
+    Future<void> search(WidgetTester tester) async {
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(() async {});
+        await tester.pump(const Duration(seconds: 1));
+      }
+    }
+
+    testWidgets('is listed, woken, opened and saved', (tester) async {
+      ble.onPress = (_) => discovery.awake[ssid] = hall;
+      await open(tester);
+      expect(find.text('Frame 1A2B3'), findsOneWidget);
+      expect(find.text(asleep), findsOneWidget);
+
+      await tester.tap(find.text('Frame 1A2B3'));
+      await search(tester);
+      expect(ble.calls.where((c) => c.endsWith(' 1')), hasLength(1));
+      expect(ble.calls, contains('connect radio-1'));
+      // The search gave way before the wake
+      expect(
+        ble.calls.indexOf('stop'),
+        lessThan(ble.calls.indexOf('connect radio-1')),
+      );
+      expect((await SavedDevices.load()).single.host, 'frame');
+    });
+
+    testWidgets('gets no signal when it is up already', (tester) async {
+      await open(tester);
+      discovery.awake[ssid] = hall;
+      await tester.tap(find.text('Frame 1A2B3'));
+      await search(tester);
+      expect(ble.calls.where((c) => c.startsWith('connect')), isEmpty);
+      expect((await SavedDevices.load()).single.host, 'frame');
+    });
+
+    testWidgets('is listed once when WiFi finds it too, and woken if it has '
+        'gone to sleep', (tester) async {
+      discovery.found = [hall];
+      ble.onPress = (_) => discovery.awake[ssid] = hall;
+      await open(tester);
+      expect(find.text('Hall'), findsOneWidget);
+      expect(find.text('Frame 1A2B3'), findsNothing);
+      await tester.tap(find.text('Hall'));
+      await search(tester);
+      expect(ble.calls, contains('connect radio-1'));
+      expect((await SavedDevices.load()).single.host, 'frame');
+    });
+
+    testWidgets('is not listed when it is saved', (tester) async {
+      saved([const Device(name: 'Hall', host: 'frame')]);
+      await SavedDevices.cacheWakeRadio(hall, 'aabbccd1a2b3', (
+        mac: null,
+        name: 'Frame 1A2B3',
+        mode: WakeMode.pulse,
+      ));
+      await open(tester);
+      expect(find.text('Frame 1A2B3'), findsNothing);
+      await search(tester);
+    });
+
+    testWidgets('is not listed when it is saved by its hotspot', (
+      tester,
+    ) async {
+      saved([
+        const Device(name: 'Hall', host: kHotspotHost, hotspotSsid: ssid),
+      ]);
+      await open(tester);
+      expect(find.text('Hall'), findsOneWidget);
+      expect(find.text('Frame 1A2B3'), findsNothing);
+      await search(tester);
+    });
+
+    testWidgets('tapped twice opens once', (tester) async {
+      ble.onPress = (_) => discovery.awake[ssid] = hall;
+      await open(tester);
+      // While the search is still ending
+      await tester.tap(find.text('Frame 1A2B3'));
+      await tester.tap(find.text('Frame 1A2B3'));
+      await search(tester);
+      expect(ble.calls.where((c) => c.startsWith('connect')), hasLength(1));
+    });
+
+    testWidgets('is not searched for unasked without permission', (
+      tester,
+    ) async {
+      ble.granted = ble.permission = false;
+      await open(tester);
+      expect(ble.calls, isEmpty);
+      await tapAndSettle(tester, find.byTooltip('Look for sleeping frames'));
+      expect(ble.calls, ['permissions']);
+      expect(find.textContaining('Allow Bluetooth access'), findsOneWidget);
+
+      ble.permission = true;
+      await tapAndSettle(tester, find.byTooltip('Look for sleeping frames'));
+      expect(find.text('Frame 1A2B3'), findsOneWidget);
+      await search(tester);
+    });
+
+    testWidgets('disappears once out of range, and other radios are ignored', (
+      tester,
+    ) async {
+      ble.named['radio-2'] = 'PF-4D5E6';
+      await open(tester);
+      expect(find.text('PF-4D5E6'), findsNothing);
+      await search(tester);
+      expect(find.text('Frame 1A2B3'), findsOneWidget);
+      ble.named = {};
+      await tapAndSettle(tester, find.byTooltip('Look for sleeping frames'));
+      await search(tester);
+      expect(find.text('Frame 1A2B3'), findsNothing);
     });
   });
 

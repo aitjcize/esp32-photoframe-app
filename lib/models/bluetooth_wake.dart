@@ -104,6 +104,13 @@ WakeRadio? parseWakeRadio(Map<String, dynamic> json) {
   );
 }
 
+/// The setup hotspot of the frame whose built-in radio is called [name], which
+/// tells whose it is. Null for any other radio, and during setup.
+String? setupSsidOfRadio(String name) {
+  final suffix = RegExp(r'^Frame ([0-9A-F]{5})$').firstMatch(name)?[1];
+  return suffix == null ? null : 'PhotoFrame - $suffix';
+}
+
 /// Whether [advertised] is the radio called [name], e.g. "Frame DAFC8",
 /// which is "PF-DAFC8" while its frame is in WiFi setup.
 bool isRadioName(String advertised, String name) {

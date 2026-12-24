@@ -22,6 +22,7 @@ nsd.Service service({
   int? port = 80,
   String? txtName,
   String? txtHost,
+  String? id,
 }) => nsd.Service(
   name: name,
   type: '_esp32-pframe._tcp',
@@ -30,6 +31,7 @@ nsd.Service service({
   txt: {
     if (txtName != null) 'name': utf8.encode(txtName),
     if (txtHost != null) 'host': utf8.encode(txtHost),
+    if (id != null) 'id': utf8.encode(id),
   },
 );
 
@@ -41,6 +43,9 @@ class FakeNsd extends NsdPlatformInterface {
   int started = 0;
   final running = <nsd.Discovery>[];
 
+  /// Called shortly after a search starts, to report services
+  void Function(nsd.Discovery)? onStart;
+
   @override
   Future<nsd.Discovery> startDiscovery(
     String serviceType, {
@@ -50,6 +55,7 @@ class FakeNsd extends NsdPlatformInterface {
     await Future<void>.delayed(Duration.zero);
     final discovery = nsd.Discovery('${++started}');
     running.add(discovery);
+    Timer(const Duration(milliseconds: 1), () => onStart?.call(discovery));
     return discovery;
   }
 
@@ -120,6 +126,63 @@ void main() {
       discovery.handleServiceFound(service(name: null));
       await pumpEventQueue();
       expect(found.single.single.name, '192.168.1.20');
+    });
+
+    test('a frame is found by its ID while it answers', () async {
+      var up = true;
+      discovery.handleServiceFound(
+        service(txtHost: 'other.local', id: 'aabbccddeeff'),
+      );
+      discovery.handleServiceFound(
+        service(txtHost: 'hall.local', id: 'aabbccd1a2b3'),
+      );
+      await http.runWithClient(
+        () async {
+          final frame = await discovery.findAwake(
+            'PhotoFrame - 1A2B3',
+            settle: Duration.zero,
+          );
+          expect(frame?.host, 'hall.local');
+          up = false;
+          expect(
+            await discovery.findAwake(
+              'PhotoFrame - 1A2B3',
+              settle: Duration.zero,
+            ),
+            isNull,
+          );
+        },
+        () => MockClient((r) async {
+          expect(r.url.host, 'hall.local');
+          // A password is an answer too
+          if (up) return http.Response('authentication required', 401);
+          throw const SocketException('asleep');
+        }),
+      );
+    });
+
+    test('a frame the phone could not resolve while it started is found by '
+        'searching again', () async {
+      await discovery.searchAgain();
+      platform.onStart = (search) {
+        // The first search after the wake still comes too early
+        if (platform.started >= 3) {
+          search.add(service(txtHost: 'hall.local', id: 'aabbccd1a2b3'));
+        }
+      };
+      await http.runWithClient(() async {
+        Device? frame;
+        for (var i = 0; i < 20 && frame == null; i++) {
+          frame = await discovery.findAwake(
+            'PhotoFrame - 1A2B3',
+            settle: const Duration(milliseconds: 10),
+            stale: const Duration(milliseconds: 20),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(frame?.host, 'hall.local');
+        expect(platform.started, 3);
+      }, () => MockClient((_) async => http.Response('{}', 200)));
     });
 
     test('a service without host or port is ignored', () async {

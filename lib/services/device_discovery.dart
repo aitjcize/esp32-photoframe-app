@@ -29,6 +29,7 @@ class DeviceDiscovery {
   nsd.Discovery? _discovery;
   // The last change to the mDNS search; the next one waits for it
   Future<void> _searching = Future.value();
+  final _sinceSearch = Stopwatch()..start();
   final _devicesController = StreamController<List<Device>>.broadcast();
   final Map<String, Device> _found = {};
 
@@ -59,6 +60,7 @@ class DeviceDiscovery {
         await _stopSearch();
         if (_stopped) return;
         debugPrint('Starting mDNS discovery for _esp32-pframe._tcp');
+        _sinceSearch.reset();
         final discovery = _discovery = await nsd.startDiscovery(
           '_esp32-pframe._tcp',
           ipLookupType: nsd.IpLookupType.v4,
@@ -76,6 +78,38 @@ class DeviceDiscovery {
     try {
       await nsd.stopDiscovery(discovery);
     } catch (_) {}
+  }
+
+  /// The frame with the setup hotspot [setupSsid], once it announced itself
+  /// and answers. Gives a search that has just started [settle] to find it,
+  /// and starts one older than [stale] over: iOS also reports a frame it only
+  /// remembers, once, and drops it if it isn't up within seconds.
+  Future<Device?> findAwake(
+    String setupSsid, {
+    Duration settle = const Duration(seconds: 3),
+    Duration stale = const Duration(seconds: 6),
+  }) async {
+    Iterable<Device> matches() =>
+        _found.values.where((d) => d.setupSsid == setupSsid);
+    if (matches().isEmpty && !_stopped && _sinceSearch.elapsed >= stale) {
+      try {
+        await searchAgain();
+      } catch (e) {
+        debugPrint('Discovery error: $e');
+      }
+    }
+    while (matches().isEmpty && !_stopped && _sinceSearch.elapsed < settle) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    final client = http.Client();
+    try {
+      for (final device in matches().toList()) {
+        if (await _answers(client, device)) return device;
+      }
+    } finally {
+      client.close();
+    }
+    return null;
   }
 
   /// Asks a frame that was just set up as [name] for its info until it is up,
@@ -355,7 +389,15 @@ class DeviceDiscovery {
       'mDNS found: name=$displayName host=$persistHost (resolved=$host) port=$port',
     );
 
-    _list(Device(name: displayName, host: persistHost, port: port));
+    final id = txt?['id'];
+    _list(
+      Device(
+        name: displayName,
+        host: persistHost,
+        port: port,
+        id: id != null ? utf8.decode(id, allowMalformed: true) : '',
+      ),
+    );
   }
 
   void _list(Device device) {

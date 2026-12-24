@@ -25,6 +25,9 @@ class Device {
   final String hotspotSsid;
   final String hotspotPassword;
 
+  /// The frame's ID when it announced one: only of a discovered frame.
+  final String id;
+
   const Device({
     required this.name,
     required this.host,
@@ -32,6 +35,7 @@ class Device {
     this.password = '',
     this.hotspotSsid = '',
     this.hotspotPassword = '',
+    this.id = '',
   });
 
   String get baseUrl => 'http://$host:$port';
@@ -43,6 +47,10 @@ class Device {
   /// its hotspot is up, and they all share [kHotspotHost]
   String get onlineKey =>
       hotspotSsid.isEmpty ? host : hotspotOnlineKey(hotspotSsid);
+
+  /// Its setup hotspot, which tells whose radio is whose. Empty when unknown.
+  String get setupSsid =>
+      hotspotSsid.isNotEmpty ? hotspotSsid : hotspotSsidFor(id);
 
   static String hotspotOnlineKey(String ssid) => 'hotspot:$ssid';
 
@@ -62,6 +70,7 @@ class Device {
     password: password ?? this.password,
     hotspotSsid: hotspotSsid ?? this.hotspotSsid,
     hotspotPassword: hotspotPassword ?? this.hotspotPassword,
+    id: id,
   );
 
   Map<String, dynamic> toJson() => {

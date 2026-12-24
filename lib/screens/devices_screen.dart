@@ -9,6 +9,7 @@ import '../models/bluetooth_wake.dart';
 import '../models/device.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
+import '../services/bluetooth_wake.dart';
 import '../services/device_discovery.dart';
 import '../services/saved_devices.dart';
 import '../services/wifi_qr.dart';
@@ -38,7 +39,13 @@ class _DevicesScreenState extends State<DevicesScreen>
   List<Device> _discoveredDevices = [];
   // The name of the frame just set up, until it is online
   String? _starting;
+  String _startingSsid = '';
   int _setups = 0;
+  // Built-in radios in range, by name: this phone's ID for each
+  Map<String, String> _radios = {};
+  // The search for them under way, and what ends it
+  Future<void>? _looking;
+  Completer<void> _stopLooking = Completer();
   List<Device> _savedDevices = [];
   final _targets = <Device, WakeTarget>{};
   Set<String> _onlineHosts = {};
@@ -57,11 +64,125 @@ class _DevicesScreenState extends State<DevicesScreen>
       setState(() => _onlineHosts = hosts);
     });
     _startScan();
+    _lookForRadios();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _searchAgain();
+    if (state != AppLifecycleState.resumed) return;
+    _searchAgain();
+    _lookForRadios();
+  }
+
+  /// Looks for frames over Bluetooth, which finds sleeping ones too. Asks for
+  /// permission only when the owner [asked] for the search.
+  Future<void> _lookForRadios({bool asked = false}) async {
+    if (!asked && !await BluetoothWake.allowed()) return;
+    // Not while a dialog or another screen uses Bluetooth
+    if (!mounted ||
+        _looking != null ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    final stop = _stopLooking = Completer();
+    final search = _findRadios(asked, stop);
+    setState(() {
+      _looking = search;
+    });
+    await search;
+    _looking = null;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _findRadios(bool asked, Completer<void> stop) async {
+    final seen = <String, String>{};
+    try {
+      await BluetoothWake.findFrames((name, id) {
+        seen[name] = id;
+        if (mounted && _radios[name] != id) {
+          setState(() => _radios = {..._radios, name: id});
+        }
+      }, cancelled: stop.future);
+      // Out of range, or being set up again
+      if (!stop.isCompleted) _radios = seen;
+    } catch (e) {
+      debugPrint('Bluetooth search: $e');
+      if (!asked || !mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e is WakeException ? '$e' : 'Bluetooth failed.'),
+        ),
+      );
+    }
+  }
+
+  // A tap is waiting for the search to end
+  bool _yielding = false;
+
+  /// Frees Bluetooth for something else. False if that must not open: another
+  /// tap came first, or the screen is gone.
+  Future<bool> _endLooking() async {
+    if (_yielding) return false;
+    _yielding = true;
+    if (!_stopLooking.isCompleted) _stopLooking.complete();
+    await _looking;
+    _yielding = false;
+    return mounted && ModalRoute.of(context)?.isCurrent != false;
+  }
+
+  /// Whether a saved frame, or the one just set up, has the radio [name].
+  bool _knownRadio(String name) {
+    final ssid = setupSsidOfRadio(name);
+    return (_starting != null && ssid == _startingSsid) ||
+        _savedDevices.any((d) => d.setupSsid == ssid) ||
+        _targets.values.any(
+          (t) => t.name == name || hotspotSsidFor(t.frameId) == ssid,
+        );
+  }
+
+  /// The radio in range of a discovered frame, if any.
+  String? _radioOf(Device device) => _radios.keys
+      .where((name) => setupSsidOfRadio(name) == device.setupSsid)
+      .firstOrNull;
+
+  /// Opens a frame that isn't saved by its radio, waking it unless it is up.
+  Future<void> _openRadio(String name) async {
+    final id = _radios[name];
+    final ssid = setupSsidOfRadio(name);
+    if (id == null || ssid == null) return;
+    if (!await _endLooking() || !mounted) return;
+    final provider = context.read<DeviceProvider>();
+    Device? found;
+    _Attempt? first;
+    var closed = false;
+    final awake = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => BluetoothWakeDialog(
+        device: Device(name: name, host: ''),
+        target: (
+          frameId: '',
+          mac: '',
+          localId: id,
+          mode: WakeMode.pulse,
+          name: name,
+        ),
+        isReachable: () async =>
+            (found = await _discovery.findAwake(ssid)) != null,
+        // Kept once it is saved
+        onWoken: (id) => SavedDevices.rememberSetupRadio(ssid, id),
+        connect: () async {
+          first = await _connectWoken(provider, found!, () => closed);
+          return first != null;
+        },
+      ),
+    );
+    closed = true;
+    if (awake != true || !mounted) {
+      provider.disconnect();
+      return;
+    }
+    await _connectToDevice(found!, first: first);
   }
 
   Future<void> _searchAgain() async {
@@ -77,7 +198,10 @@ class _DevicesScreenState extends State<DevicesScreen>
     // Blank keeps a name this app doesn't know
     if (name.isEmpty) return;
     final setup = ++_setups;
-    setState(() => _starting = name);
+    setState(() {
+      _starting = name;
+      _startingSsid = setupSsid;
+    });
     final frame = await _discovery.waitForFrame(
       name: name,
       setupSsid: setupSsid,
@@ -123,6 +247,7 @@ class _DevicesScreenState extends State<DevicesScreen>
     final target = _targets[device];
     _Attempt? first;
     if (target != null) {
+      if (!await _endLooking() || !mounted) return;
       final provider = context.read<DeviceProvider>();
       var closed = false;
       final awake = await showDialog<bool>(
@@ -467,6 +592,7 @@ class _DevicesScreenState extends State<DevicesScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (!_stopLooking.isCompleted) _stopLooking.complete();
     _sub?.cancel();
     _onlineSub?.cancel();
     _discovery.dispose();
@@ -483,6 +609,7 @@ class _DevicesScreenState extends State<DevicesScreen>
             icon: const Icon(Icons.add_circle_outline),
             tooltip: 'Set up new device',
             onPressed: () async {
+              if (!await _endLooking() || !context.mounted) return;
               await Navigator.push(
                 context,
                 MaterialPageRoute(
@@ -493,6 +620,7 @@ class _DevicesScreenState extends State<DevicesScreen>
               // Setup may have saved a frame (a standalone hotspot one)
               _loadSavedDevices();
               _searchAgain();
+              _lookForRadios();
             },
           ),
         ],
@@ -585,11 +713,23 @@ class _DevicesScreenState extends State<DevicesScreen>
             ],
 
             // Discovered devices
-            Text(
-              'Discovered Devices',
-              style: Theme.of(context).textTheme.titleMedium,
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Discovered Devices',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.bluetooth_searching),
+                  tooltip: 'Look for sleeping frames',
+                  onPressed: _looking == null
+                      ? () => _lookForRadios(asked: true)
+                      : null,
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
             Expanded(
               child: () {
                 // Filter out devices already in saved list
@@ -603,7 +743,14 @@ class _DevicesScreenState extends State<DevicesScreen>
                           : !savedHosts.contains(d.host),
                     )
                     .toList();
-                return filtered.isEmpty
+                final asleep = _radios.keys
+                    .where(
+                      (name) =>
+                          !_knownRadio(name) &&
+                          !_discoveredDevices.any((d) => _radioOf(d) == name),
+                    )
+                    .toList();
+                return filtered.isEmpty && asleep.isEmpty
                     ? Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -627,15 +774,30 @@ class _DevicesScreenState extends State<DevicesScreen>
                         ),
                       )
                     : ListView.builder(
-                        itemCount: filtered.length,
+                        itemCount: filtered.length + asleep.length,
                         itemBuilder: (context, index) {
+                          if (index >= filtered.length) {
+                            final name = asleep[index - filtered.length];
+                            return ListTile(
+                              leading: const Icon(Icons.bluetooth),
+                              title: Text(name),
+                              subtitle: const Text('Asleep · Tap to wake'),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => _openRadio(name),
+                            );
+                          }
                           final device = filtered[index];
                           return ListTile(
                             leading: const Icon(Icons.image),
                             title: Text(device.name),
                             subtitle: Text('${device.host}:${device.port}'),
                             trailing: const Icon(Icons.chevron_right),
-                            onTap: () => _connectToDevice(device),
+                            // Listed until the search starts over, so it may
+                            // have gone to sleep
+                            onTap: () => switch (_radioOf(device)) {
+                              final radio? => _openRadio(radio),
+                              null => _connectToDevice(device),
+                            },
                           );
                         },
                       );

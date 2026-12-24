@@ -68,6 +68,29 @@ class BluetoothWake {
     }
   }
 
+  /// Whether a scan can start without asking the owner for permission.
+  static Future<bool> allowed() async {
+    try {
+      return await UniversalBle.hasPermissions();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Reports the built-in radios of frames that are set up, asleep or not, by
+  /// their name and this phone's ID, until [cancelled].
+  static Future<void> findFrames(
+    void Function(String name, String id) onFound, {
+    required Future<void> cancelled,
+  }) => _scan((device) {
+    final name = device.rawName ?? '';
+    if (setupSsidOfRadio(name) == null ||
+        device.services.contains(BluetoothSetup.service)) {
+      return;
+    }
+    onFound(name, device.deviceId);
+  }, () => cancelled.timeout(_findTime, onTimeout: () {}));
+
   static Future<List<BleDevice>> scan() async {
     final found = <String, BleDevice>{};
     await _scan(

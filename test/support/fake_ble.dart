@@ -12,6 +12,9 @@ const fakeModuleId = 'f288f69c-11d3-43cb-82c3-1fa55e8ddb22';
 class FakeBle extends UniversalBlePlatform {
   final calls = <String>[];
   bool permission = true;
+
+  /// Permission was given in an earlier session, so a search starts by itself
+  bool granted = false;
   bool on = true;
 
   /// Called when a radio takes the wake signal
@@ -33,6 +36,10 @@ class FakeBle extends UniversalBlePlatform {
   Set<String> gone = {};
   bool connected = false;
   var properties = [CharacteristicProperty.write];
+
+  @override
+  Future<bool> hasPermissions({bool withAndroidFineLocation = false}) async =>
+      granted;
 
   @override
   Future<void> requestPermissions({
