@@ -204,6 +204,15 @@ class BluetoothSetup {
   }
 }
 
+/// The frame has the whole request, but the link broke before its answer.
+class SetupReplyLost implements Exception {
+  const SetupReplyLost(this.cause);
+  final Object cause;
+
+  @override
+  String toString() => 'No answer from the frame ($cause)';
+}
+
 class SetupExchange {
   SetupExchange(WifiQr qr, {required this.read, required this.write})
     : _key = Sha256()
@@ -243,6 +252,22 @@ class SetupExchange {
       );
     }
 
+    try {
+      return await _reply(nonce, key, challenge);
+    } on FormatException {
+      rethrow;
+    } on SecretBoxAuthenticationError {
+      rethrow;
+    } catch (e) {
+      throw SetupReplyLost(e);
+    }
+  }
+
+  Future<String> _reply(
+    List<int> nonce,
+    SecretKey key,
+    List<int> challenge,
+  ) async {
     final timer = Stopwatch()..start();
     final reply = BytesBuilder();
     while (timer.elapsed < const Duration(seconds: 30)) {

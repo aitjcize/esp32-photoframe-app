@@ -262,4 +262,21 @@ void main() {
       },
     );
   }
+
+  test('tells an answer lost after sending from a request not sent', () async {
+    Future<String> request({required bool sent}) {
+      const qr = WifiQr(ssid: 'PhotoFrame - 1', password: 'p', type: 'WPA');
+      return SetupExchange(
+        qr,
+        read: (challenge) async =>
+            challenge ? Uint8List(16) : throw TimeoutException('No answer'),
+        write: (_) async {
+          if (!sent) throw StateError('Connection lost');
+        },
+      ).request('save:');
+    }
+
+    await expectLater(request(sent: true), throwsA(isA<SetupReplyLost>()));
+    await expectLater(request(sent: false), throwsStateError);
+  });
 }

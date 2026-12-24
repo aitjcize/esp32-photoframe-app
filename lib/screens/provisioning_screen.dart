@@ -575,17 +575,22 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     return true;
   }
 
+  Future<void> _rememberRadio() async {
+    final id = _radioId;
+    if (id != null) await SavedDevices.rememberSetupRadio(_hotspotSsid!, id);
+  }
+
   Future<bool> _save(Map<String, String> fields) async {
     if (_viaBle) {
       try {
         final reply = await _bluetooth!.request(
           'save:${Uri(queryParameters: fields).query}',
         );
-        final id = _radioId;
-        if (reply == 'ok' && id != null) {
-          await SavedDevices.rememberSetupRadio(_hotspotSsid!, id);
-        }
+        if (reply == 'ok') await _rememberRadio();
         return reply == 'ok';
+      } on SetupReplyLost {
+        await _rememberRadio();
+        rethrow;
       } finally {
         await _bluetooth!.close();
       }
@@ -675,8 +680,11 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
         });
       }
     } catch (e) {
-      if (_viaBle) return _bleError();
-      if (!_isIOS) {
+      debugPrint('Setup save: $e');
+      // Joining WiFi can take a frame's one radio from Bluetooth, and it then
+      // restarts: with the settings sent, look for it on the network
+      if (_viaBle && e is! SetupReplyLost) return _bleError();
+      if (!_isIOS && !_viaBle) {
         await _wifiBinding.release(this);
         await _leaveSetupNetwork();
       }

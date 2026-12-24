@@ -118,6 +118,7 @@ class FakeSetupBle implements BluetoothSetup {
   bool denied = false;
   bool nothingNear = false;
   bool dropSave = false;
+  bool loseReply = false;
   bool unreachable = false;
   bool asleep = false;
   bool closed = false;
@@ -152,6 +153,7 @@ class FakeSetupBle implements BluetoothSetup {
     }
     if (command == 'scan') return '[{"ssid":"Home & Cafe","rssi":-55}]';
     if (dropSave) throw StateError('Connection lost');
+    if (loseReply) throw SetupReplyLost(TimeoutException('No answer'));
     return 'ok';
   }
 
@@ -400,6 +402,23 @@ void main() {
       });
     },
   );
+
+  testWidgets('settings sent over Bluetooth but not answered: the frame is '
+      'looked for on the network', (tester) async {
+    final ble = FakeSetupBle()
+      ..loseReply = true
+      ..asleep = true;
+    await withScreen(tester, isIOS: true, ble: ble, () async {
+      await openBle(tester, asleep: true);
+      await configure(tester, 'Home & Cafe');
+      await submit(tester);
+      expect(find.textContaining('Credentials sent!'), findsOneWidget);
+      expect(configured, [('Hall', FakeSetupBle.qr.ssid)]);
+      expect(ble.commands.where((c) => c.startsWith('save:')), hasLength(1));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('setup_radio:${FakeSetupBle.qr.ssid}'), 'n32');
+    });
+  });
 
   testWidgets('says when only Bluetooth could be searched', (tester) async {
     wifi.canStartScan = 5; // location services off
