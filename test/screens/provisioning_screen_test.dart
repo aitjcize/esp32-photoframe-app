@@ -369,6 +369,33 @@ void main() {
     },
   );
 
+  testWidgets('says when only Bluetooth could be searched', (tester) async {
+    wifi.canStartScan = 5; // location services off
+    await withScreen(tester, isIOS: false, ble: FakeSetupBle(), () async {
+      await wait(tester);
+      final note = find.textContaining('older firmware may be missing');
+      expect(find.text(FakeSetupBle.qr.ssid), findsOneWidget);
+      expect(note, findsOneWidget);
+
+      wifi.canStartScan = 1;
+      await tester.tap(find.text('Search again'));
+      await wait(tester);
+      expect(note, findsNothing);
+      // Both kinds in one list
+      expect(find.text(FakeSetupBle.qr.ssid), findsOneWidget);
+      expect(find.text('PhotoFrame - 1A2B'), findsOneWidget);
+    });
+  });
+
+  testWidgets('iOS has no hotspot search to miss', (tester) async {
+    wifi.canStartScan = 0;
+    await withScreen(tester, isIOS: true, ble: FakeSetupBle(), () async {
+      await wait(tester);
+      expect(find.text(FakeSetupBle.qr.ssid), findsOneWidget);
+      expect(find.textContaining('may be missing'), findsNothing);
+    });
+  });
+
   testWidgets(
     'Bluetooth permission denied leaves Android hotspot setup available',
     (tester) async {

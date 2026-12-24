@@ -796,6 +796,19 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                       },
                     ),
                   ),
+                  // Only Bluetooth was searched
+                  if (!_isIOS && !_canJoin) ...[
+                    const Text(
+                      'Frames with older firmware may be missing. To find '
+                      'them, turn on WiFi and location, allow location access '
+                      'for ESP Frame, then search again.',
+                    ),
+                    TextButton.icon(
+                      onPressed: _startProvisioning,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Search again'),
+                    ),
+                  ],
                   if (_frames.any((f) => f.bleId != null || f.wakeId != null))
                     _wifiInstead(),
                 ],
