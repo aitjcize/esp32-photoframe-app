@@ -377,6 +377,16 @@ const _diffusionMatrices = <DitherAlgorithm, List<List<double>>>{
   ],
 };
 
+double _srgbToLinear(int v) {
+  final c = v / 255;
+  return c > 0.04045
+      ? math.pow((c + 0.055) / 1.055, 2.4).toDouble()
+      : c / 12.92;
+}
+
+double _linearToSrgb(double l) =>
+    255 * (l > 0.0031308 ? 1.055 * math.pow(l, 1 / 2.4) - 0.055 : 12.92 * l);
+
 /// Mirrors index [i], possibly outside 0..n-1, back into the image: -1 -> 0,
 /// -2 -> 1, n -> n-1, and so on for borders wider than the image.
 int _reflect(int i, int n) {
@@ -423,14 +433,21 @@ void mirrorIntoBackground(PixelBuffer buf, bool Function(int) isBackground) {
 
 /// Dithers [buf] with a border mirrored from its edges and dropped again: the
 /// first rows and columns receive no error, so a flat area would come out in
-/// one color along them. As epaper-image-convert does it.
+/// one color along them.
+///
+/// [linearLight] diffuses the error in linear light, for gray palettes: the
+/// eye averages the light of the dots, so half black, half white looks lighter
+/// than mid-gray. Color keeps sRGB, which its presets are tuned to.
+///
+/// As epaper-image-convert does it; see test/epaper_parity_test.dart.
 void applyErrorDiffusionDither(
   PixelBuffer buf,
   ColorMethod method,
   List<List<int>> outputPaletteArray,
   List<List<int>> ditherPaletteArray,
-  DitherAlgorithm algorithm,
-) {
+  DitherAlgorithm algorithm, {
+  bool linearLight = false,
+}) {
   final matrix = _diffusionMatrices[algorithm]!;
 
   // Top and left warm the error up, right and bottom only take it in
@@ -452,7 +469,13 @@ void applyErrorDiffusionDither(
     }
   }
 
-  final errors = Float32List(width * height * 3);
+  // The working value is 0..1 in linear light; levels are matched in sRGB
+  final errors = Float64List(width * height * 3);
+  final hi = linearLight ? 1.0 : 255.0;
+  double encode(double v) => linearLight ? _linearToSrgb(v) : v;
+  final decoded = Float64List.fromList([
+    for (var v = 0; v < 256; v++) linearLight ? _srgbToLinear(v) : v.toDouble(),
+  ]);
 
   // Pre-compute LAB values for dither palette if using LAB method
   final ditherPaletteLab = method == ColorMethod.lab
@@ -469,14 +492,14 @@ void applyErrorDiffusionDither(
       final idx = (y * width + x) * 4;
       final errIdx = (y * width + x) * 3;
 
-      final oldR = (data[idx] + errors[errIdx]).clamp(0.0, 255.0);
-      final oldG = (data[idx + 1] + errors[errIdx + 1]).clamp(0.0, 255.0);
-      final oldB = (data[idx + 2] + errors[errIdx + 2]).clamp(0.0, 255.0);
+      final oldR = (decoded[data[idx]] + errors[errIdx]).clamp(0.0, hi);
+      final oldG = (decoded[data[idx + 1]] + errors[errIdx + 1]).clamp(0.0, hi);
+      final oldB = (decoded[data[idx + 2]] + errors[errIdx + 2]).clamp(0.0, hi);
 
       final colorIdx = findClosestColor(
-        oldR,
-        oldG,
-        oldB,
+        encode(oldR),
+        encode(oldG),
+        encode(oldB),
         method,
         ditherPaletteArray,
         ditherPaletteLab,
@@ -490,9 +513,9 @@ void applyErrorDiffusionDither(
       data[idx + 1] = newG;
       data[idx + 2] = newB;
 
-      final ditherR = ditherPaletteArray[colorIdx][0];
-      final ditherG = ditherPaletteArray[colorIdx][1];
-      final ditherB = ditherPaletteArray[colorIdx][2];
+      final ditherR = decoded[ditherPaletteArray[colorIdx][0]];
+      final ditherG = decoded[ditherPaletteArray[colorIdx][1]];
+      final ditherB = decoded[ditherPaletteArray[colorIdx][2]];
       final errR = oldR - ditherR;
       final errG = oldG - ditherG;
       final errB = oldB - ditherB;
@@ -899,6 +922,7 @@ dynamic _processInIsolate(_ProcessParams p) {
     outputPaletteArray,
     ditherPaletteArray,
     p.params.ditherAlgorithm,
+    linearLight: isGrayscalePalette(p.palette),
   );
 
   // Clean background pixels after dithering
@@ -1159,6 +1183,7 @@ ProcessResult processImage(
     outputPaletteArray,
     ditherPaletteArray,
     params.ditherAlgorithm,
+    linearLight: isGrayscalePalette(palette),
   );
 
   // Replace background pixels with clean palette color after dithering.
