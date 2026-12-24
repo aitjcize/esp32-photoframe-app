@@ -73,6 +73,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   String? _radioId;
   List<dynamic> _wifiNetworks = [];
   String? _selectedSsid;
+  final _configScroll = ScrollController();
   final _passwordController = TextEditingController();
   final _deviceNameController = TextEditingController(text: 'PhotoFrame');
   bool _obscurePassword = true;
@@ -109,6 +110,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     _wifiBinding.release(this);
     // The setup connection, so the phone returns to its saved networks
     if (!_isIOS && _joinedFrame) leaveFrameNetwork(_joinedSsid);
+    _configScroll.dispose();
     _passwordController.dispose();
     _deviceNameController.dispose();
     _staticIpController.dispose();
@@ -569,6 +571,16 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
             response.body.toLowerCase().contains('success'));
   }
 
+  // Null goes back to the list. A password belongs to the network it was
+  // typed for.
+  void _chooseNetwork(String? ssid) {
+    setState(() {
+      _selectedSsid = ssid;
+      _passwordController.clear();
+    });
+    if (_configScroll.hasClients) _configScroll.jumpTo(0);
+  }
+
   Future<void> _submitCredentials() async {
     if (_selectedSsid == null || _selectedSsid!.isEmpty) return;
 
@@ -818,6 +830,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
 
       case _ProvisionStep.configuring:
         return ListView(
+          controller: _configScroll,
           children: [
             // Older firmware joins a network only
             if (_supportsHotspot) ...[
@@ -862,12 +875,16 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
+              // Only the chosen one once there is one, so that the fields
+              // below are in view however long the list is
               ..._wifiNetworks.map((network) {
                 final ssid = network['ssid'] as String? ?? '';
                 final rssi = network['rssi'] as int?;
                 final authMode = network['authmode'] as int? ?? 0;
-                if (ssid.isEmpty) return const SizedBox.shrink();
                 final isSelected = _selectedSsid == ssid;
+                if (ssid.isEmpty || (_selectedSsid != null && !isSelected)) {
+                  return const SizedBox.shrink();
+                }
                 return ListTile(
                   leading: Icon(
                     rssi != null && rssi >= -60
@@ -881,13 +898,13 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                     '${rssi ?? "?"} dBm${authMode > 0 ? ' \u2022 Secured' : ''}',
                   ),
                   trailing: isSelected
-                      ? Icon(
-                          Icons.check_circle,
-                          color: Theme.of(context).colorScheme.primary,
+                      ? TextButton(
+                          onPressed: () => _chooseNetwork(null),
+                          child: const Text('Change'),
                         )
                       : null,
                   selected: isSelected,
-                  onTap: () => setState(() => _selectedSsid = ssid),
+                  onTap: isSelected ? null : () => _chooseNetwork(ssid),
                 );
               }),
               const SizedBox(height: 16),

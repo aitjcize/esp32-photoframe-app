@@ -259,6 +259,49 @@ void main() {
     });
   });
 
+  testWidgets('choosing from a long list brings the fields into view', (
+    tester,
+  ) async {
+    ap = FakeSetupAp(
+      networks: [
+        for (var i = 0; i < 20; i++)
+          {'ssid': 'Net $i', 'rssi': -40 - i, 'authmode': 3},
+      ],
+    );
+    await withScreen(tester, isIOS: false, () async {
+      await wait(tester);
+      await tester.tap(find.text('PhotoFrame - 1A2B'));
+      await tester.pumpAndSettle();
+      await scan(
+        tester,
+        const WifiQr(ssid: 'PhotoFrame - 1A2B', password: 'p', type: 'WPA'),
+      );
+      await wait(tester);
+
+      final password = find.widgetWithText(TextField, 'WiFi Password');
+      await scrollToAndTap(tester, find.text('Net 15'));
+      expect(find.text('Net 14'), findsNothing);
+      expect(find.text('Net 15').hitTestable(), findsOneWidget);
+      expect(password.hitTestable(), findsOneWidget);
+      expect(
+        find.widgetWithText(TextField, 'Device Name').hitTestable(),
+        findsOneWidget,
+      );
+      await tester.enterText(password, 'for15');
+
+      await tester.tap(find.text('Change'));
+      await tester.pumpAndSettle();
+      expect(password, findsNothing);
+      await tester.tap(find.text('Net 0'));
+      await tester.pumpAndSettle();
+      expect(find.text('for15'), findsNothing);
+      await tester.enterText(password, 'for0');
+      await submit(tester);
+      expect(ap.saves.single['ssid'], 'Net 0');
+      expect(ap.saves.single['password'], 'for0');
+    });
+  });
+
   testWidgets('a frame never reached is not reported as a lost connection', (
     tester,
   ) async {
