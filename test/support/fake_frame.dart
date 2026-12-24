@@ -546,9 +546,6 @@ class FakeSetupAp {
   Map<String, dynamic>? info;
   final List<Map<String, dynamic>> networks;
 
-  /// Holds the network scan until completed.
-  Completer<void>? scanGate;
-
   /// Answer for /save.
   String saveReply = 'success';
   int saveStatus = 200;
@@ -585,7 +582,6 @@ class FakeSetupAp {
             ? http.Response('not found', 404)
             : http.Response(jsonEncode({'wifi_mode': 'sta', ...i}), 200);
       case 'GET /api/wifi/scan':
-        await scanGate?.future;
         return http.Response(jsonEncode(networks), 200);
       case 'GET /api/system-info':
         final frame = hotspotFrame;

@@ -7,11 +7,9 @@ import 'package:http/http.dart' as http;
 import 'package:wifi_iot/wifi_iot.dart';
 import 'package:wifi_scan/wifi_scan.dart';
 
-import '../data/timezones.dart';
 import '../models/device.dart';
 import '../services/bluetooth_setup.dart';
 import '../services/bluetooth_wake.dart';
-import '../services/hostname.dart';
 import '../services/hotspot_wifi.dart';
 import '../services/phone_timezone.dart';
 import '../services/saved_devices.dart';
@@ -19,8 +17,6 @@ import '../services/wifi_save.dart';
 import '../services/wifi_binding.dart';
 import '../services/wifi_qr.dart';
 import 'hotspot_join_dialog.dart';
-import 'setup_checklist.dart';
-import 'timezone_dialog.dart';
 import 'wifi_qr_scan_screen.dart';
 
 /// WiFi provisioning flow for new ESP32 PhotoFrame devices.
@@ -56,7 +52,6 @@ enum _ProvisionStep {
   scanning,
   waitingForManualConnect,
   connecting,
-  naming,
   configuring,
   saving,
   done,
@@ -66,10 +61,6 @@ enum _ProvisionStep {
 class _ProvisioningScreenState extends State<ProvisioningScreen>
     with WidgetsBindingObserver {
   _ProvisionStep _step = _ProvisionStep.scanning;
-  // The checklist's step: find, name, connect, done. An error stays at its own.
-  int _progress = 0;
-  // Tells a network scan still running from an earlier attempt's
-  int _attempt = 0;
   String _statusMessage = '';
   String? _errorMessage;
 
@@ -96,22 +87,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   final _deviceNameController = TextEditingController(text: 'PhotoFrame');
   bool _obscurePassword = true;
 
-  static const _rooms = [
-    'Living Room',
-    'Bedroom',
-    'Kitchen',
-    'Hallway',
-    'Office',
-    'Kids Room',
-  ];
-  bool _named = false;
-  bool _scanned = false;
-  // Names of the frames this app has already
-  Set<String> _takenNames = {};
-
-  // The frame's rule; null: its firmware takes none during setup
-  String? _frameRule;
-  String _zone = '';
+  /// The phone's, for a frame still on the default time zone
+  String? _timezone;
 
   // Advanced network settings (#43), collapsed by default.
   bool _showAdvanced = false;
@@ -172,8 +149,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
 
   Future<void> _startProvisioning({bool wifiOnly = false}) async {
     setState(() {
-      _attempt++;
-      _progress = 0;
       _step = _ProvisionStep.scanning;
       _statusMessage = 'Scanning for PhotoFrame devices...';
       _frames = [];
@@ -302,7 +277,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
 
   void _startIOSFlow() {
     setState(() {
-      _progress = 0;
       _step = _ProvisionStep.waitingForManualConnect;
       _statusMessage = 'Connect to your PhotoFrame\'s WiFi hotspot';
     });
@@ -378,7 +352,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     _hotspotPassword = password;
 
     setState(() {
-      _progress = 0;
       _step = _ProvisionStep.connecting;
       _statusMessage = 'Connecting to ${hotspot.ssid}...';
     });
@@ -461,9 +434,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       _staticGatewayController.clear();
       _dnsServerController.clear();
       _showAdvanced = false;
-      _named = _scanned = false;
-      _frameRule = null;
-      _wifiNetworks = [];
+      _timezone = null;
     });
     try {
       final json = await _read('info', '/api/provision/info', 3);
@@ -472,19 +443,14 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       if (_viaBle && info['hotspot_ssid'] != _hotspotSsid) {
         throw const FormatException('Wrong frame');
       }
-      final rule = info['timezone'] as String?;
-      final phoneZone = rule == null ? '' : await phoneTimezone();
+      // Older firmware reports none and takes none
+      if (info['timezone'] == 'UTC0') _timezone = await phoneTimezoneRule();
       if (!mounted) return;
       setState(() {
         final name = info['device_name'] as String? ?? '';
         if (name.isNotEmpty) _deviceNameController.text = name;
         // Firmware that knows the standalone hotspot says which mode it is in
         _supportsHotspot = info.containsKey('wifi_mode');
-        _frameRule = rule;
-        // A frame that was given a time zone keeps it
-        _zone = rule == defaultTimezoneRule && phoneZone.isNotEmpty
-            ? phoneZone
-            : zoneForRule(rule ?? '', preferred: phoneZone);
         // An iPhone joins by hand, so only the frame can name its hotspot
         final ssid = info['hotspot_ssid'] as String? ?? '';
         if (ssid.isNotEmpty) _hotspotSsid ??= ssid;
@@ -522,26 +488,16 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     return response.body;
   }
 
-  // Asks for the frame's name while it looks for networks
   Future<void> _fetchWifiNetworks() async {
-    final attempt = ++_attempt;
     setState(() {
-      _named = false;
-      _progress = 0;
       _step = _ProvisionStep.connecting;
-      _statusMessage = 'Reading the frame\'s settings...';
+      _statusMessage = 'Scanning WiFi networks...';
     });
     try {
       if (!_viaBle && await _addIfHotspotFrame()) return;
       if (!mounted) return;
       await _loadCurrentSettings();
-      final saved = await SavedDevices.load();
-      if (!mounted || attempt != _attempt) return;
-      setState(() {
-        _takenNames = {for (final d in saved) d.name};
-        _progress = 1;
-        _step = _ProvisionStep.naming;
-      });
+      if (!mounted) return;
       final networks =
           jsonDecode(await _read('scan', '/api/wifi/scan', 25))
               as List<dynamic>;
@@ -549,55 +505,23 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
         (a, b) =>
             (b['rssi'] as int? ?? -100).compareTo(a['rssi'] as int? ?? -100),
       );
-      if (!mounted || attempt != _attempt) return;
-      setState(() => _wifiNetworks = networks);
-      _scanned = true;
-      if (_named) _showNetworks();
+
+      if (mounted) {
+        setState(() {
+          _wifiNetworks = networks;
+          _step = _ProvisionStep.configuring;
+          _statusMessage = 'Select your WiFi network';
+        });
+      }
     } catch (e) {
-      if (!mounted || attempt != _attempt) return;
       if (_viaBle) return _bleError(e);
-      setState(() {
-        _step = _ProvisionStep.error;
-        _errorMessage = 'Failed to fetch WiFi networks from device: $e';
-      });
+      if (mounted) {
+        setState(() {
+          _step = _ProvisionStep.error;
+          _errorMessage = 'Failed to fetch WiFi networks from device: $e';
+        });
+      }
     }
-  }
-
-  void _nameChosen() {
-    if (_deviceNameController.text.trim().isEmpty) return;
-    FocusScope.of(context).unfocus();
-    _named = true;
-    if (_scanned) return _showNetworks();
-    setState(() {
-      _progress = 2;
-      _step = _ProvisionStep.connecting;
-      _statusMessage = 'Scanning WiFi networks...';
-    });
-  }
-
-  void _showNetworks() => setState(() {
-    _progress = 2;
-    _step = _ProvisionStep.configuring;
-  });
-
-  void _rename() => setState(() {
-    _named = false;
-    _progress = 1;
-    _step = _ProvisionStep.naming;
-  });
-
-  Future<void> _chooseZone() async {
-    final zone = await showDialog<String>(
-      context: context,
-      builder: (_) => TimezoneDialog(selected: _zone),
-    );
-    if (zone != null && mounted) setState(() => _zone = zone);
-  }
-
-  // Sent only when it changes the frame's. Older firmware ignores it.
-  Map<String, String> get _timezoneField {
-    final rule = _frameRule == null ? null : timezones[_zone];
-    return {if (rule != null && rule != _frameRule) 'timezone': rule};
   }
 
   // A frame already in standalone hotspot mode makes the same hotspot as
@@ -643,7 +567,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     );
     if (!mounted) return true;
     setState(() {
-      _progress = 3;
       _step = _ProvisionStep.done;
       _statusMessage =
           'This frame is already in hotspot mode.\n\n'
@@ -722,7 +645,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
           'staticGateway': _staticGatewayController.text.trim(),
         },
         'dnsServer': _dnsServerController.text.trim(),
-        ..._timezoneField,
+        'timezone': ?_timezone,
       });
 
       if (!_isIOS && !_viaBle) {
@@ -737,7 +660,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
         if (!mounted) return;
         _configured();
         setState(() {
-          _progress = 3;
           _step = _ProvisionStep.done;
           _statusMessage =
               'Device configured successfully!\n\n'
@@ -762,7 +684,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       if (mounted) {
         _configured();
         setState(() {
-          _progress = 3;
           _step = _ProvisionStep.done;
           _statusMessage =
               'Credentials sent!\n\n'
@@ -798,7 +719,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       final accepted = await _save({
         'mode': 'hotspot',
         'deviceName': name,
-        ..._timezoneField,
+        'timezone': ?_timezone,
       });
       if (!_isIOS && !_viaBle) await _wifiBinding.release(this);
       if (!accepted) throw Exception('the frame rejected setup');
@@ -829,7 +750,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
           : 'Your phone knows its hotspot: join it from your WiFi settings, then open the frame from your device list.';
       if (!mounted) return;
       setState(() {
-        _progress = 3;
         _step = _ProvisionStep.done;
         _statusMessage =
             'Hotspot mode set!\n\n'
@@ -855,93 +775,9 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Set Up New Device')),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: SetupChecklist(
-          current: _progress,
-          answers: [
-            _hotspotSsid ?? '',
-            _named ? _deviceNameController.text.trim() : '',
-            if (!_named)
-              ''
-            else if (_hotspotMode)
-              'Hotspot'
-            else
-              _selectedSsid ?? '',
-          ],
-          onRename:
-              _progress == 2 &&
-                  (_step == _ProvisionStep.configuring ||
-                      _step == _ProvisionStep.connecting)
-              ? _rename
-              : null,
-          child: _buildBody(),
-        ),
-      ),
+      body: Padding(padding: const EdgeInsets.all(16), child: _buildBody()),
     );
   }
-
-  Widget _buildNaming() {
-    final name = _deviceNameController.text.trim();
-    return ListView(
-      children: [
-        const SizedBox(height: 8),
-        TextField(
-          controller: _deviceNameController,
-          textCapitalization: TextCapitalization.words,
-          textInputAction: TextInputAction.done,
-          onChanged: (_) => setState(() {}),
-          onSubmitted: (_) => _nameChosen(),
-          decoration: InputDecoration(
-            labelText: 'Device Name',
-            border: const OutlineInputBorder(),
-            helperMaxLines: 2,
-            helperText: _takenNames.contains(name)
-                ? 'You already have a frame with this name'
-                : name.isEmpty
-                ? null
-                : 'On your network: ${mdnsHostname(name)}.local',
-          ),
-        ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final room in _rooms)
-              if (!_takenNames.contains('$room PhotoFrame'))
-                ChoiceChip(
-                  label: Text(room),
-                  selected: name == '$room PhotoFrame',
-                  onSelected: (_) => setState(
-                    () => _deviceNameController.text = '$room PhotoFrame',
-                  ),
-                ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ..._zoneTile(),
-        const SizedBox(height: 16),
-        FilledButton(
-          onPressed: name.isEmpty ? null : _nameChosen,
-          child: const Text('Continue'),
-        ),
-      ],
-    );
-  }
-
-  List<Widget> _zoneTile() => [
-    if (_frameRule != null) ...[
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: const Icon(Icons.schedule),
-        title: const Text('Time zone'),
-        subtitle: Text(_zone.replaceAll('_', ' ')),
-        trailing: const Icon(Icons.edit),
-        onTap: _chooseZone,
-      ),
-      const SizedBox(height: 8),
-    ],
-  ];
 
   Widget _buildBody() {
     switch (_step) {
@@ -1052,9 +888,6 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
           ),
         );
 
-      case _ProvisionStep.naming:
-        return _buildNaming();
-
       case _ProvisionStep.configuring:
         return ListView(
           controller: _configScroll,
@@ -1081,6 +914,14 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                 'The frame joins no WiFi network and keeps its own hotspot. '
                 'Wake it with its button and join the hotspot to manage it. '
                 'Scheduled rotation uses the photos stored on the frame.',
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _deviceNameController,
+                decoration: const InputDecoration(
+                  labelText: 'Device Name',
+                  border: OutlineInputBorder(),
+                ),
               ),
               const SizedBox(height: 16),
               FilledButton.icon(
@@ -1146,6 +987,15 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                   ),
                 ),
                 const SizedBox(height: 12),
+                TextField(
+                  controller: _deviceNameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Device Name',
+                    border: OutlineInputBorder(),
+                    hintText: 'PhotoFrame',
+                  ),
+                ),
+                const SizedBox(height: 8),
                 // Advanced network settings (#43), collapsed by default.
                 TextButton.icon(
                   onPressed: () =>

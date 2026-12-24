@@ -10,34 +10,22 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  test('the phone\'s zone, by the name the table has', () async {
-    for (final (reported, zone) in [
-      ('Asia/Taipei', 'Asia/Taipei'),
-      ('Asia/Calcutta', 'Asia/Kolkata'),
-      ('Mars/Olympus', ''),
+  test('the rule for the zone the phone names', () async {
+    for (final (name, rule) in [
+      ('Asia/Taipei', 'CST-8'),
+      ('Asia/Calcutta', 'IST-5:30'), // listed as Asia/Kolkata
+      ('Mars/Olympus', null),
     ]) {
-      messenger.setMockMethodCallHandler(channel, (_) async => reported);
-      expect(await phoneTimezone(), zone);
+      messenger.setMockMethodCallHandler(channel, (_) async => name);
+      expect(await phoneTimezoneRule(), rule);
     }
     messenger.setMockMethodCallHandler(channel, null);
-    expect(await phoneTimezone(), ''); // no native side
+    expect(await phoneTimezoneRule(), null); // no native side
   });
 
   test('every alias leads to a listed zone', () {
     for (final zone in zoneAliases.values) {
       expect(timezones, contains(zone));
     }
-  });
-
-  test('a rule is named after the preferred zone when it fits', () {
-    expect(zoneForRule('CST-8', preferred: 'Asia/Taipei'), 'Asia/Taipei');
-    expect(timezones[zoneForRule('CST-8', preferred: 'Asia/Tokyo')], 'CST-8');
-    expect(zoneForRule('UTC0'), 'Etc/UTC');
-    expect(zoneForRule('ABC1'), 'ABC1');
-  });
-
-  test('search takes words in any order', () {
-    expect(searchZones('york new'), ['America/New_York']);
-    expect(searchZones(''), hasLength(timezones.length));
   });
 }

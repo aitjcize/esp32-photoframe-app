@@ -168,11 +168,7 @@ void main() {
   /// Frames the screen reported as set up
   late List<(String, String)> configured;
 
-  /// Leaves the name step to the test
-  late bool stopAtName;
-
   setUp(() {
-    stopAtName = false;
     resetStorage();
     configured = [];
     ap = FakeSetupAp();
@@ -214,29 +210,12 @@ void main() {
     }, () => ap.client);
   }
 
-  /// Goes past the name step, when it is showing.
-  Future<void> passName(WidgetTester tester) async {
-    if (stopAtName || find.text('Continue').evaluate().isEmpty) return;
-    await scrollToAndTap(tester, find.text('Continue'));
-    await tester.pumpAndSettle();
-  }
-
-  /// Goes back from the last step to change the name.
-  Future<void> rename(WidgetTester tester, String name) async {
-    await tester.tap(find.byTooltip('Rename'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Device Name'), name);
-    await tester.pumpAndSettle();
-    await passName(tester);
-  }
-
   /// Waits out the scan's and the connection's fixed delays.
   Future<void> wait(WidgetTester tester) async {
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(seconds: 1));
     }
     await tester.pumpAndSettle();
-    await passName(tester);
   }
 
   /// Answers the QR scan screen the connection flow pushes.
@@ -271,140 +250,37 @@ void main() {
     await tester.pumpAndSettle();
     await scan(tester, FakeSetupBle.qr);
     await tester.pumpAndSettle();
-    await passName(tester);
   }
 
-  group('naming', () {
-    setUp(() => stopAtName = true);
-
-    void phoneIn(WidgetTester tester, String zone) {
+  for (final (current, sent) in [
+    ('UTC0', 'IST-5:30'), // a new frame takes the phone's
+    ('EST5EDT,M3.2.0,M11.1.0', null), // one already set keeps its own
+    (null, null), // older firmware
+  ]) {
+    testWidgets('a frame on time zone $current is sent $sent', (tester) async {
       const channel = MethodChannel('espframe/timezone');
       final messenger = tester.binding.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(channel, (_) async => zone);
+      messenger.setMockMethodCallHandler(channel, (_) async => 'Asia/Calcutta');
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    }
-
-    Future<void> connected(WidgetTester tester) async {
-      await tester.tap(find.text("I've Connected"));
-      await tester.pumpAndSettle();
-    }
-
-    Future<void> toWifi(WidgetTester tester) async {
-      await scrollToAndTap(tester, find.text('Continue'));
-      await tester.pumpAndSettle();
-    }
-
-    testWidgets('shows every step, and suggests rooms not taken yet', (
-      tester,
-    ) async {
-      await SavedDevices.addDevice(
-        Device(name: 'Bedroom PhotoFrame', host: 'bedroom.local', port: 80),
-      );
+      ap.info = {'timezone': ?current};
+      ap.saveReply = 'error'; // to go round again in hotspot mode
       await withScreen(tester, isIOS: true, () async {
-        expect(find.text('Find your frame'), findsOneWidget);
-        expect(find.text('Name it'), findsOneWidget);
-        expect(find.text('Connect it'), findsOneWidget);
-
-        await connected(tester);
-        expect(find.text('Bedroom'), findsNothing);
-        await tester.tap(find.text('Living Room'));
+        await tester.tap(find.text("I've Connected"));
         await tester.pumpAndSettle();
-        expect(
-          find.text('On your network: living-room-photoframe.local'),
-          findsOneWidget,
-        );
-        final name = find.widgetWithText(TextField, 'Device Name');
-        await tester.enterText(name, 'Bedroom PhotoFrame');
-        await tester.pumpAndSettle();
-        expect(find.textContaining('already have a frame'), findsOneWidget);
-        await tester.enterText(name, ' ');
-        await tester.pumpAndSettle();
-        await toWifi(tester);
-        expect(find.text('Name it'), findsOneWidget); // a name is needed
-
-        await tester.tap(find.text('Living Room'));
-        await tester.pumpAndSettle();
-        await toWifi(tester);
-        expect(find.text('Name: Living Room PhotoFrame'), findsOneWidget);
         await configure(tester, 'HomeNet');
         await submit(tester);
-        expect(ap.saves.single['deviceName'], 'Living Room PhotoFrame');
-        expect(find.text('Connection: HomeNet'), findsOneWidget);
-      });
-    });
-
-    testWidgets('a slow network scan does not hold the name up', (
-      tester,
-    ) async {
-      ap.scanGate = Completer();
-      await withScreen(tester, isIOS: true, () async {
-        await connected(tester);
-        await tester.tap(find.text('Continue')); // its spinner never settles
-        await tester.pump();
-        expect(find.text('Scanning WiFi networks...'), findsOneWidget);
-        ap.scanGate!.complete();
+        await tester.tap(find.text('Retry'));
         await tester.pumpAndSettle();
-        expect(find.text('HomeNet'), findsOneWidget);
-      });
-    });
-
-    testWidgets('a new frame gets the phone\'s time zone, in either mode', (
-      tester,
-    ) async {
-      phoneIn(tester, 'Asia/Calcutta');
-      ap.info = {'timezone': 'UTC0', 'wifi_mode': 'sta'};
-      await withScreen(tester, isIOS: true, () async {
-        await connected(tester);
-        expect(find.text('Asia/Kolkata'), findsOneWidget);
-        await toWifi(tester);
+        await tester.tap(find.text("I've Connected"));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
         await scrollToAndTap(tester, find.text('Use Hotspot'));
         await tester.pumpAndSettle();
-        expect(ap.saves.single['timezone'], 'IST-5:30');
+        expect([for (final s in ap.saves) s['timezone']], [sent, sent]);
       });
     });
-
-    testWidgets('a frame with a time zone keeps it until another is picked', (
-      tester,
-    ) async {
-      phoneIn(tester, 'Asia/Taipei');
-      ap.info = {'timezone': 'EST5EDT,M3.2.0,M11.1.0'};
-      ap.saveReply = 'error';
-      await withScreen(tester, isIOS: true, () async {
-        await connected(tester);
-        await toWifi(tester);
-        await configure(tester, 'HomeNet');
-        await submit(tester);
-        expect(ap.saves.single, isNot(contains('timezone')));
-
-        await tester.tap(find.text('Retry'));
-        await tester.pumpAndSettle();
-        await connected(tester);
-        await scrollToAndTap(tester, find.text('Time zone'));
-        await tester.pumpAndSettle();
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Search for a city'),
-          'los ang',
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('America/Los Angeles'));
-        await tester.pumpAndSettle();
-        await toWifi(tester);
-        await configure(tester, 'HomeNet');
-        await submit(tester);
-        expect(ap.saves.last['timezone'], 'PST8PDT,M3.2.0,M11.1.0');
-      });
-    });
-
-    testWidgets('older firmware is asked for no time zone', (tester) async {
-      phoneIn(tester, 'Asia/Taipei');
-      await withScreen(tester, isIOS: true, () async {
-        await connected(tester);
-        expect(find.text('Time zone'), findsNothing);
-      });
-    });
-  });
+  }
 
   testWidgets('a frame asleep during setup is listed and woken', (
     tester,
@@ -447,6 +323,10 @@ void main() {
       expect(find.text('Net 14'), findsNothing);
       expect(find.text('Net 15').hitTestable(), findsOneWidget);
       expect(password.hitTestable(), findsOneWidget);
+      expect(
+        find.widgetWithText(TextField, 'Device Name').hitTestable(),
+        findsOneWidget,
+      );
       await tester.enterText(password, 'for15');
 
       await tester.tap(find.text('Change'));
@@ -566,7 +446,6 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text("I've Connected"));
       await tester.pumpAndSettle();
-      await passName(tester);
       await configure(tester, 'HomeNet');
       await submit(tester);
       expect(find.textContaining('returned an error'), findsOneWidget);
@@ -765,7 +644,7 @@ void main() {
 
         await configure(tester, 'HomeNet');
         // The frame's current name is the starting point.
-        expect(find.text('Name: Kitchen'), findsOneWidget);
+        expect(find.text('Kitchen'), findsOneWidget);
         await submit(tester);
         expect(ap.saves.single, {
           'ssid': 'HomeNet',
@@ -856,11 +735,14 @@ void main() {
         );
         await wait(tester);
 
-        await rename(tester, 'Booth');
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
         expect(find.text('HomeNet'), findsNothing);
         expect(find.widgetWithText(TextField, 'WiFi Password'), findsNothing);
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Device Name'),
+          'Booth',
+        );
         await scrollToAndTap(tester, find.text('Use Hotspot'));
         await tester.pumpAndSettle();
 
@@ -1087,7 +969,6 @@ void main() {
     Future<void> joined(WidgetTester tester) async {
       await tester.tap(find.text("I've Connected"));
       await tester.pumpAndSettle();
-      await passName(tester);
     }
 
     testWidgets('a frame already in hotspot mode is added under the '
@@ -1242,7 +1123,6 @@ void main() {
           AppLifecycleState.resumed,
         );
         await tester.pumpAndSettle();
-        await passName(tester);
         expect(find.text('HomeNet'), findsOneWidget);
       });
     });
@@ -1303,6 +1183,10 @@ void main() {
           find.widgetWithText(TextField, 'IP Address'),
           '10.0.0.9',
         );
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Device Name'),
+          '',
+        );
         // The password can be shown while typing.
         await tester.tap(find.byIcon(Icons.visibility));
         await tester.pumpAndSettle();
@@ -1310,6 +1194,8 @@ void main() {
         await submit(tester);
         expect(ap.saves.single['ipMode'], 'static');
         expect(ap.saves.single['staticIp'], '10.0.0.9');
+        // Blank keeps the frame's current name.
+        expect(ap.saves.single['deviceName'], '');
       });
     });
 
