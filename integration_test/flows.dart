@@ -300,13 +300,15 @@ void appFlows({required bool onDevice}) {
           home: ProvisioningScreen(isIOS: true, bluetooth: null),
         ),
       );
-      await tapThen(tester, find.text("I've Connected"), find.text('HomeNet'));
+      await tapThen(tester, find.text("I've Connected"), find.text('Continue'));
+      expect(find.text('Spare'), findsOneWidget);
+      await tapThen(tester, find.text('Continue'), find.text('HomeNet'));
       await tapThen(tester, find.text('HomeNet'), find.text('WiFi Password'));
       await tester.enterText(
         find.widgetWithText(TextField, 'WiFi Password'),
         'hunter22',
       );
-      expect(find.text('Spare'), findsOneWidget);
+      expect(find.text('Name: Spare'), findsOneWidget);
       // On a phone the keyboard can cover the button: close it and scroll
       // the button into view before tapping
       FocusManager.instance.primaryFocus?.unfocus();

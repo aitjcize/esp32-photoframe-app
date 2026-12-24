@@ -13,6 +13,7 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.TimeZone
 
 class MainActivity : FlutterActivity() {
     private var pendingSave: MethodChannel.Result? = null
@@ -22,6 +23,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "espframe/timezone")
+            .setMethodCallHandler { _, result -> result.success(TimeZone.getDefault().id) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "espframe/wifi")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
