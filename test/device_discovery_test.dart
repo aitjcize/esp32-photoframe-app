@@ -10,6 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nsd/nsd.dart' as nsd;
+// ignore: depend_on_referenced_packages
+import 'package:nsd_platform_interface/nsd_platform_interface.dart'
+    show NsdPlatformInterface;
 
 import 'support/harness.dart';
 
@@ -34,6 +37,30 @@ nsd.Service service({
 List<http.Request> pings(List<http.Request> seen) =>
     seen.where((r) => r.url.path == '/api/time').toList();
 
+class FakeNsd extends NsdPlatformInterface {
+  int started = 0;
+  final running = <nsd.Discovery>[];
+
+  @override
+  Future<nsd.Discovery> startDiscovery(
+    String serviceType, {
+    bool autoResolve = true,
+    nsd.IpLookupType ipLookupType = nsd.IpLookupType.none,
+  }) async {
+    await Future<void>.delayed(Duration.zero);
+    final discovery = nsd.Discovery('${++started}');
+    running.add(discovery);
+    return discovery;
+  }
+
+  @override
+  Future<void> stopDiscovery(nsd.Discovery discovery) async =>
+      running.remove(discovery);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   late DeviceDiscovery discovery;
   late List<List<Device>> found;
@@ -41,8 +68,10 @@ void main() {
 
   late List<bool> bindings;
   late FakeHotspotWifi hotspots;
+  late FakeNsd platform;
 
   setUp(() {
+    NsdPlatformInterface.instance = platform = FakeNsd();
     bindings = [];
     hotspots = FakeHotspotWifi();
     discovery = DeviceDiscovery(
@@ -141,12 +170,127 @@ void main() {
     test('starting discovery clears what was found', () async {
       discovery.handleServiceFound(service());
       await pumpEventQueue();
-      // The platform side is missing in a unit test; the list is cleared
-      // before it is reached.
-      await expectLater(discovery.startDiscovery(), throwsA(anything));
+      await http.runWithClient(
+        discovery.startDiscovery,
+        () => MockClient((_) => throw http.ClientException('no hotspot')),
+      );
       await pumpEventQueue();
       expect(found.last, isEmpty);
       expect(discovery.currentDevices, isEmpty);
+    });
+  });
+
+  group('searching again', () {
+    test('replaces the search and keeps what was found', () async {
+      await discovery.searchAgain();
+      platform.running.single.add(service(txtHost: 'old.local'));
+      await discovery.searchAgain();
+      expect(platform.started, 2);
+      platform.running.single.add(service(txtHost: 'new.local'));
+      expect(discovery.currentDevices.map((d) => d.host), [
+        'old.local',
+        'new.local',
+      ]);
+    });
+
+    test('leaves one search when asked twice, none once stopped', () async {
+      await Future.wait([discovery.searchAgain(), discovery.searchAgain()]);
+      expect(platform.running, hasLength(1));
+      final last = discovery.searchAgain();
+      await discovery.stopDiscovery();
+      await last;
+      expect(platform.running, isEmpty);
+    });
+  });
+
+  group('waiting for a frame that was set up', () {
+    const id = 'aabbccd1a2b3';
+    http.Response info(String id) =>
+        http.Response(jsonEncode({'device_id': id}), 200);
+
+    /// The wait's result after [time], with [answer] to each request at the
+    /// name's own address, and [renamed] at the one a second frame gets
+    bool? wait(
+      http.Response Function(int request) answer, {
+      http.Response Function()? renamed,
+      Duration time = const Duration(seconds: 30),
+      void Function()? during,
+    }) => fakeAsync((async) {
+      bool? up;
+      var requests = 0;
+      http.runWithClient(
+        () {
+          discovery
+              .waitForFrame(name: 'Living Room', setupSsid: hotspotSsidFor(id))
+              .then((value) => up = value);
+        },
+        () => MockClient((r) async {
+          expect(r.url.path, '/api/system-info');
+          if (r.url.host == 'living-room-2.local') return renamed!();
+          expect(r.url.host, 'living-room.local');
+          return answer(++requests);
+        }),
+      );
+      async.elapse(const Duration(seconds: 5));
+      during?.call();
+      async.elapse(time);
+      return up;
+    });
+
+    test('asks until it answers, then lists it', () {
+      expect(
+        wait((n) => n < 4 ? throw const SocketException('down') : info(id)),
+        isTrue,
+      );
+      final d = discovery.currentDevices.single;
+      expect((d.name, d.host), ('Living Room', 'living-room.local'));
+    });
+
+    test('is not satisfied by another frame of that name', () {
+      expect(wait((_) => info('aabbccdffff0')), isNull);
+      expect(discovery.currentDevices, isEmpty);
+    });
+
+    test('takes a frame that asks for its password', () {
+      expect(
+        wait((_) => http.Response('{"error":"authentication required"}', 401)),
+        isTrue,
+      );
+    });
+
+    test('forgets where it was before setup', () {
+      discovery.handleServiceFound(service(txtHost: 'living-room.local'));
+      wait(
+        (_) => throw const SocketException('down'),
+        during: () => expect(discovery.currentDevices, isEmpty),
+      );
+    });
+
+    test('beside a frame of that name, takes the one that was set up', () {
+      void find(String host) => discovery.handleServiceFound(
+        service(txtName: 'Living Room', txtHost: host),
+      );
+      expect(
+        wait(
+          (_) => info('aabbccdffff0'),
+          during: () => find('living-room.local'),
+        ),
+        isNull,
+      );
+      expect(
+        wait(
+          (_) => info('aabbccdffff0'),
+          renamed: () => info(id),
+          during: () => find('living-room-2.local'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('gives up in the end, and when the screen is left', () {
+      http.Response down(int _) => throw const SocketException('down');
+      expect(wait(down, time: const Duration(minutes: 2)), isFalse);
+      expect(wait(down, during: discovery.stopDiscovery), isFalse);
     });
   });
 

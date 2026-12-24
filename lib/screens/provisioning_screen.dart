@@ -25,10 +25,15 @@ import 'wifi_qr_scan_screen.dart';
 class ProvisioningScreen extends StatefulWidget {
   const ProvisioningScreen({
     super.key,
+    this.onConfigured,
     @visibleForTesting this.isIOS,
     @visibleForTesting this.bluetooth = BluetoothSetup.new,
     @visibleForTesting this.wifiBinding,
   });
+
+  /// Called when a frame has its WiFi settings and restarts to join, with its
+  /// name and the name of its setup hotspot (empty when unknown).
+  final void Function(String name, String setupSsid)? onConfigured;
 
   /// Runs the iOS (true) or Android (false) flow regardless of the platform
   /// the test runs on. Null follows the platform.
@@ -109,7 +114,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     unawaited(_bluetooth?.close());
     _wifiBinding.release(this);
     // The setup connection, so the phone returns to its saved networks
-    if (!_isIOS && _joinedFrame) leaveFrameNetwork(_joinedSsid);
+    unawaited(_leaveSetupNetwork());
     _configScroll.dispose();
     _passwordController.dispose();
     _deviceNameController.dispose();
@@ -118,6 +123,12 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     _staticGatewayController.dispose();
     _dnsServerController.dispose();
     super.dispose();
+  }
+
+  Future<void> _leaveSetupNetwork() async {
+    if (_isIOS || !_joinedFrame) return;
+    _joinedFrame = false;
+    await leaveFrameNetwork(_joinedSsid);
   }
 
   // Detect when user returns from Settings (iOS)
@@ -581,6 +592,11 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     if (_configScroll.hasClients) _configScroll.jumpTo(0);
   }
 
+  void _configured() => widget.onConfigured?.call(
+    _deviceNameController.text.trim(),
+    _hotspotSsid ?? '',
+  );
+
   Future<void> _submitCredentials() async {
     if (_selectedSsid == null || _selectedSsid!.isEmpty) return;
 
@@ -615,6 +631,10 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       if (!mounted) return;
 
       if (saved) {
+        // The frame is looked for on the home network from here
+        await _leaveSetupNetwork();
+        if (!mounted) return;
+        _configured();
         setState(() {
           _step = _ProvisionStep.done;
           _statusMessage =
@@ -634,9 +654,11 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       if (_viaBle) return _bleError();
       if (!_isIOS) {
         await _wifiBinding.release(this);
+        await _leaveSetupNetwork();
       }
 
       if (mounted) {
+        _configured();
         setState(() {
           _step = _ProvisionStep.done;
           _statusMessage =
@@ -685,10 +707,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       // Also saved to the phone (the system asks), for joining it outside
       // the app. Left first: while joined, Android counts the setup
       // connection as saved and closes its prompt at once.
-      if (!_isIOS && _joinedFrame) {
-        _joinedFrame = false;
-        await leaveFrameNetwork(_joinedSsid);
-      }
+      await _leaveSetupNetwork();
       final ssid = _hotspotSsid;
       final saved = _isIOS
           ? !_viaBle

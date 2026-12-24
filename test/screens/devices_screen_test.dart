@@ -518,6 +518,97 @@ void main() {
     expect(find.text('Booth'), findsOneWidget);
   });
 
+  group('a frame just set up', () {
+    Future<void> setUpFrame(WidgetTester tester, String name) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('wifi_scan'),
+        (_) async => 0,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('wifi_scan'),
+          null,
+        ),
+      );
+      await open(tester);
+      await tapAndSettle(tester, find.byTooltip('Set up new device'));
+      tester
+          .widget<ProvisioningScreen>(find.byType(ProvisioningScreen))
+          .onConfigured!(name, 'PhotoFrame - 1A2B3');
+      Navigator.of(tester.element(find.byType(ProvisioningScreen))).pop();
+      // The spinner never settles
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('shows as starting until it is listed', (tester) async {
+      await setUpFrame(tester, 'Hall');
+      expect(discovery.awaited, [('Hall', 'PhotoFrame - 1A2B3')]);
+      expect(discovery.searches, 1);
+      expect(find.text('Hall'), findsOneWidget);
+      expect(find.textContaining('Starting up'), findsOneWidget);
+      expect(find.text('No new devices found.'), findsNothing);
+
+      discovery.announce(const Device(name: 'Hall', host: 'hall.local'));
+      discovery.frameUp.complete(true);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Starting up'), findsNothing);
+      expect(find.text('hall.local:80'), findsOneWidget);
+    });
+
+    testWidgets('that stays away is reported', (tester) async {
+      await setUpFrame(tester, 'Hall');
+      discovery.frameUp.complete(false);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Hall is not online yet'), findsOneWidget);
+      expect(find.text('No new devices found.'), findsOneWidget);
+      expect(discovery.searches, 2);
+    });
+
+    testWidgets('again under the same name is not ended by the first wait', (
+      tester,
+    ) async {
+      await setUpFrame(tester, 'Hall');
+      final first = discovery.frameUp;
+      await tester.tap(find.byTooltip('Set up new device'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      tester
+          .widget<ProvisioningScreen>(find.byType(ProvisioningScreen))
+          .onConfigured!('Hall', 'PhotoFrame - 1A2B3');
+      Navigator.of(tester.element(find.byType(ProvisioningScreen))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      first.complete(false);
+      await tester.pump();
+      expect(find.textContaining('Starting up'), findsOneWidget);
+      expect(find.textContaining('not online yet'), findsNothing);
+      discovery.frameUp.complete(true);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Starting up'), findsNothing);
+    });
+
+    testWidgets('keeping a name the app does not know is only searched for', (
+      tester,
+    ) async {
+      await setUpFrame(tester, '');
+      expect(discovery.awaited, isEmpty);
+      expect(discovery.searches, 1);
+    });
+  });
+
+  testWidgets('returning to the app searches again', (tester) async {
+    await open(tester);
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(discovery.searches, 1);
+  });
+
   testWidgets('leaving the screen stops discovery', (tester) async {
     await open(tester);
     await tester.pumpWidget(const SizedBox());

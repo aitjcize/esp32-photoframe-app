@@ -36,6 +36,25 @@ class FakeDiscovery extends DeviceDiscovery {
     _devices.add(List.of(found));
   }
 
+  int searches = 0;
+
+  @override
+  Future<void> searchAgain() async => searches++;
+
+  /// The frames waited for after setup, and what comes of the last wait.
+  final List<(String, String)> awaited = [];
+  Completer<bool> frameUp = Completer();
+
+  @override
+  Future<bool> waitForFrame({
+    required String name,
+    required String setupSsid,
+    Duration limit = Duration.zero,
+  }) {
+    awaited.add((name, setupSsid));
+    return (frameUp = Completer()).future;
+  }
+
   /// Announces [device] as if mDNS had just found it.
   void announce(Device device) {
     found = [...found, device];

@@ -163,8 +163,12 @@ void main() {
   late FakeSetupAp ap;
   late FakePhoneWifi wifi;
 
+  /// Frames the screen reported as set up
+  late List<(String, String)> configured;
+
   setUp(() {
     resetStorage();
+    configured = [];
     ap = FakeSetupAp();
     wifi = FakePhoneWifi();
     // scan() answers the scan screen; the camera view would never settle.
@@ -189,6 +193,10 @@ void main() {
         providerFor(FakeFrame()),
         ProvisioningScreen(
           isIOS: isIOS,
+          onConfigured: (name, ssid) {
+            configured.add((name, ssid));
+            wifi.calls.add('configured');
+          },
           bluetooth: ble == null ? null : () => ble,
           wifiBinding: WifiBinding((wifiOnly) async {
             wifi.bindings.add(wifiOnly);
@@ -328,6 +336,7 @@ void main() {
       await configure(tester, 'Home & Cafe');
       await submit(tester);
       expect(ble.commands.take(2), ['info', 'scan']);
+      expect(configured, [('Hall', FakeSetupBle.qr.ssid)]);
       expect(Uri.splitQueryString(ble.commands.last.substring(5)), {
         'ssid': 'Home & Cafe',
         'password': 'hunter22',
@@ -539,7 +548,11 @@ void main() {
           'dnsServer': '',
         });
         expect(find.textContaining('configured successfully'), findsOneWidget);
-        // The phone goes back to its own network.
+        // The phone goes back to its own network, where the frame will be.
+        expect(
+          wifi.calls.where((m) => m == 'disconnect' || m == 'configured'),
+          ['disconnect', 'configured'],
+        );
         expect(wifi.bindings, [true, false]);
       });
     });
@@ -628,6 +641,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(ap.saves.single, {'mode': 'hotspot', 'deviceName': 'Booth'});
+        expect(configured, isEmpty); // saved already
         expect(find.textContaining('Hotspot mode set!'), findsOneWidget);
         // Android joined only for setup: the hotspot is saved, with the QR's
         // password, since no later wake shows the QR

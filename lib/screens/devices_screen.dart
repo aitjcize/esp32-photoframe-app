@@ -31,10 +31,14 @@ class DevicesScreen extends StatefulWidget {
 /// What came of connecting to a frame: one of the two is set
 typedef _Attempt = ({SystemInfo? info, Object? error});
 
-class _DevicesScreenState extends State<DevicesScreen> {
+class _DevicesScreenState extends State<DevicesScreen>
+    with WidgetsBindingObserver {
   late final DeviceDiscovery _discovery =
       widget.createDiscovery?.call() ?? DeviceDiscovery();
   List<Device> _discoveredDevices = [];
+  // The name of the frame just set up, until it is online
+  String? _starting;
+  int _setups = 0;
   List<Device> _savedDevices = [];
   final _targets = <Device, WakeTarget>{};
   Set<String> _onlineHosts = {};
@@ -44,6 +48,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadSavedDevices();
     _sub = _discovery.devices.listen((devices) {
       setState(() => _discoveredDevices = devices);
@@ -52,6 +57,39 @@ class _DevicesScreenState extends State<DevicesScreen> {
       setState(() => _onlineHosts = hosts);
     });
     _startScan();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _searchAgain();
+  }
+
+  Future<void> _searchAgain() async {
+    try {
+      await _discovery.searchAgain();
+    } catch (e) {
+      debugPrint('Discovery error: $e');
+    }
+  }
+
+  /// Shows a frame that was just set up as starting until it answers.
+  Future<void> _awaitFrame(String name, String setupSsid) async {
+    // Blank keeps a name this app doesn't know
+    if (name.isEmpty) return;
+    final setup = ++_setups;
+    setState(() => _starting = name);
+    final up = await _discovery.waitForFrame(name: name, setupSsid: setupSsid);
+    // Another setup may have replaced it
+    if (!mounted || setup != _setups) return;
+    setState(() => _starting = null);
+    if (up) return;
+    // It may have come up under another address
+    _searchAgain();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$name is not online yet. Check what its screen says.'),
+      ),
+    );
   }
 
   Future<void> _loadSavedDevices() async {
@@ -416,6 +454,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
     _onlineSub?.cancel();
     _discovery.dispose();
@@ -434,10 +473,14 @@ class _DevicesScreenState extends State<DevicesScreen> {
             onPressed: () async {
               await Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const ProvisioningScreen()),
+                MaterialPageRoute(
+                  builder: (_) => ProvisioningScreen(onConfigured: _awaitFrame),
+                ),
               );
+              if (!mounted) return;
               // Setup may have saved a frame (a standalone hotspot one)
               _loadSavedDevices();
+              _searchAgain();
             },
           ),
         ],
@@ -526,6 +569,15 @@ class _DevicesScreenState extends State<DevicesScreen> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
+            if (_starting case final starting?)
+              ListTile(
+                leading: const SizedBox.square(
+                  dimension: 24,
+                  child: CircularProgressIndicator(strokeWidth: 3),
+                ),
+                title: Text(starting),
+                subtitle: const Text('Starting up and joining your WiFi…'),
+              ),
             Expanded(
               child: () {
                 // Filter out devices already in saved list
@@ -539,6 +591,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
                           : !savedHosts.contains(d.host),
                     )
                     .toList();
+                if (filtered.isEmpty && _starting != null) {
+                  return const SizedBox.shrink();
+                }
                 return filtered.isEmpty
                     ? Center(
                         child: Column(

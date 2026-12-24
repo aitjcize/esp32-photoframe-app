@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:nsd/nsd.dart' as nsd;
 
 import '../models/device.dart';
+import 'hostname.dart';
 import 'hotspot_wifi.dart';
 import 'wifi_binding.dart';
 
@@ -22,6 +23,8 @@ class DeviceDiscovery {
   // Results that arrive after stopDiscovery are dropped
   bool _stopped = false;
   nsd.Discovery? _discovery;
+  // The last change to the mDNS search; the next one waits for it
+  Future<void> _searching = Future.value();
   final _devicesController = StreamController<List<Device>>.broadcast();
   final Map<String, Device> _found = {};
 
@@ -41,18 +44,96 @@ class DeviceDiscovery {
     _found.clear();
     _devicesController.add([]);
 
-    debugPrint('Starting mDNS discovery for _esp32-pframe._tcp');
-
-    _discovery = await nsd.startDiscovery(
-      '_esp32-pframe._tcp',
-      ipLookupType: nsd.IpLookupType.v4,
-    );
-    _discovery!.addServiceListener((service, status) {
-      if (status == nsd.ServiceStatus.found) {
-        _onServiceFound(service);
-      }
-    });
+    await searchAgain();
     await probeHotspot();
+  }
+
+  /// Starts the mDNS search over, keeping what was found. The phone reports a
+  /// frame once, and one that was restarting then never gave its address.
+  Future<void> searchAgain() =>
+      _searching = _searching.catchError((_) {}).then((_) async {
+        await _stopSearch();
+        if (_stopped) return;
+        debugPrint('Starting mDNS discovery for _esp32-pframe._tcp');
+        final discovery = _discovery = await nsd.startDiscovery(
+          '_esp32-pframe._tcp',
+          ipLookupType: nsd.IpLookupType.v4,
+        );
+        if (_stopped) return _stopSearch();
+        discovery.addServiceListener((service, status) {
+          if (status == nsd.ServiceStatus.found) _onServiceFound(service);
+        });
+      });
+
+  Future<void> _stopSearch() async {
+    final discovery = _discovery;
+    _discovery = null;
+    if (discovery == null) return;
+    try {
+      await nsd.stopDiscovery(discovery);
+    } catch (_) {}
+  }
+
+  /// Asks a frame that was just set up as [name] for its info until it is up,
+  /// then lists it. [setupSsid], its setup hotspot, tells it from another
+  /// frame of that name. False when it stays away.
+  Future<bool> waitForFrame({
+    required String name,
+    required String setupSsid,
+    Duration limit = const Duration(minutes: 2),
+  }) async {
+    final host = '${mdnsHostname(name)}.local';
+    // Found before setup: it is restarting now
+    if (_found.remove(host) != null) {
+      _devicesController.add(_found.values.toList());
+    }
+    var expired = false;
+    final deadline = Timer(limit, () => expired = true);
+    try {
+      while (true) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (_stopped || expired) return false;
+        // Where it should be, or where mDNS found one of that name: with two,
+        // one gets another address
+        final places = {
+          host: Device(name: name, host: host),
+          for (final d in _found.values)
+            if (d.name == name && !d.isHotspot) d.host: d,
+        };
+        final up = await Future.wait([
+          for (final d in places.values) _isUp(d, setupSsid),
+        ]);
+        final at = up.indexOf(true);
+        if (at >= 0 && !_stopped) {
+          _list(places.values.elementAt(at));
+          return true;
+        }
+      }
+    } finally {
+      deadline.cancel();
+    }
+  }
+
+  static Future<bool> _isUp(Device device, String setupSsid) async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse('http://${device.host}:${device.port}/api/system-info'),
+          )
+          .timeout(const Duration(seconds: 3));
+      return switch (response.statusCode) {
+        200 => switch (jsonDecode(response.body)) {
+          {'device_id': final String id} =>
+            setupSsid.isEmpty || hotspotSsidFor(id) == setupSsid,
+          _ => false,
+        },
+        // A password set earlier hides which frame it is
+        401 => response.body.contains('authentication required'),
+        _ => false,
+      };
+    } catch (_) {
+      return false;
+    }
   }
 
   /// A frame in standalone hotspot mode (esp32-photoframe #90) runs no mDNS:
@@ -228,6 +309,7 @@ class DeviceDiscovery {
   void handleServiceFound(nsd.Service service) => _onServiceFound(service);
 
   void _onServiceFound(nsd.Service service) {
+    if (_stopped) return;
     final host = service.host;
     final port = service.port;
     if (host == null || port == null) return;
@@ -258,12 +340,15 @@ class DeviceDiscovery {
       'mDNS found: name=$displayName host=$persistHost (resolved=$host) port=$port',
     );
 
-    final device = Device(name: displayName, host: persistHost, port: port);
-    _found[persistHost] = device;
+    _list(Device(name: displayName, host: persistHost, port: port));
+  }
+
+  void _list(Device device) {
+    _found[device.host] = device;
     _devicesController.add(_found.values.toList());
 
     // Mark as online immediately
-    _onlineDevices.add(persistHost);
+    _onlineDevices.add(device.host);
     _onlineController.add(Set.unmodifiable(_onlineDevices));
   }
 
@@ -272,12 +357,7 @@ class DeviceDiscovery {
     await _releaseWifi();
     _pingTimer?.cancel();
     _pingTimer = null;
-    if (_discovery != null) {
-      try {
-        await nsd.stopDiscovery(_discovery!);
-      } catch (_) {}
-      _discovery = null;
-    }
+    await _stopSearch();
   }
 
   void dispose() {
