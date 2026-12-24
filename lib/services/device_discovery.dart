@@ -11,6 +11,10 @@ import 'hostname.dart';
 import 'hotspot_wifi.dart';
 import 'wifi_binding.dart';
 
+/// A frame that came up after setup. Without [info], a password hides whether
+/// it is that one or another of its name.
+typedef SetUpFrame = ({Device device, SystemInfo? info});
+
 class DeviceDiscovery {
   DeviceDiscovery({
     WifiBinding? wifiBinding,
@@ -76,8 +80,8 @@ class DeviceDiscovery {
 
   /// Asks a frame that was just set up as [name] for its info until it is up,
   /// then lists it. [setupSsid], its setup hotspot, tells it from another
-  /// frame of that name. False when it stays away.
-  Future<bool> waitForFrame({
+  /// frame of that name. Null when it stays away.
+  Future<SetUpFrame?> waitForFrame({
     required String name,
     required String setupSsid,
     Duration limit = const Duration(minutes: 2),
@@ -92,7 +96,7 @@ class DeviceDiscovery {
     try {
       while (true) {
         await Future<void>.delayed(const Duration(seconds: 2));
-        if (_stopped || expired) return false;
+        if (_stopped || expired) return null;
         // Where it should be, or where mDNS found one of that name: with two,
         // one gets another address
         final places = {
@@ -100,13 +104,17 @@ class DeviceDiscovery {
           for (final d in _found.values)
             if (d.name == name && !d.isHotspot) d.host: d,
         };
-        final up = await Future.wait([
-          for (final d in places.values) _isUp(d, setupSsid),
-        ]);
-        final at = up.indexOf(true);
-        if (at >= 0 && !_stopped) {
-          _list(places.values.elementAt(at));
-          return true;
+        final up = (await Future.wait([
+          for (final d in places.values) _setUpFrame(d, setupSsid),
+        ])).nonNulls;
+        if (up.isNotEmpty && !_stopped) {
+          // One known by its ID before one that hides it
+          final frame = up.firstWhere(
+            (f) => f.info != null,
+            orElse: () => up.first,
+          );
+          _list(frame.device);
+          return frame;
         }
       }
     } finally {
@@ -114,25 +122,32 @@ class DeviceDiscovery {
     }
   }
 
-  static Future<bool> _isUp(Device device, String setupSsid) async {
+  /// The frame at [device] when it is up and the one set up under
+  /// [setupSsid], with its info unless a password set earlier hides it.
+  static Future<SetUpFrame?> _setUpFrame(
+    Device device,
+    String setupSsid,
+  ) async {
     try {
       final response = await http
           .get(
             Uri.parse('http://${device.host}:${device.port}/api/system-info'),
           )
           .timeout(const Duration(seconds: 3));
-      return switch (response.statusCode) {
-        200 => switch (jsonDecode(response.body)) {
-          {'device_id': final String id} =>
-            setupSsid.isEmpty || hotspotSsidFor(id) == setupSsid,
-          _ => false,
-        },
-        // A password set earlier hides which frame it is
-        401 => response.body.contains('authentication required'),
-        _ => false,
-      };
+      if (response.statusCode == 401 &&
+          response.body.contains('authentication required')) {
+        return (device: device, info: null);
+      }
+      if (response.statusCode != 200) return null;
+      final info = SystemInfo.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      );
+      final same =
+          info.deviceId.isNotEmpty &&
+          (setupSsid.isEmpty || hotspotSsidFor(info.deviceId) == setupSsid);
+      return same ? (device: device, info: info) : null;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 

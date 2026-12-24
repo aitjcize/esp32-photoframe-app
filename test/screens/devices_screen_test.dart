@@ -541,24 +541,58 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     }
 
-    testWidgets('shows as starting until it is listed', (tester) async {
+    const hall = Device(name: 'Hall', host: 'hall.local');
+    final info = SystemInfo.fromJson({
+      'device_name': 'Hall',
+      'device_id': 'aabbccd1a2b3',
+      'bt_wake': {'mode': 'link', 'name': 'Frame 1A2B3'},
+    });
+
+    testWidgets('shows as starting, then is saved with how to wake it', (
+      tester,
+    ) async {
       await setUpFrame(tester, 'Hall');
       expect(discovery.awaited, [('Hall', 'PhotoFrame - 1A2B3')]);
       expect(discovery.searches, 1);
       expect(find.text('Hall'), findsOneWidget);
       expect(find.textContaining('Starting up'), findsOneWidget);
-      expect(find.text('No new devices found.'), findsNothing);
 
-      discovery.announce(const Device(name: 'Hall', host: 'hall.local'));
-      discovery.frameUp.complete(true);
+      discovery.announce(hall);
+      discovery.frameUp.complete((device: hall, info: info));
       await tester.pumpAndSettle();
       expect(find.textContaining('Starting up'), findsNothing);
+      // Under Devices, not the discovered ones
+      expect(find.textContaining('hall.local'), findsOneWidget);
+      expect(find.text('hall.local:80'), findsNothing);
+      expect((await SavedDevices.load()).single.name, 'Hall');
+      expect(
+        await SavedDevices.hasWakeAssociation(hall, 'aabbccd1a2b3'),
+        isTrue,
+      );
+    });
+
+    testWidgets('that was saved before keeps its password', (tester) async {
+      saved([hall], passwords: {'frame_password:hall.local:80': 'secret'});
+      await setUpFrame(tester, 'Hall');
+      discovery.frameUp.complete((device: hall, info: info));
+      await tester.pumpAndSettle();
+      expect((await SavedDevices.load()).single.password, 'secret');
+    });
+
+    testWidgets('hidden by a password is only listed as discovered', (
+      tester,
+    ) async {
+      await setUpFrame(tester, 'Hall');
+      discovery.announce(hall);
+      discovery.frameUp.complete((device: hall, info: null));
+      await tester.pumpAndSettle();
+      expect(await SavedDevices.load(), isEmpty);
       expect(find.text('hall.local:80'), findsOneWidget);
     });
 
     testWidgets('that stays away is reported', (tester) async {
       await setUpFrame(tester, 'Hall');
-      discovery.frameUp.complete(false);
+      discovery.frameUp.complete(null);
       await tester.pumpAndSettle();
       expect(find.textContaining('Hall is not online yet'), findsOneWidget);
       expect(find.text('No new devices found.'), findsOneWidget);
@@ -579,11 +613,11 @@ void main() {
       Navigator.of(tester.element(find.byType(ProvisioningScreen))).pop();
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      first.complete(false);
+      first.complete(null);
       await tester.pump();
       expect(find.textContaining('Starting up'), findsOneWidget);
       expect(find.textContaining('not online yet'), findsNothing);
-      discovery.frameUp.complete(true);
+      discovery.frameUp.complete((device: hall, info: info));
       await tester.pumpAndSettle();
       expect(find.textContaining('Starting up'), findsNothing);
     });

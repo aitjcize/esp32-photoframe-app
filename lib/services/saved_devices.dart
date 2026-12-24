@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -83,16 +84,52 @@ class SavedDevices {
     await prefs.setStringList(_key, json);
   }
 
-  static Future<void> addDevice(Device device) async {
-    final devices = await load();
+  // The change under way, if any
+  static Future<void>? _changing;
+
+  /// Changes the list one at a time: a change made on a list read before
+  /// another was saved would undo it, passwords included.
+  static Future<void> _change(void Function(List<Device>) edit) async {
+    while (_changing != null) {
+      await _changing;
+    }
+    final done = Completer<void>();
+    _changing = done.future;
+    try {
+      final devices = await load();
+      edit(devices);
+      await save(devices);
+    } finally {
+      _changing = null;
+      done.complete();
+    }
+  }
+
+  static void _put(List<Device> devices, Device device) {
     // Update existing or add new
-    final index = devices.indexWhere((d) => d == device);
+    final index = devices.indexOf(device);
     if (index >= 0) {
       devices[index] = device;
     } else {
       devices.add(device);
     }
-    await save(devices);
+  }
+
+  static Future<void> addDevice(Device device) =>
+      _change((devices) => _put(devices, device));
+
+  /// Saves a frame that was just set up, and how to wake it. One saved before
+  /// keeps its password.
+  static Future<void> addSetUp(Device device, SystemInfo info) async {
+    final named = info.deviceName.isEmpty
+        ? device
+        : device.copyWith(name: info.deviceName);
+    await _change((devices) {
+      final old = devices.where((d) => d == device).firstOrNull;
+      _put(devices, named.copyWith(password: old?.password ?? ''));
+    });
+    await checkWakeIdentity(device, info.deviceId);
+    await cacheWakeRadio(device, info.deviceId, info.wakeRadio);
   }
 
   // Separate from the device list so password saves and config refreshes
@@ -269,9 +306,7 @@ class SavedDevices {
   }
 
   static Future<void> removeDevice(Device device) async {
-    final devices = await load();
-    devices.removeWhere((d) => d == device);
-    await save(devices);
+    await _change((devices) => devices.remove(device));
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_wakeKey(device));
     await _secure.delete(key: _passwordKey(device));

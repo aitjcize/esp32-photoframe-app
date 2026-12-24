@@ -106,6 +106,25 @@ void main() {
     ]);
   });
 
+  test('changes made at the same time all count', () async {
+    const a = Device(name: 'A', host: 'a.local');
+    const b = Device(name: 'B', host: 'b.local');
+    const c = Device(name: 'C', host: 'c.local', password: 'c');
+    await SavedDevices.addDevice(a);
+    await Future.wait([
+      SavedDevices.addSetUp(
+        b,
+        SystemInfo.fromJson({'device_name': 'B', 'device_id': 'aabbccd1a2b3'}),
+      ),
+      SavedDevices.addDevice(b.copyWith(password: 'b')),
+      SavedDevices.removeDevice(a),
+      SavedDevices.addDevice(c),
+    ]);
+    final saved = await SavedDevices.load();
+    expect(saved, unorderedEquals([b, c]));
+    expect({for (final d in saved) d.password}, {'b', 'c'});
+  });
+
   test('removing a frame removes its password', () async {
     const d = Device(name: 'A', host: 'a.local', password: 'pw');
     await SavedDevices.addDevice(d);

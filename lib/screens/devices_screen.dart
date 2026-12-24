@@ -78,11 +78,23 @@ class _DevicesScreenState extends State<DevicesScreen>
     if (name.isEmpty) return;
     final setup = ++_setups;
     setState(() => _starting = name);
-    final up = await _discovery.waitForFrame(name: name, setupSsid: setupSsid);
+    final frame = await _discovery.waitForFrame(
+      name: name,
+      setupSsid: setupSsid,
+    );
+    if (frame case (:final device, :final info?)) {
+      try {
+        await SavedDevices.addSetUp(device, info);
+        if (mounted) await _loadSavedDevices();
+      } catch (e) {
+        // Still listed as discovered
+        debugPrint('Could not save the new frame: $e');
+      }
+    }
     // Another setup may have replaced it
     if (!mounted || setup != _setups) return;
     setState(() => _starting = null);
-    if (up) return;
+    if (frame != null) return;
     // It may have come up under another address
     _searchAgain();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -491,7 +503,7 @@ class _DevicesScreenState extends State<DevicesScreen>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // Saved devices
-            if (_savedDevices.isNotEmpty) ...[
+            if (_savedDevices.isNotEmpty || _starting != null) ...[
               Text('Devices', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
               ...List.generate(_savedDevices.length, (index) {
@@ -559,6 +571,15 @@ class _DevicesScreenState extends State<DevicesScreen>
                   onTap: () => _open(device),
                 );
               }),
+              if (_starting case final starting?)
+                ListTile(
+                  leading: const SizedBox.square(
+                    dimension: 24,
+                    child: CircularProgressIndicator(strokeWidth: 3),
+                  ),
+                  title: Text(starting),
+                  subtitle: const Text('Starting up and joining your WiFi…'),
+                ),
               const Divider(),
               const SizedBox(height: 8),
             ],
@@ -569,15 +590,6 @@ class _DevicesScreenState extends State<DevicesScreen>
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
-            if (_starting case final starting?)
-              ListTile(
-                leading: const SizedBox.square(
-                  dimension: 24,
-                  child: CircularProgressIndicator(strokeWidth: 3),
-                ),
-                title: Text(starting),
-                subtitle: const Text('Starting up and joining your WiFi…'),
-              ),
             Expanded(
               child: () {
                 // Filter out devices already in saved list
@@ -591,9 +603,6 @@ class _DevicesScreenState extends State<DevicesScreen>
                           : !savedHosts.contains(d.host),
                     )
                     .toList();
-                if (filtered.isEmpty && _starting != null) {
-                  return const SizedBox.shrink();
-                }
                 return filtered.isEmpty
                     ? Center(
                         child: Column(

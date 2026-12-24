@@ -43,10 +43,10 @@ class FakeDiscovery extends DeviceDiscovery {
 
   /// The frames waited for after setup, and what comes of the last wait.
   final List<(String, String)> awaited = [];
-  Completer<bool> frameUp = Completer();
+  Completer<SetUpFrame?> frameUp = Completer();
 
   @override
-  Future<bool> waitForFrame({
+  Future<SetUpFrame?> waitForFrame({
     required String name,
     required String setupSsid,
     Duration limit = Duration.zero,

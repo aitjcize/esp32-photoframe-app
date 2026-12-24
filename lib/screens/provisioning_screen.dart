@@ -655,7 +655,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
           _statusMessage =
               'Device configured successfully!\n\n'
               'The device will restart and connect to your WiFi network. '
-              'It should appear in your device list shortly.';
+              'It appears in your device list once it is online.';
         });
       } else {
         setState(() {
@@ -679,7 +679,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
           _statusMessage =
               'Credentials sent!\n\n'
               'The device should restart and connect to your WiFi network. '
-              'It should appear in your device list shortly.';
+              'It appears in your device list once it is online.';
         });
       }
     }

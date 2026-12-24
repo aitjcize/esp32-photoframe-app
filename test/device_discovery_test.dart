@@ -210,19 +210,19 @@ void main() {
 
     /// The wait's result after [time], with [answer] to each request at the
     /// name's own address, and [renamed] at the one a second frame gets
-    bool? wait(
+    Object? wait(
       http.Response Function(int request) answer, {
       http.Response Function()? renamed,
       Duration time = const Duration(seconds: 30),
       void Function()? during,
     }) => fakeAsync((async) {
-      bool? up;
+      Object? up; // the frame, or false once the wait gave up
       var requests = 0;
       http.runWithClient(
         () {
           discovery
               .waitForFrame(name: 'Living Room', setupSsid: hotspotSsidFor(id))
-              .then((value) => up = value);
+              .then((value) => up = value ?? false);
         },
         () => MockClient((r) async {
           expect(r.url.path, '/api/system-info');
@@ -240,7 +240,7 @@ void main() {
     test('asks until it answers, then lists it', () {
       expect(
         wait((n) => n < 4 ? throw const SocketException('down') : info(id)),
-        isTrue,
+        isA<SetUpFrame>().having((f) => f.info?.deviceId, 'id', id),
       );
       final d = discovery.currentDevices.single;
       expect((d.name, d.host), ('Living Room', 'living-room.local'));
@@ -254,7 +254,8 @@ void main() {
     test('takes a frame that asks for its password', () {
       expect(
         wait((_) => http.Response('{"error":"authentication required"}', 401)),
-        isTrue,
+        // Which it is stays unknown
+        isA<SetUpFrame>().having((f) => f.info, 'info', isNull),
       );
     });
 
@@ -283,7 +284,11 @@ void main() {
           renamed: () => info(id),
           during: () => find('living-room-2.local'),
         ),
-        isTrue,
+        isA<SetUpFrame>().having(
+          (f) => f.device.host,
+          'host',
+          'living-room-2.local',
+        ),
       );
     });
 
