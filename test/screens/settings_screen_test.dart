@@ -31,7 +31,13 @@ void main() {
   Future<DeviceProvider> open(WidgetTester tester) async {
     final provider = await connectedProvider(frame);
     await provider.refreshAll();
-    await pumpScreen(tester, provider, const SettingsScreen());
+    // Tall enough for the whole list, which builds only what is near the screen
+    await pumpScreen(
+      tester,
+      provider,
+      const SettingsScreen(),
+      size: const Size(420, 4000),
+    );
     await tester.pumpAndSettle();
     return provider;
   }
@@ -45,9 +51,6 @@ void main() {
 
   Future<void> tapTile(WidgetTester tester, String title) =>
       scrollToAndTap(tester, find.text(title));
-
-  Future<void> expandAdvanced(WidgetTester tester) =>
-      scrollToAndTap(tester, find.text('Advanced'));
 
   testWidgets('waits for the config with a spinner', (tester) async {
     await pumpScreen(tester, providerFor(frame), const SettingsScreen());
@@ -510,12 +513,36 @@ void main() {
 
   testWidgets('firmware without auto update hides it', (tester) async {
     await open(tester);
-    await expandAdvanced(tester);
     expect(find.text('IP Configuration'), findsNothing);
     expect(find.text('Update firmware automatically'), findsNothing);
   });
 
-  group('advanced', () {
+  group('network', () {
+    testWidgets('one section, in the order of the web interface', (
+      tester,
+    ) async {
+      shrinkText(tester);
+      frame.config['ip_mode'] = 'dhcp';
+      await open(tester);
+      double y(String title) => tester.getTopLeft(find.text(title)).dy;
+      final tops = [
+        for (final title in [
+          'General',
+          'Timezone',
+          'Network',
+          'WiFi SSID',
+          'IP Configuration',
+          'DNS Server',
+          'NTP Server',
+          'Password protection',
+          'Home Assistant URL',
+        ])
+          y(title),
+      ];
+      expect(tops, [...tops]..sort());
+      expect(find.text('Advanced'), findsNothing);
+    });
+
     // The mirror switch is gone: the panel choice on the frame handles the
     // ES103TC1 (#161). Older firmware that still reports the key gets no
     // switch either.
@@ -524,7 +551,6 @@ void main() {
     ) async {
       frame.config['display_mirror'] = false;
       await open(tester);
-      await expandAdvanced(tester);
       expect(find.text('Mirror the picture'), findsNothing);
     });
 
@@ -533,7 +559,6 @@ void main() {
     ) async {
       frame.config['ip_mode'] = 'dhcp';
       await open(tester);
-      await expandAdvanced(tester);
       expect(find.text('Automatic (DHCP)'), findsNWidgets(2));
       expect(find.text('IP Address'), findsNothing);
       expect(find.text('DNS Server'), findsOneWidget);
@@ -546,7 +571,6 @@ void main() {
         'static_gateway': '',
       });
       await open(tester);
-      await expandAdvanced(tester);
       expect(find.text('Static IP'), findsOneWidget);
       expect(find.text('192.168.1.50'), findsOneWidget);
       expect(find.text('255.255.255.0'), findsOneWidget);
@@ -561,7 +585,6 @@ void main() {
     testWidgets('switching to static IP sends ip_mode', (tester) async {
       frame.config['ip_mode'] = 'dhcp';
       await open(tester);
-      await expandAdvanced(tester);
       await tapTile(tester, 'IP Configuration');
       await tester.tap(find.text('Static IP'));
       await tester.pumpAndSettle();
@@ -1370,14 +1393,12 @@ void main() {
 
   group('password protection', () {
     Future<void> openProtection(WidgetTester tester) async {
-      await expandAdvanced(tester);
       await tapTile(tester, 'Password protection');
     }
 
     testWidgets('firmware without the setting hides it', (tester) async {
       frame.config.remove('http_auth_enabled');
       await open(tester);
-      await expandAdvanced(tester);
       expect(find.text('Password protection'), findsNothing);
     });
 
@@ -1385,7 +1406,6 @@ void main() {
       tester,
     ) async {
       await open(tester);
-      await expandAdvanced(tester);
       expect(find.text('Off • no password saved in this app'), findsOneWidget);
     });
 
