@@ -1,6 +1,7 @@
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/screens/provisioning_screen.dart';
 import 'package:esp32_photoframe_app/screens/wifi_qr_scan_screen.dart';
+import 'package:esp32_photoframe_app/services/bluetooth_setup.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:esp32_photoframe_app/services/wifi_qr.dart';
 import 'package:flutter/material.dart';
@@ -37,6 +38,7 @@ class FakePhoneWifi {
     accessPoint('PhotoFrame - 1A2B', -40),
     accessPoint('HomeNet', -50),
   ];
+  bool wifiEnabled = true;
   bool connectResult = true;
   final List<MethodCall> iotCalls = [];
 
@@ -61,6 +63,7 @@ class FakePhoneWifi {
     ) async {
       switch (call.method) {
         case 'canStartScan':
+        case 'canGetScannedResults':
           return canStartScan;
         case 'startScan':
           return true;
@@ -83,6 +86,7 @@ class FakePhoneWifi {
       iotCalls.add(call);
       calls.add(call.method);
       return switch (call.method) {
+        'isEnabled' => wifiEnabled,
         'connect' => connectResult,
         'getSSID' => currentSsid,
         _ => true,
@@ -99,6 +103,45 @@ class FakePhoneWifi {
         null,
       );
     });
+  }
+}
+
+class FakeSetupBle implements BluetoothSetup {
+  static const qr = WifiQr(
+    ssid: 'PhotoFrame - 01ABC',
+    password: 'abcdefghijkl',
+    type: 'WPA',
+  );
+  final commands = <String>[];
+  bool denied = false;
+  bool dropSave = false;
+  bool closed = false;
+  @override
+  Future<List<SetupFrame>> scan() async {
+    if (denied) throw StateError('Denied');
+    return [SetupFrame(qr.ssid, -70, bleId: 'id')];
+  }
+
+  @override
+  Future<void> connect(String id, WifiQr code) async {
+    expect(id, 'id');
+    expect(code, qr);
+  }
+
+  @override
+  Future<String> request(String command) async {
+    commands.add(command);
+    if (command == 'info') {
+      return '{"device_name":"Hall","wifi_mode":"sta","hotspot_ssid":"PhotoFrame - 01ABC"}';
+    }
+    if (command == 'scan') return '[{"ssid":"Home & Cafe","rssi":-55}]';
+    if (dropSave) throw StateError('Connection lost');
+    return 'ok';
+  }
+
+  @override
+  Future<void> close() async {
+    closed = true;
   }
 }
 
@@ -122,6 +165,7 @@ void main() {
     WidgetTester tester,
     Future<void> Function() body, {
     required bool isIOS,
+    FakeSetupBle? ble,
   }) async {
     wifi.install(tester);
     await http.runWithClient(() async {
@@ -131,6 +175,7 @@ void main() {
         providerFor(FakeFrame()),
         ProvisioningScreen(
           isIOS: isIOS,
+          bluetooth: ble == null ? null : () => ble,
           wifiBinding: WifiBinding((wifiOnly) async {
             wifi.bindings.add(wifiOnly);
           }),
@@ -169,6 +214,161 @@ void main() {
   Future<void> submit(WidgetTester tester) async {
     await scrollToAndTap(tester, find.text('Configure Device'));
     await tester.pumpAndSettle();
+  }
+
+  Future<void> openBle(WidgetTester tester) async {
+    await wait(tester);
+    expect(find.text('Bluetooth setup'), findsOneWidget);
+    await tester.tap(find.text(FakeSetupBle.qr.ssid));
+    await tester.pumpAndSettle();
+    await scan(tester, FakeSetupBle.qr);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('one row prefers Bluetooth and saves without joining the AP', (
+    tester,
+  ) async {
+    final ble = FakeSetupBle();
+    wifi.hotspots = [
+      accessPoint(FakeSetupBle.qr.ssid, -35),
+      accessPoint(FakeSetupBle.qr.ssid, -40),
+    ];
+    await withScreen(tester, isIOS: false, ble: ble, () async {
+      await wait(tester);
+      expect(find.text('Found 1 device(s)'), findsOneWidget);
+      await openBle(tester);
+      await configure(tester, 'Home & Cafe');
+      await submit(tester);
+      expect(ble.commands.take(2), ['info', 'scan']);
+      expect(Uri.splitQueryString(ble.commands.last.substring(5)), {
+        'ssid': 'Home & Cafe',
+        'password': 'hunter22',
+        'deviceName': 'Hall',
+        'ipMode': 'dhcp',
+        'dnsServer': '',
+      });
+      expect(ble.closed, isTrue);
+      expect(wifi.iotCalls, isEmpty);
+      expect(wifi.bindings, isEmpty);
+      expect(ap.saves, isEmpty);
+      expect(find.textContaining('configured successfully'), findsOneWidget);
+    });
+  });
+
+  testWidgets(
+    'Bluetooth still works without WiFi scan, lost save needs confirmation',
+    (tester) async {
+      final ble = FakeSetupBle()..dropSave = true;
+      wifi.canStartScan = 0;
+      await withScreen(tester, isIOS: false, ble: ble, () async {
+        await openBle(tester);
+        await configure(tester, 'Home & Cafe');
+        await submit(tester);
+        expect(find.textContaining('could not be confirmed'), findsOneWidget);
+        expect(find.text('Use WiFi hotspot instead'), findsOneWidget);
+        expect(ap.saves, isEmpty);
+        expect(wifi.iotCalls, isEmpty);
+      });
+    },
+  );
+
+  testWidgets(
+    'Bluetooth permission denied leaves Android hotspot setup available',
+    (tester) async {
+      await withScreen(
+        tester,
+        isIOS: false,
+        ble: FakeSetupBle()..denied = true,
+        () async {
+          await wait(tester);
+          expect(find.text('PhotoFrame - 1A2B'), findsOneWidget);
+        },
+      );
+    },
+  );
+
+  testWidgets('iOS can explicitly choose manual joining', (tester) async {
+    await withScreen(tester, isIOS: true, ble: FakeSetupBle(), () async {
+      await wait(tester);
+      await tester.tap(find.text('Use WiFi hotspot instead'));
+      await tester.pumpAndSettle();
+      expect(find.text("I've Connected"), findsOneWidget);
+    });
+  });
+
+  testWidgets('iOS can keep the hotspot over BLE without having joined it', (
+    tester,
+  ) async {
+    final ble = FakeSetupBle();
+    await withScreen(tester, isIOS: true, ble: ble, () async {
+      await openBle(tester);
+      await tester.tap(find.text('Hotspot'));
+      await tester.pumpAndSettle();
+      await scrollToAndTap(tester, find.text('Use Hotspot'));
+      await tester.pumpAndSettle();
+      expect(ble.commands.last, 'save:mode=hotspot&deviceName=Hall');
+      expect(
+        (await SavedDevices.load()).single.hotspotPassword,
+        FakeSetupBle.qr.password,
+      );
+      expect(find.textContaining('Your phone knows'), findsNothing);
+      await tester.tap(find.text('Show hotspot details'));
+      await tester.pumpAndSettle();
+      expect(find.text(FakeSetupBle.qr.password), findsOneWidget);
+    });
+  });
+
+  testWidgets(
+    'Android with WiFi off can provision over BLE but must join later',
+    (tester) async {
+      wifi.wifiEnabled = false;
+      wifi.sdkInt = 29;
+      await withScreen(tester, isIOS: false, ble: FakeSetupBle(), () async {
+        await openBle(tester);
+        await tester.tap(find.text('Hotspot'));
+        await tester.pumpAndSettle();
+        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('enable WiFi'), findsOneWidget);
+        expect(find.textContaining('the app joins'), findsNothing);
+        await tester.tap(find.text('Show hotspot details'));
+        await tester.pumpAndSettle();
+        expect(find.text('Save on this phone'), findsNothing);
+        expect(
+          find.textContaining('location access and location services'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('http://192.168.4.1'), findsOneWidget);
+      });
+    },
+  );
+
+  for (final dropped in [true, false]) {
+    testWidgets('BLE hotspot without location, confirmation lost = $dropped', (
+      tester,
+    ) async {
+      final ble = FakeSetupBle()..dropSave = dropped;
+      wifi.canStartScan = 5;
+      await withScreen(tester, isIOS: false, ble: ble, () async {
+        await openBle(tester);
+        await tester.tap(find.text('Hotspot'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('allow location access'), findsOneWidget);
+        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await tester.pumpAndSettle();
+        expect(ble.commands.where((e) => e.startsWith('save:')).length, 1);
+        if (dropped) {
+          expect(find.textContaining('could not be confirmed'), findsOneWidget);
+          expect(await SavedDevices.load(), isEmpty);
+        } else {
+          expect(find.textContaining('allow location access'), findsOneWidget);
+          expect(find.textContaining('the app joins'), findsNothing);
+        }
+        await tester.tap(find.text('Show hotspot details'));
+        await tester.pumpAndSettle();
+        expect(find.text(FakeSetupBle.qr.password), findsOneWidget);
+      });
+    });
   }
 
   group('Android', () {

@@ -212,6 +212,22 @@ void main() {
 
     testWidgets('a frame on WiFi switches once confirmed, then the app '
         'goes back to the device list', (tester) async {
+      // Android only: the phone saves it, to rejoin by itself
+      final saves = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('espframe/wifi'),
+        (call) async {
+          if (call.method == 'sdkInt') return 33;
+          saves.add(call);
+          return true;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('espframe/wifi'),
+          null,
+        ),
+      );
       await connectWithWake(tester, 'sta');
       await tapTile(tester, 'Hotspot');
       await tester.tap(find.text('Cancel'));
@@ -230,21 +246,6 @@ void main() {
       expect(find.text('PhotoFrame - 1A2B'), findsOneWidget);
       expect(find.text('newpassword1'), findsOneWidget);
       expect(find.byType(QrImageView), findsOneWidget);
-      // Android only: the phone saves it, to rejoin by itself
-      final saves = <MethodCall>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        const MethodChannel('espframe/wifi'),
-        (call) async {
-          saves.add(call);
-          return true;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          const MethodChannel('espframe/wifi'),
-          null,
-        ),
-      );
       await tester.tap(find.text('Save on this phone'));
       await tester.pumpAndSettle();
       expect(saves.single.arguments, {

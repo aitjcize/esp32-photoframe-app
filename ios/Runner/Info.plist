@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Find and connect to a nearby wake module when you choose to wake your photo frame.</string>
+	<string>Find nearby frames for setup and connect to wake modules when you choose to wake a frame.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -17,7 +17,7 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>This app needs access to your photo library to select images for display on the PhotoFrame.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>This app needs camera access to take photos for display on the PhotoFrame.</string>
+	<string>Scan the setup QR code on your frame or take photos to display on it.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>This app needs access to save AI-generated images to your photo library.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

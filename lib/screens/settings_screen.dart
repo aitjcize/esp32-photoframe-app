@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 
 import '../models/bluetooth_wake.dart';
 import '../models/config.dart';
@@ -17,9 +16,8 @@ import '../services/api_client.dart';
 import '../services/cron.dart';
 import '../services/hostname.dart';
 import '../services/saved_devices.dart';
-import '../services/wifi_qr.dart';
-import '../services/wifi_save.dart';
 import 'bluetooth_wake_dialog.dart';
+import 'hotspot_join_dialog.dart';
 import 'rotation_schedule_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -1221,7 +1219,7 @@ class SettingsScreen extends StatelessWidget {
       if (ssid != null && password != null && context.mounted) {
         await showDialog<void>(
           context: context,
-          builder: (_) => _HotspotJoinDialog(ssid: ssid, password: password),
+          builder: (_) => HotspotJoinDialog(ssid: ssid, password: password),
         );
       }
       if (context.mounted) {
@@ -1311,68 +1309,6 @@ class SettingsScreen extends StatelessWidget {
         ).showSnackBar(SnackBar(content: Text('Failed: $e')));
       }
     }
-  }
-}
-
-/// The hotspot the frame switched to, for joining it: its network and new
-/// password, as a QR code another phone (or this one's camera) can scan, and
-/// on Android a button that saves it on this phone
-class _HotspotJoinDialog extends StatelessWidget {
-  const _HotspotJoinDialog({required this.ssid, required this.password});
-
-  final String ssid;
-  final String password;
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text("Join the frame's hotspot"),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'The frame restarts as this WiFi network (its screen shows '
-              'the QR code too). Join it to manage the frame, at '
-              'http://192.168.4.1.',
-            ),
-            const SizedBox(height: 16),
-            Container(
-              color: Colors.white,
-              padding: const EdgeInsets.all(8),
-              // A fixed size: the dialog measures its content, which a
-              // QrImageView can't report
-              child: SizedBox.square(
-                dimension: 180,
-                child: QrImageView(data: wifiQrPayload(ssid, password)),
-              ),
-            ),
-            const SizedBox(height: 16),
-            ListTile(
-              dense: true,
-              title: const Text('Network'),
-              subtitle: SelectableText(ssid),
-            ),
-            ListTile(
-              dense: true,
-              title: const Text('Password'),
-              subtitle: SelectableText(password),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        if (defaultTargetPlatform == TargetPlatform.android)
-          TextButton(
-            onPressed: () => saveWifiNetwork(ssid, password),
-            child: const Text('Save on this phone'),
-          ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Done'),
-        ),
-      ],
-    );
   }
 }
 

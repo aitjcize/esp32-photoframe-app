@@ -449,6 +449,24 @@ void main() {
     expect(discovery.onlineChecks.last.map((d) => d.host), ['hall.local']);
   });
 
+  testWidgets('saved hotspot details can be recovered without connecting', (
+    tester,
+  ) async {
+    await SavedDevices.save([
+      const Device(
+        name: 'Booth',
+        host: kHotspotHost,
+        hotspotSsid: 'PhotoFrame - 01ABC',
+        hotspotPassword: 'hotspot-secret',
+      ),
+    ]);
+    await open(tester);
+    expect(find.text('hotspot-secret'), findsNothing);
+    await tapAndSettle(tester, find.byTooltip('Show hotspot details'));
+    expect(find.text('hotspot-secret'), findsOneWidget);
+    expect(frame.requests, isEmpty);
+  });
+
   testWidgets('+ opens setup for a new frame', (tester) async {
     // Setup scans for hotspots straight away; the phone here cannot.
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(

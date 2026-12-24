@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,29 +8,31 @@ import 'package:wifi_iot/wifi_iot.dart';
 import 'package:wifi_scan/wifi_scan.dart';
 
 import '../models/device.dart';
+import '../services/bluetooth_setup.dart';
 import '../services/hotspot_wifi.dart';
 import '../services/saved_devices.dart';
 import '../services/wifi_save.dart';
 import '../services/wifi_binding.dart';
 import '../services/wifi_qr.dart';
+import 'hotspot_join_dialog.dart';
 import 'wifi_qr_scan_screen.dart';
 
 /// WiFi provisioning flow for new ESP32 PhotoFrame devices.
 ///
-/// Android: Scan for hotspots → scan the frame's QR for the hotspot password
-///   → connect → configure
-/// iOS: Ask user to join from the frame's QR with the Camera app → detect
-///   connection → configure
+/// Prefer Bluetooth for a matching setup QR. Hotspot setup remains
+/// available via Android WiFi scanning and iOS manual joining.
 class ProvisioningScreen extends StatefulWidget {
   const ProvisioningScreen({
     super.key,
     @visibleForTesting this.isIOS,
+    @visibleForTesting this.bluetooth = BluetoothSetup.new,
     @visibleForTesting this.wifiBinding,
   });
 
   /// Runs the iOS (true) or Android (false) flow regardless of the platform
   /// the test runs on. Null follows the platform.
   final bool? isIOS;
+  final BluetoothSetup Function()? bluetooth;
 
   /// The app's WiFi binding, shared with the device list's discovery
   final WifiBinding? wifiBinding;
@@ -54,14 +57,15 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   String _statusMessage = '';
   String? _errorMessage;
 
-  // Step 1: Hotspot scan results (Android only)
-  List<WiFiAccessPoint> _hotspots = [];
+  List<SetupFrame> _frames = [];
+  BluetoothSetup? _bluetooth;
+  bool _viaBle = false;
+  bool _canJoin = true;
 
   // Step 3: WiFi networks from device, or the frame's own hotspot instead
   // (esp32-photoframe #90)
   bool _hotspotMode = false;
-  // The frame's hotspot as its QR named it (Android), saved on the phone when
-  // the frame keeps it
+  // The setup QR names the hotspot on Android and during Bluetooth setup.
   String? _hotspotSsid;
   String? _hotspotPassword;
   List<dynamic> _wifiNetworks = [];
@@ -98,6 +102,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_bluetooth?.close());
     _wifiBinding.release(this);
     // The setup connection, so the phone returns to its saved networks
     if (!_isIOS && _joinedFrame) leaveFrameNetwork(_joinedSsid);
@@ -119,12 +124,105 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     }
   }
 
-  void _startProvisioning() {
-    if (_isIOS) {
-      _startIOSFlow();
-    } else {
-      _startAndroidScan();
+  Future<void> _startProvisioning({bool wifiOnly = false}) async {
+    setState(() {
+      _step = _ProvisionStep.scanning;
+      _statusMessage = 'Scanning for PhotoFrame devices...';
+      _frames = [];
+      _viaBle = false;
+      _canJoin = true;
+      _hotspotMode = false;
+      _hotspotSsid = _hotspotPassword = _selectedSsid = null;
+      _passwordController.clear();
+    });
+    if (_bluetooth != null) await _bluetooth!.close();
+    if (!mounted) return;
+    _bluetooth = null;
+    final found = <SetupFrame>[];
+    if (!wifiOnly && widget.bluetooth != null) {
+      final bluetooth = _bluetooth = widget.bluetooth!();
+      try {
+        found.addAll(await bluetooth.scan());
+      } catch (_) {
+        // Bluetooth may be disabled or the user may prefer WiFi only.
+      }
+      if (!mounted) return;
     }
+    if (_isIOS && found.isEmpty) {
+      _startIOSFlow();
+      return;
+    }
+    // Request permissions sequentially. Either radio is enough for setup.
+    if (!_isIOS) {
+      try {
+        final scanner = WiFiScan.instance;
+        if (await scanner.canStartScan() != CanStartScan.yes) {
+          throw StateError('WiFi scan unavailable');
+        }
+        if (!mounted) return;
+        await scanner.startScan();
+        await Future.delayed(const Duration(seconds: 3));
+        if (!mounted) return;
+        for (final ap in await scanner.getScannedResults()) {
+          if (ap.ssid.startsWith('PhotoFrame - ')) {
+            found.add(SetupFrame(ap.ssid, ap.level));
+          }
+        }
+      } catch (_) {
+        _canJoin = false;
+        if (mounted && found.isEmpty) {
+          setState(() {
+            _step = _ProvisionStep.error;
+            _errorMessage =
+                'Cannot start WiFi scan. Please enable WiFi and location services.';
+          });
+          return;
+        }
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _frames = SetupFrame.merge(found);
+      if (_frames.isEmpty) {
+        _step = _ProvisionStep.error;
+        _errorMessage =
+            'No PhotoFrame setup hotspots or Bluetooth devices found.\n\n'
+            'Make sure your PhotoFrame is in setup mode '
+            '(not yet configured or factory reset).';
+      } else {
+        _statusMessage = 'Found ${_frames.length} device(s)';
+      }
+    });
+  }
+
+  Widget _wifiInstead() => TextButton.icon(
+    onPressed: () => _startProvisioning(wifiOnly: true),
+    icon: const Icon(Icons.wifi),
+    label: const Text('Use WiFi hotspot instead'),
+  );
+
+  Widget _hotspotDetails() => TextButton.icon(
+    icon: const Icon(Icons.qr_code),
+    label: const Text('Show hotspot details'),
+    onPressed: () => showDialog<void>(
+      context: context,
+      builder: (_) =>
+          HotspotJoinDialog(ssid: _hotspotSsid!, password: _hotspotPassword!),
+    ),
+  );
+
+  static const _joinHelp =
+      'To open this hotspot in ESP Frame, enable WiFi and location services and allow location access for ESP Frame.';
+
+  void _bleError() {
+    unawaited(_bluetooth?.close());
+    if (!mounted) return;
+    setState(() {
+      _step = _ProvisionStep.error;
+      _errorMessage = _hotspotMode
+          ? 'Bluetooth setup could not be confirmed. If the frame restarted, use the hotspot details below to join it before retrying.'
+          : 'Bluetooth setup could not be confirmed. Check the frame before retrying or use its WiFi hotspot.';
+    });
   }
 
   // === iOS Flow ===
@@ -179,85 +277,43 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     }
   }
 
-  // === Android Flow ===
-
-  Future<void> _startAndroidScan() async {
-    setState(() {
-      _step = _ProvisionStep.scanning;
-      _statusMessage = 'Scanning for PhotoFrame devices...';
-      _hotspots = [];
-    });
-
-    final scanner = WiFiScan.instance;
-    final canScan = await scanner.canStartScan();
-    if (canScan != CanStartScan.yes) {
+  // Only the on-screen QR authorizes setup, never an advertised name.
+  Future<void> _connect(SetupFrame hotspot) async {
+    String? password;
+    final qr = await Navigator.of(context).push<WifiQr>(
+      MaterialPageRoute(
+        builder: (_) => WifiQrScanScreen(hotspotName: hotspot.ssid),
+      ),
+    );
+    if (qr == null || !mounted) return;
+    if (qr.ssid != hotspot.ssid) {
       setState(() {
         _step = _ProvisionStep.error;
         _errorMessage =
-            'Cannot start WiFi scan. Please enable WiFi and location services.';
+            'That QR code is for "${qr.ssid}", not "${hotspot.ssid}".\n\n'
+            'Scan the QR code on the screen of the frame you picked.';
       });
       return;
     }
-
-    await scanner.startScan();
-    await Future.delayed(const Duration(seconds: 3));
-    final results = await scanner.getScannedResults();
-
-    final photoframeHotspots = results
-        .where((ap) => ap.ssid.startsWith('PhotoFrame - '))
-        .toList();
-
-    if (!mounted) return;
-
-    if (photoframeHotspots.isEmpty) {
-      setState(() {
-        _step = _ProvisionStep.error;
-        _errorMessage =
-            'No PhotoFrame setup hotspots found.\n\n'
-            'Make sure your PhotoFrame is in setup mode '
-            '(not yet configured or factory reset).';
-      });
-    } else {
-      setState(() {
-        _hotspots = photoframeHotspots;
-        _statusMessage = 'Found ${photoframeHotspots.length} device(s)';
-      });
-    }
-  }
-
-  // === Common Flow ===
-
-  // The frame's on-screen QR code says how to join its setup hotspot: with
-  // the password current firmware sets, or open on older firmware. It is
-  // always scanned, and the hotspot joined as it says -- never as the
-  // hotspot advertises itself, which a look-alike nearby controls.
-  Future<void> _connectToHotspot(WiFiAccessPoint hotspot) async {
-    String? password;
-    {
-      final qr = await Navigator.of(context).push<WifiQr>(
-        MaterialPageRoute(
-          builder: (_) => WifiQrScanScreen(hotspotName: hotspot.ssid),
-        ),
-      );
-      if (qr == null || !mounted) return;
-      if (qr.ssid != hotspot.ssid) {
-        setState(() {
-          _step = _ProvisionStep.error;
-          _errorMessage =
-              'That QR code is for "${qr.ssid}", not "${hotspot.ssid}".\n\n'
-              'Scan the QR code on the screen of the frame you picked.';
-        });
-        return;
-      }
-      if (qr.type.toLowerCase() != 'nopass') password = qr.password;
-      _hotspotSsid = hotspot.ssid;
-      _hotspotPassword = password;
-    }
+    if (qr.type.toLowerCase() != 'nopass') password = qr.password;
+    _hotspotSsid = hotspot.ssid;
+    _hotspotPassword = password;
 
     setState(() {
       _step = _ProvisionStep.connecting;
       _statusMessage = 'Connecting to ${hotspot.ssid}...';
     });
+
+    if (hotspot.bleId != null) {
+      _viaBle = true;
+      try {
+        await _bluetooth!.connect(hotspot.bleId!, qr);
+        if (mounted) await _fetchWifiNetworks();
+      } catch (_) {
+        _bleError();
+      }
+      return;
+    }
 
     try {
       final connected = await WiFiForIoTPlugin.connect(
@@ -304,7 +360,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     setState(() {
       // On iOS only the frame names its hotspot (Android's comes from the
       // QR code just scanned)
-      if (_isIOS) _hotspotSsid = null;
+      if (_isIOS && !_viaBle) _hotspotSsid = null;
       _supportsHotspot = false;
       _hotspotMode = false;
       _deviceNameController.text = 'PhotoFrame';
@@ -316,11 +372,12 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       _showAdvanced = false;
     });
     try {
-      final response = await http
-          .get(Uri.parse('http://192.168.4.1/api/provision/info'))
-          .timeout(const Duration(seconds: 3));
-      if (response.statusCode != 200 || !mounted) return;
-      final info = jsonDecode(response.body) as Map<String, dynamic>;
+      final json = await _read('info', '/api/provision/info', 3);
+      if (!mounted) return;
+      final info = jsonDecode(json) as Map<String, dynamic>;
+      if (_viaBle && info['hotspot_ssid'] != _hotspotSsid) {
+        throw const FormatException('Wrong frame');
+      }
       setState(() {
         final name = info['device_name'] as String? ?? '';
         if (name.isNotEmpty) _deviceNameController.text = name;
@@ -347,8 +404,20 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
             _ipMode == 'static' || _dnsServerController.text.isNotEmpty;
       });
     } catch (_) {
-      // Not essential: the form keeps its defaults
+      if (_viaBle) rethrow;
+      // Older HTTP firmware may lack this endpoint.
     }
+  }
+
+  Future<String> _read(String command, String path, int seconds) async {
+    if (_viaBle) return _bluetooth!.request(command);
+    final response = await http
+        .get(Uri.parse('http://$kHotspotHost$path'))
+        .timeout(Duration(seconds: seconds));
+    if (response.statusCode != 200) {
+      throw Exception('HTTP ${response.statusCode}');
+    }
+    return response.body;
   }
 
   Future<void> _fetchWifiNetworks() async {
@@ -356,32 +425,28 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       _step = _ProvisionStep.connecting;
       _statusMessage = 'Scanning WiFi networks...';
     });
-    if (await _addIfHotspotFrame()) return;
-    await _loadCurrentSettings();
-
     try {
-      final response = await http
-          .get(Uri.parse('http://192.168.4.1/api/wifi/scan'))
-          .timeout(const Duration(seconds: 10));
+      if (!_viaBle && await _addIfHotspotFrame()) return;
+      if (!mounted) return;
+      await _loadCurrentSettings();
+      if (!mounted) return;
+      final networks =
+          jsonDecode(await _read('scan', '/api/wifi/scan', 10))
+              as List<dynamic>;
+      networks.sort(
+        (a, b) =>
+            (b['rssi'] as int? ?? -100).compareTo(a['rssi'] as int? ?? -100),
+      );
 
-      if (response.statusCode == 200) {
-        final networks = jsonDecode(response.body) as List<dynamic>;
-        networks.sort(
-          (a, b) =>
-              (b['rssi'] as int? ?? -100).compareTo(a['rssi'] as int? ?? -100),
-        );
-
-        if (mounted) {
-          setState(() {
-            _wifiNetworks = networks;
-            _step = _ProvisionStep.configuring;
-            _statusMessage = 'Select your WiFi network';
-          });
-        }
-      } else {
-        throw Exception('HTTP ${response.statusCode}');
+      if (mounted) {
+        setState(() {
+          _wifiNetworks = networks;
+          _step = _ProvisionStep.configuring;
+          _statusMessage = 'Select your WiFi network';
+        });
       }
     } catch (e) {
+      if (_viaBle) return _bleError();
       if (mounted) {
         setState(() {
           _step = _ProvisionStep.error;
@@ -442,6 +507,32 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     return true;
   }
 
+  Future<bool> _save(Map<String, String> fields) async {
+    if (_viaBle) {
+      try {
+        return await _bluetooth!.request(
+              'save:${Uri(queryParameters: fields).query}',
+            ) ==
+            'ok';
+      } finally {
+        await _bluetooth!.close();
+      }
+    }
+    final response = await http
+        .post(
+          Uri.parse('http://$kHotspotHost/save'),
+          headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+          body: fields,
+        )
+        .timeout(const Duration(seconds: 20));
+    if (fields['mode'] == 'hotspot' && response.statusCode != 200) {
+      throw Exception('the frame answered ${response.statusCode}');
+    }
+    return response.statusCode == 200 &&
+        (fields['mode'] == 'hotspot' ||
+            response.body.toLowerCase().contains('success'));
+  }
+
   Future<void> _submitCredentials() async {
     if (_selectedSsid == null || _selectedSsid!.isEmpty) return;
 
@@ -451,38 +542,31 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     });
 
     try {
-      final response = await http
-          .post(
-            Uri.parse('http://192.168.4.1/save'),
-            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-            body: {
-              'ssid': _selectedSsid!,
-              'password': _passwordController.text,
-              // Blank keeps the frame's current name (older firmware falls
-              // back to "PhotoFrame")
-              'deviceName': _deviceNameController.text.trim(),
-              // Advanced network settings (#43); the firmware falls back to
-              // DHCP unless ipMode is exactly "static". Older firmware
-              // ignores the extra fields.
-              'ipMode': _ipMode,
-              if (_ipMode == 'static') ...{
-                'staticIp': _staticIpController.text.trim(),
-                'staticNetmask': _staticNetmaskController.text.trim(),
-                'staticGateway': _staticGatewayController.text.trim(),
-              },
-              'dnsServer': _dnsServerController.text.trim(),
-            },
-          )
-          .timeout(const Duration(seconds: 20));
+      final saved = await _save({
+        'ssid': _selectedSsid!,
+        'password': _passwordController.text,
+        // Blank keeps the frame's current name (older firmware falls
+        // back to "PhotoFrame")
+        'deviceName': _deviceNameController.text.trim(),
+        // Advanced network settings (#43); the firmware falls back to
+        // DHCP unless ipMode is exactly "static". Older firmware
+        // ignores the extra fields.
+        'ipMode': _ipMode,
+        if (_ipMode == 'static') ...{
+          'staticIp': _staticIpController.text.trim(),
+          'staticNetmask': _staticNetmaskController.text.trim(),
+          'staticGateway': _staticGatewayController.text.trim(),
+        },
+        'dnsServer': _dnsServerController.text.trim(),
+      });
 
-      if (!_isIOS) {
+      if (!_isIOS && !_viaBle) {
         await _wifiBinding.release(this);
       }
 
       if (!mounted) return;
 
-      if (response.statusCode == 200 &&
-          response.body.toLowerCase().contains('success')) {
+      if (saved) {
         setState(() {
           _step = _ProvisionStep.done;
           _statusMessage =
@@ -499,6 +583,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
         });
       }
     } catch (e) {
+      if (_viaBle) return _bleError();
       if (!_isIOS) {
         await _wifiBinding.release(this);
       }
@@ -524,19 +609,22 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       _statusMessage = 'Configuring device...';
     });
     try {
-      final response = await http
-          .post(
-            Uri.parse('http://$kHotspotHost/save'),
-            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-            body: {'mode': 'hotspot', 'deviceName': name},
-          )
-          .timeout(const Duration(seconds: 20));
-      if (!_isIOS) {
-        await _wifiBinding.release(this);
+      if (_viaBle && !_isIOS) {
+        try {
+          _canJoin =
+              await WiFiForIoTPlugin.isEnabled() &&
+              await WiFiScan.instance.canGetScannedResults(
+                    askPermissions: false,
+                  ) ==
+                  CanGetScannedResults.yes;
+        } catch (_) {
+          _canJoin = false;
+        }
+        if (!mounted) return;
       }
-      if (response.statusCode != 200) {
-        throw Exception('the frame answered ${response.statusCode}');
-      }
+      final accepted = await _save({'mode': 'hotspot', 'deviceName': name});
+      if (!_isIOS && !_viaBle) await _wifiBinding.release(this);
+      if (!accepted) throw Exception('the frame rejected setup');
       // With its hotspot, which the app joins to reach it
       await SavedDevices.addDevice(
         Device(
@@ -554,10 +642,17 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
         await leaveFrameNetwork(_joinedSsid);
       }
       final ssid = _hotspotSsid;
-      final saved =
-          _isIOS ||
-          (ssid != null && await saveWifiNetwork(ssid, _hotspotPassword));
+      final saved = _isIOS
+          ? !_viaBle
+          : (ssid != null && await saveWifiNetwork(ssid, _hotspotPassword));
       final password = _hotspotPassword ?? '';
+      final instructions = !_canJoin
+          ? _joinHelp
+          : !_isIOS
+          ? 'Open the frame from your device list and the app joins its hotspot.'
+          : _viaBle
+          ? 'Join its hotspot in WiFi settings before opening it from your device list.'
+          : 'Your phone knows its hotspot: join it from your WiFi settings, then open the frame from your device list.';
       if (!mounted) return;
       setState(() {
         _step = _ProvisionStep.done;
@@ -565,10 +660,11 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
             'Hotspot mode set!\n\n'
             'The frame restarts and keeps its hotspot, which it starts '
             'whenever its button wakes it. '
-            '${_isIOS ? 'Your phone knows its hotspot: join it from your WiFi settings, then open the frame from your device list.' : 'Open the frame from your device list and the app joins its hotspot.'}'
-            '${saved ? '' : '\n\nTo join it outside the app: "$ssid", password "$password".'}';
+            '$instructions'
+            '${saved || _viaBle ? '' : '\n\nTo join it outside the app: "$ssid", password "$password".'}';
       });
     } catch (e) {
+      if (_viaBle) return _bleError();
       if (!_isIOS) {
         await _wifiBinding.release(this);
       }
@@ -591,7 +687,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   Widget _buildBody() {
     switch (_step) {
       case _ProvisionStep.scanning:
-        return _hotspots.isEmpty
+        return _frames.isEmpty
             ? Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -614,19 +710,25 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                   const SizedBox(height: 8),
                   Expanded(
                     child: ListView.builder(
-                      itemCount: _hotspots.length,
+                      itemCount: _frames.length,
                       itemBuilder: (context, index) {
-                        final ap = _hotspots[index];
+                        final ap = _frames[index];
                         return ListTile(
                           leading: const Icon(Icons.image),
                           title: Text(ap.ssid),
-                          subtitle: Text('Signal: ${ap.level} dBm'),
+                          subtitle: Text(
+                            ap.bleId != null
+                                ? 'Bluetooth setup'
+                                : 'Signal: ${ap.signal} dBm',
+                          ),
                           trailing: const Icon(Icons.chevron_right),
-                          onTap: () => _connectToHotspot(ap),
+                          onTap: () => _connect(ap),
                         );
                       },
                     ),
                   ),
+                  if (_frames.any((frame) => frame.bleId != null))
+                    _wifiInstead(),
                 ],
               );
 
@@ -693,6 +795,10 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
               const SizedBox(height: 16),
             ],
             if (_hotspotMode) ...[
+              if (!_canJoin) ...[
+                const Text(_joinHelp),
+                const SizedBox(height: 16),
+              ],
               const Text(
                 'The frame joins no WiFi network and keeps its own hotspot. '
                 'Wake it with its button and join the hotspot to manage it. '
@@ -873,51 +979,58 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
 
       case _ProvisionStep.done:
         return Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.check_circle,
-                size: 64,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              const SizedBox(height: 16),
-              Text(_statusMessage, textAlign: TextAlign.center),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Done'),
-              ),
-            ],
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.check_circle,
+                  size: 64,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(height: 16),
+                Text(_statusMessage, textAlign: TextAlign.center),
+                if (_viaBle && _hotspotMode) _hotspotDetails(),
+                const SizedBox(height: 24),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Done'),
+                ),
+              ],
+            ),
           ),
         );
 
       case _ProvisionStep.error:
         return Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.error_outline,
-                size: 64,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                _errorMessage ?? 'Unknown error',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: _startProvisioning,
-                child: const Text('Retry'),
-              ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-            ],
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  size: 64,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  _errorMessage ?? 'Unknown error',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                FilledButton(
+                  onPressed: _startProvisioning,
+                  child: const Text('Retry'),
+                ),
+                if (_viaBle && _hotspotMode) _hotspotDetails(),
+                if (_viaBle) _wifiInstead(),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+              ],
+            ),
           ),
         );
     }

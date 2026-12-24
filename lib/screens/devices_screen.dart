@@ -13,6 +13,7 @@ import '../services/device_discovery.dart';
 import '../services/saved_devices.dart';
 import '../services/wifi_qr.dart';
 import 'bluetooth_wake_dialog.dart';
+import 'hotspot_join_dialog.dart';
 import 'provisioning_screen.dart';
 import 'wifi_qr_scan_screen.dart';
 
@@ -423,6 +424,18 @@ class _DevicesScreenState extends State<DevicesScreen> {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (device.canJoinHotspot)
+                        IconButton(
+                          icon: const Icon(Icons.qr_code),
+                          tooltip: 'Show hotspot details',
+                          onPressed: () => showDialog<void>(
+                            context: context,
+                            builder: (_) => HotspotJoinDialog(
+                              ssid: device.hotspotSsid,
+                              password: device.hotspotPassword,
+                            ),
+                          ),
+                        ),
                       if (_targets[device] case final target?)
                         IconButton(
                           icon: const Icon(Icons.bluetooth),

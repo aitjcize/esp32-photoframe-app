@@ -13,6 +13,19 @@ Companion app for the [esp32-photoframe](https://github.com/aitjcize/esp32-photo
 - **Device settings** -- WiFi, orientation, auto-rotate, sleep schedule, OTA updates with Stable and Dev channels on supported frames
 - **WiFi provisioning** -- set up new devices directly from the app
 
+## Set up a frame
+
+Tap **+** in Devices and allow Bluetooth access. Pick your frame and scan
+its **Scan to connect WiFi** code inside ESP Frame. On supported firmware
+the app uses Bluetooth during setup, so the phone can stay on its network.
+A frame found by both scans appears once. Choose your home WiFi or keep
+the frame in standalone hotspot mode.
+
+For older frames or phones without Bluetooth access, use the setup
+hotspot. Android lists nearby hotspots. On iOS, scan the code with Camera,
+join the network and return to ESP Frame. **Use WiFi hotspot instead**
+also lets you switch manually if Bluetooth fails.
+
 ## Wake a sleeping frame over Bluetooth
 
 The phone can wake the frame over Bluetooth while WiFi is off. Keep the

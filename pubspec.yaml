@@ -51,6 +51,7 @@ dependencies:
   flutter_zxing: ^4.1.0
   qr_flutter: ^4.1.0
   universal_ble: ^3.5.1
+  cryptography: ^2.9.0
 
 dev_dependencies:
   flutter_test:

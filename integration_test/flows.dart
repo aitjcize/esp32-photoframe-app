@@ -296,7 +296,9 @@ void appFlows({required bool onDevice}) {
     );
     await http.runWithClient(() async {
       await tester.pumpWidget(
-        const MaterialApp(home: ProvisioningScreen(isIOS: true)),
+        const MaterialApp(
+          home: ProvisioningScreen(isIOS: true, bluetooth: null),
+        ),
       );
       await tapThen(tester, find.text("I've Connected"), find.text('HomeNet'));
       await tapThen(tester, find.text('HomeNet'), find.text('WiFi Password'));
