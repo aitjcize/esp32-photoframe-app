@@ -64,26 +64,30 @@ class _DevicesScreenState extends State<DevicesScreen> {
     }
   }
 
-  Future<void> _wake(Device device, WakeTarget target) async {
-    final id = await showDialog<String>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => BluetoothWakeDialog(device: device, target: target),
-    );
-    if (id == null || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          target.mode == WakeMode.link
-              ? 'Connected and disconnected. Give the frame a moment, then tap it to connect.'
-              : 'Wake pulse sent. Give the frame a moment, then tap it to connect.',
+  /// Opens a saved frame, waking it first if it sleeps and has a radio.
+  Future<void> _open(Device device) async {
+    final target = _targets[device];
+    if (target != null) {
+      final awake = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => BluetoothWakeDialog(
+          device: device,
+          target: target,
+          isReachable: () => _discovery.isReachable(device),
+          onWoken: (id) async {
+            // The configured address needs no remembering
+            // The saved one, which an earlier pick in this dialog replaced
+            final saved = _targets[device] ?? target;
+            if (id == saved.localId || id == saved.mac) return;
+            await SavedDevices.rememberModule(device, saved, id);
+            if (mounted) await _loadSavedDevices();
+          },
         ),
-      ),
-    );
-    if (id != target.localId) {
-      await SavedDevices.rememberModule(device, target, id);
-      if (mounted) await _loadSavedDevices();
+      );
+      if (awake != true || !mounted) return;
     }
+    await _connectToDevice(device);
   }
 
   Future<void> _startScan() async {
@@ -320,7 +324,14 @@ class _DevicesScreenState extends State<DevicesScreen> {
     if (host.isEmpty) return;
     // Reuse the password already saved for this host, so reaching a known
     // frame by typing its address does not mean typing its password too.
-    final saved = _savedDevices.indexWhere((d) => d.host == host);
+    // Not so for the address all hotspot frames share.
+    final saved = host == kHotspotHost
+        ? -1
+        : _savedDevices.indexWhere((d) => d.host == host);
+    if (saved >= 0 && _targets.containsKey(_savedDevices[saved])) {
+      _open(_savedDevices[saved]);
+      return;
+    }
     _connectToDevice(
       Device(
         name: host,
@@ -410,17 +421,38 @@ class _DevicesScreenState extends State<DevicesScreen> {
               ...List.generate(_savedDevices.length, (index) {
                 final device = _savedDevices[index];
                 final isOnline = _onlineHosts.contains(device.onlineKey);
+                final canWake = _targets.containsKey(device);
+                final address = device.hotspotSsid.isEmpty
+                    ? device.host
+                    : device.hotspotSsid;
+                final primary = Theme.of(context).colorScheme.primary;
                 return ListTile(
                   leading: Icon(
-                    isOnline ? Icons.wifi : Icons.wifi_off,
-                    color: isOnline ? Colors.green : null,
+                    isOnline
+                        ? Icons.wifi
+                        : canWake
+                        ? Icons.bluetooth
+                        : Icons.wifi_off,
+                    color: isOnline
+                        ? Colors.green
+                        : canWake
+                        ? primary
+                        : null,
                   ),
                   title: Text(device.name),
-                  subtitle: Text(
-                    device.hotspotSsid.isEmpty
-                        ? device.host
-                        : device.hotspotSsid,
-                  ),
+                  subtitle: canWake && !isOnline
+                      ? Text.rich(
+                          TextSpan(
+                            text: '$address\n',
+                            children: [
+                              TextSpan(
+                                text: 'Asleep · Tap to wake',
+                                style: TextStyle(color: primary),
+                              ),
+                            ],
+                          ),
+                        )
+                      : Text(address),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -436,11 +468,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
                             ),
                           ),
                         ),
-                      if (_targets[device] case final target?)
-                        IconButton(
-                          icon: const Icon(Icons.bluetooth),
-                          tooltip: 'Wake via Bluetooth',
-                          onPressed: () => _wake(device, target),
+                      if (canWake && isOnline)
+                        const Tooltip(
+                          message: 'Can be woken over Bluetooth',
+                          child: Icon(Icons.bluetooth, size: 18),
                         ),
                       IconButton(
                         icon: const Icon(Icons.close, size: 18),
@@ -449,7 +480,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                       ),
                     ],
                   ),
-                  onTap: () => _connectToDevice(device),
+                  onTap: () => _open(device),
                 );
               }),
               const Divider(),

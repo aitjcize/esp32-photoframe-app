@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/album.dart';
+import '../models/bluetooth_wake.dart';
 import '../models/config.dart';
 import '../models/device.dart';
 import '../models/wifi_network.dart';
@@ -78,7 +79,25 @@ class HotspotJoinFailedException implements Exception {
   String toString() => 'Could not join "$ssid"';
 }
 
-typedef _ConfigRead = ({int revision, DeviceConfig config, String frameId});
+/// Wakes [target], the radio of [device], and waits until the frame answers.
+/// False when the user gave up.
+typedef WakePrompt =
+    Future<bool> Function({
+      required Device device,
+      required WakeTarget target,
+      required Future<bool?> Function() isReachable,
+      required Future<void> Function(String id) onWoken,
+    });
+
+typedef _IdentityRead = ({int revision, SystemInfo info});
+
+typedef _ConfigRead = ({
+  int revision,
+  DeviceConfig config,
+
+  /// Read along with it when the frame can have a wake radio
+  _IdentityRead? identity,
+});
 
 class DeviceProvider extends ChangeNotifier {
   DeviceProvider({
@@ -123,9 +142,175 @@ class DeviceProvider extends ChangeNotifier {
   DeviceConfig? _config;
   int _configRevision = 0;
   int _lastAppliedRevision = 0;
+  int _identityRevision = 0;
+  int _lastIdentityRevision = 0;
 
-  Future<SystemInfo> _readIdentity(ApiClient client, Device device) async {
-    final info = await client.getSystemInfo();
+  /// Shows the wake over whatever screen needs the frame. Without one, no
+  /// request wakes it.
+  WakePrompt? wakePrompt;
+  WakeTarget? _wakeTarget;
+
+  bool get _canWake => wakePrompt != null && _wakeTarget != null;
+
+  /// Out of reach, but the next thing the user does with it wakes it. Not
+  /// while the periodic requests are stopped, for a password or because the
+  /// phone is on another frame's hotspot.
+  bool get asleep =>
+      _deviceOffline && _canWake && (_keepAliveTimer ?? _retryTimer) != null;
+
+  Future<void> _loadWakeTarget() async {
+    final prefs = await SharedPreferences.getInstance();
+    final device = _device;
+    _wakeTarget = device == null
+        ? null
+        : SavedDevices.wakeTarget(prefs, device);
+  }
+
+  ApiClient _wakingClient(String baseUrl, String password) {
+    final client = _newApiClient(baseUrl: baseUrl, password: password);
+    // Shared by this client's requests, not by those to the next frame
+    Future<void>? waking;
+    return client
+      ..canWake = (() => _canWake && _isCurrent(client))
+      ..wake = () =>
+          waking ??= _wakeFrame(client).whenComplete(() => waking = null);
+  }
+
+  Future<void> _wakeFrame(ApiClient client) async {
+    final device = _device, target = _wakeTarget, prompt = wakePrompt;
+    if (device == null || target == null || prompt == null) {
+      throw const FrameAsleepException();
+    }
+    final lastBaseUrl = client.baseUrl;
+    var wokenBaseUrl = lastBaseUrl;
+    final woken = await prompt(
+      device: device,
+      target: target,
+      isReachable: () => _isReachable(
+        client,
+        device,
+        onAnswer: (baseUrl) => wokenBaseUrl = baseUrl,
+      ),
+      onWoken: (id) async {
+        final saved = _wakeTarget;
+        if (saved == null || id == saved.localId || id == saved.mac) return;
+        await SavedDevices.rememberModule(device, saved, id);
+        await _loadWakeTarget();
+      },
+    );
+    // Another frame may be opened during any wait: leave its hotspot alone
+    void checkCurrent() {
+      if (!_isCurrent(client)) throw const FrameAsleepException();
+    }
+
+    if (!woken) throw const FrameAsleepException();
+    checkCurrent();
+    if (wokenBaseUrl != lastBaseUrl) {
+      client.baseUrl = _apiBaseUrl = wokenBaseUrl;
+    }
+    if (device.isHotspot && !await _answers(client.baseUrl)) {
+      checkCurrent();
+      await _leaveHotspot();
+      checkCurrent();
+      await _reachHotspot(device);
+      checkCurrent();
+      if (_hotspotJoinFailed) {
+        throw const FrameAsleepException(
+          "The frame is awake, but the app could not join its hotspot.",
+        );
+      }
+    }
+    client.unverified = true;
+    try {
+      if (!await _checkWoken(client, device, target.frameId)) {
+        throw const FrameAsleepException(
+          'Another frame answered. Open the frame again from Devices.',
+        );
+      }
+    } catch (_) {
+      // Nothing, the background included, goes to an address not told apart
+      if (_isCurrent(client)) client.baseUrl = _apiBaseUrl = lastBaseUrl;
+      rethrow;
+    }
+    client.unverified = false;
+    checkCurrent();
+    _keepAliveFailures = 0;
+    if (_deviceOffline && !_needsPassword) {
+      _deviceOffline = false;
+      notifyListeners();
+    }
+  }
+
+  /// The address may be another frame's by now, and the request must not go to
+  /// any but [frameId]. Whether that one answers; throws if nothing can tell.
+  Future<bool> _checkWoken(
+    ApiClient client,
+    Device device,
+    String frameId,
+  ) async {
+    try {
+      final (revision: _, :info) = await _readIdentity(
+        client,
+        device,
+        timeout: _firstRequestTimeout,
+      );
+      return info.deviceId == frameId;
+    } on WrongHotspotFrameException catch (e) {
+      throw FrameAsleepException('$e');
+    } on ApiException {
+      rethrow; // A refused password is handled as for any request
+    } catch (_) {
+      throw const FrameAsleepException(
+        'The frame is awake but not answering yet. Nothing was sent. Try again '
+        'in a moment.',
+      );
+    }
+  }
+
+  /// Whether the frame answers now, or null when this phone can't tell. It may
+  /// have a new address, which [onAnswer] gets: a cancelled wake keeps the old.
+  Future<bool?> _isReachable(
+    ApiClient client,
+    Device device, {
+    required void Function(String baseUrl) onAnswer,
+  }) async {
+    if (device.isHotspot) {
+      final visible = await _hotspotWifi.visibleSsids();
+      if (visible != null && device.hotspotSsid.isNotEmpty) {
+        return visible.contains(device.hotspotSsid);
+      }
+      return await _answers(client.baseUrl) ? true : null;
+    }
+    final last = client.baseUrl;
+    final baseUrl = await _resolve(
+      device,
+      fallback: last,
+    ).timeout(const Duration(seconds: 3), onTimeout: () => last);
+    if (!await _answers(baseUrl)) return false;
+    onAnswer(baseUrl);
+    return true;
+  }
+
+  // Without the password: a wrong one would count towards the lockout
+  Future<bool> _answers(String baseUrl) async {
+    final probe = _newApiClient(baseUrl: baseUrl, password: '');
+    try {
+      return await probe.isUp().timeout(const Duration(seconds: 3));
+    } catch (_) {
+      return false;
+    } finally {
+      probe.dispose();
+    }
+  }
+
+  Future<_IdentityRead> _readIdentity(
+    ApiClient client,
+    Device device, {
+    bool wake = false,
+    Duration? timeout,
+  }) async {
+    final revision = ++_identityRevision;
+    final info = await client.getSystemInfo(wake: wake, timeout: timeout);
     // Every hotspot frame uses the same IP. The phone can switch at any time.
     final reached = hotspotSsidFor(info.deviceId);
     if (device.isHotspot &&
@@ -134,66 +319,83 @@ class DeviceProvider extends ChangeNotifier {
         reached != device.hotspotSsid) {
       throw WrongHotspotFrameException(reached, device.hotspotSsid);
     }
-    return info;
+    return (revision: revision, info: info);
   }
 
-  Future<void> _acceptIdentity(SystemInfo info) async {
+  /// Also saves how to wake the frame: system info is what tells it.
+  Future<void> _acceptIdentity(_IdentityRead reply) async {
     final device = _device;
-    if (device == null) return;
+    // An older reply can't bring back a module replaced since
+    if (device == null || reply.revision <= _lastIdentityRevision) return;
+    _lastIdentityRevision = reply.revision;
+    final info = reply.info;
     if (_systemInfo != null && _systemInfo!.deviceId != info.deviceId) {
       _lastAppliedRevision = ++_configRevision;
       _config = null;
     }
     _systemInfo = info;
-    if (info.deviceId.isNotEmpty) {
+    try {
       await SavedDevices.checkWakeIdentity(device, info.deviceId);
+      await SavedDevices.cacheWakeRadio(
+        device,
+        info.deviceId,
+        info.deviceId.isEmpty ? null : info.wakeRadio,
+      );
+      await _loadWakeTarget();
+    } catch (e) {
+      debugPrint('Could not save how to wake the frame: $e');
     }
   }
 
-  Future<String> _verifyWakeIdentity(ApiClient client, Device device) async {
+  Future<_IdentityRead> _verifyWakeIdentity(
+    ApiClient client,
+    Device device, {
+    bool wake = false,
+    Duration? timeout,
+  }) async {
     final known = _systemInfo?.deviceId ?? '';
-    final actual = (await _readIdentity(client, device)).deviceId;
+    final reply = await _readIdentity(
+      client,
+      device,
+      wake: wake,
+      timeout: timeout,
+    );
+    final actual = reply.info.deviceId;
     if (_isCurrent(client) && known.isNotEmpty && actual != known) {
       await SavedDevices.checkWakeIdentity(device, actual);
       throw StateError(
         'Frame identity changed. Reconnect before configuring wake.',
       );
     }
-    return actual;
+    return reply;
   }
 
-  Future<_ConfigRead> _readConfig(ApiClient client) async {
+  Future<_ConfigRead> _readConfig(ApiClient client, {bool wake = false}) async {
     final revision = ++_configRevision;
-    final config = await client.getConfig();
+    final config = await client.getConfig(wake: wake);
     final device = _device;
-    var frameId = _systemInfo?.deviceId ?? '';
+    _IdentityRead? identity;
     if (_isCurrent(client) &&
         device != null &&
         (config.bluetoothWake != null ||
             _config?.bluetoothWake != null ||
             (device.isHotspot && device.hotspotSsid.isNotEmpty) ||
-            await SavedDevices.hasWakeAssociation(device, frameId))) {
-      frameId = await _verifyWakeIdentity(client, device);
+            await SavedDevices.hasWakeAssociation(
+              device,
+              _systemInfo?.deviceId ?? '',
+            ))) {
+      identity = await _verifyWakeIdentity(client, device);
     }
-    return (revision: revision, config: config, frameId: frameId);
+    return (revision: revision, config: config, identity: identity);
   }
 
   Future<void> _acceptConfig(_ConfigRead reply) async {
     // An older GET cannot undo a PATCH or a later successful config read.
-    if (reply.revision <= _lastAppliedRevision) return;
-    _lastAppliedRevision = reply.revision;
-    _config = reply.config;
-    final device = _device;
-    if (device == null) return;
-    try {
-      await SavedDevices.cacheWakeConfig(
-        device,
-        reply.frameId,
-        reply.config.bluetoothWake,
-      );
-    } catch (e) {
-      debugPrint('Could not cache wake module: $e');
+    if (reply.revision > _lastAppliedRevision) {
+      _lastAppliedRevision = reply.revision;
+      _config = reply.config;
     }
+    if (reply.identity case final identity?) await _acceptIdentity(identity);
   }
 
   List<Album> _albums = [];
@@ -297,46 +499,23 @@ class DeviceProvider extends ChangeNotifier {
   Future<SystemInfo> connectToDevice(Device device) async {
     _stopKeepAlive();
     _apiClient?.dispose();
+    // A late reply from the previous frame must not be taken for this one's
+    _apiClient = null;
     // Settings shown for the previous frame say nothing about this one, and
     // would offer it options its firmware may not have.
     if (_device != device) _config = null;
     _device = device;
+    _wakeTarget = null;
     _systemInfo = null;
     _clockSet = false;
-    await _joinHotspot(device);
+    await _reachHotspot(device);
     // Its saved password would go to another frame the phone may be on
     if (_hotspotJoinFailed && device.hotspotSsid.isNotEmpty) {
       notifyListeners();
       throw HotspotJoinFailedException(device.hotspotSsid);
     }
-    await _setWifiBinding(device.isHotspot);
-    // Just joined: its address (so the binding) may come a moment later
-    if (_joinedHotspot != null) await _wifiBinding.waitUntilBound();
-
-    // Resolve .local hostname to IP for API requests. IPv4 only: the
-    // firmware also publishes an IPv6 link-local AAAA record, and a bare
-    // fe80:: address is unusable here (needs a scope ID, and would have to
-    // be bracketed in the URL).
-    var apiHost = device.host;
-    if (device.host.endsWith('.local')) {
-      try {
-        final addresses = await InternetAddress.lookup(
-          device.host,
-          type: InternetAddressType.IPv4,
-        );
-        if (addresses.isNotEmpty) {
-          apiHost = addresses.first.address;
-        }
-      } catch (_) {
-        // Fall back to .local hostname
-      }
-    }
-
-    _apiBaseUrl = 'http://$apiHost:${device.port}';
-    final client = _newApiClient(
-      baseUrl: _apiBaseUrl!,
-      password: device.password,
-    );
+    _apiBaseUrl = await _resolve(device);
+    final client = _wakingClient(_apiBaseUrl!, device.password);
     _apiClient = client;
     _error = null;
     _keepAliveFailures = 0;
@@ -345,13 +524,13 @@ class DeviceProvider extends ChangeNotifier {
     _clearLockout();
     notifyListeners();
 
-    return _firstRequest(
+    final answer = await _firstRequest(
       client,
       () => _readIdentity(client, device),
-      onAnswered: (info) async {
+      onAnswered: (reply) async {
         // A hotspot frame saved without its hotspot (set up from an iPhone)
         // learns it, so it is told apart from other hotspot frames from now on
-        final learned = hotspotSsidFor(info.deviceId);
+        final learned = hotspotSsidFor(reply.info.deviceId);
         final current = _device;
         if (current != null &&
             current.isHotspot &&
@@ -359,9 +538,10 @@ class DeviceProvider extends ChangeNotifier {
             learned.isNotEmpty) {
           _device = current.copyWith(hotspotSsid: learned);
         }
-        await _acceptIdentity(info);
+        await _acceptIdentity(reply);
       },
     );
+    return answer.info;
   }
 
   // ChangeNotifier doesn't have mounted, so we track disposal
@@ -400,7 +580,7 @@ class DeviceProvider extends ChangeNotifier {
   void _adoptPassword(Device device, String baseUrl, String password) {
     _device = device.copyWith(password: password);
     _apiClient?.dispose();
-    _apiClient = _newApiClient(baseUrl: baseUrl, password: password);
+    _apiClient = _wakingClient(baseUrl, password);
     _stopKeepAlive();
     _needsPassword = false;
     _deviceOffline = false;
@@ -503,9 +683,8 @@ class DeviceProvider extends ChangeNotifier {
   /// the app keeps the old password. Throws [FramePasswordException].
   Future<void> changeFramePassword(String newPassword) async {
     final device = _device;
-    final baseUrl = _apiBaseUrl;
     final client = _apiClient;
-    if (device == null || baseUrl == null || client == null) {
+    if (device == null || client == null) {
       throw const FramePasswordException('Not connected to a frame.');
     }
     // The frame keeps the password as a C string: it would keep only what
@@ -525,9 +704,11 @@ class DeviceProvider extends ChangeNotifier {
     _changingPassword = true;
     try {
       try {
-        await client
-            .updateConfig({'http_password': newPassword})
-            .timeout(_passwordRequestTimeout);
+        await client.updateConfig({
+          'http_password': newPassword,
+        }, timeout: _passwordRequestTimeout);
+      } on FrameAsleepException catch (e) {
+        throw FramePasswordException('$e The password was not changed.');
       } on ApiException catch (e) {
         // The saved password is wrong: raise the banner, as any other request
         // would, so it leads straight to entering the right one.
@@ -541,7 +722,8 @@ class DeviceProvider extends ChangeNotifier {
       } catch (_) {
         // No answer. The frame may still have applied it before the reply
         // was lost; ask it with the new password before giving up on it.
-        if (!await _frameUses(baseUrl, newPassword)) {
+        // At the client's address: a wake may have changed it.
+        if (!await _frameUses(client.baseUrl, newPassword)) {
           throw const FramePasswordException(
             'Could not reach the frame. The app still uses the old password. '
             'If the frame applied the change anyway and starts asking for a '
@@ -723,6 +905,11 @@ class DeviceProvider extends ChangeNotifier {
       await _leaveHotspot();
       if (ssid != null &&
           await _hotspotWifi.join(ssid, device.hotspotPassword)) {
+        if (_device != device) {
+          // Another frame was opened while the phone was joining
+          await _hotspotWifi.leave(ssid);
+          return;
+        }
         _joinedHotspot = ssid;
       }
     }
@@ -735,6 +922,39 @@ class DeviceProvider extends ChangeNotifier {
             ssid == null &&
             await _hotspotWifi.isOn(device.hotspotSsid));
     _hotspotJoinFailed = canJoin && device.isHotspot && !onIt;
+  }
+
+  Future<void> _reachHotspot(Device device) async {
+    await _joinHotspot(device);
+    if (_device != device) return;
+    // Its saved password would go to another frame the phone may be on
+    if (_hotspotJoinFailed && device.hotspotSsid.isNotEmpty) return;
+    await _setWifiBinding(device.isHotspot);
+    // Just joined: its address (so the binding) may come a moment later
+    if (_joinedHotspot != null) await _wifiBinding.waitUntilBound();
+  }
+
+  Future<String> _resolve(Device device, {String? fallback}) async {
+    // Resolve .local hostname to IP for API requests. IPv4 only: the
+    // firmware also publishes an IPv6 link-local AAAA record, and a bare
+    // fe80:: address is unusable here (needs a scope ID, and would have to
+    // be bracketed in the URL).
+    var apiHost = device.host;
+    if (device.host.endsWith('.local')) {
+      try {
+        final addresses = await InternetAddress.lookup(
+          device.host,
+          type: InternetAddressType.IPv4,
+        );
+        if (addresses.isNotEmpty) {
+          apiHost = addresses.first.address;
+        }
+      } catch (_) {
+        if (fallback != null) return fallback;
+        // Fall back to .local hostname
+      }
+    }
+    return 'http://$apiHost:${device.port}';
   }
 
   Future<void> _leaveHotspot() async {
@@ -760,6 +980,7 @@ class DeviceProvider extends ChangeNotifier {
     _apiClient = null;
     _apiBaseUrl = null;
     _device = null;
+    _wakeTarget = null;
     _systemInfo = null;
     _batteryInfo = null;
     _sensorInfo = null;
@@ -945,9 +1166,9 @@ class DeviceProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final info = await _readIdentity(client, _device!);
+      final reply = await _readIdentity(client, _device!);
       if (!_isCurrent(client)) return;
-      await _acceptIdentity(info);
+      await _acceptIdentity(reply);
       if (!_isCurrent(client)) return;
       _noteAnswered();
       // Update device name from system info
@@ -995,12 +1216,14 @@ class DeviceProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshConfig() async {
-    if (_apiClient == null) return;
+  Future<void> refreshConfig({bool wake = false}) async {
+    final client = _apiClient;
+    if (client == null) return;
     try {
-      await _refreshConfig();
-      notifyListeners();
+      await _refreshConfig(wake: wake);
+      if (_isCurrent(client)) notifyListeners();
     } catch (e) {
+      if (!_isCurrent(client)) return;
       _error = e.toString();
       notifyListeners();
     }
@@ -1018,16 +1241,19 @@ class DeviceProvider extends ChangeNotifier {
   }
 
   Future<void> setAlbumEnabled(String name, bool enabled) async {
-    if (_apiClient == null) return;
+    final client = _apiClient;
+    if (client == null) return;
     final index = _albums.indexWhere((a) => a.name == name);
     if (index < 0) return;
     final previous = _albums[index];
     _albums[index] = Album(name: previous.name, enabled: enabled);
     notifyListeners();
     try {
-      await _apiClient!.setAlbumEnabled(name, enabled);
-      _saveCachedAlbums();
+      await client.setAlbumEnabled(name, enabled);
+      if (_isCurrent(client)) _saveCachedAlbums();
     } catch (e) {
+      // The list may be another frame's by now
+      if (!_isCurrent(client)) rethrow;
       _albums[index] = previous;
       _error = e.toString();
       notifyListeners();
@@ -1035,19 +1261,26 @@ class DeviceProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> updateConfig(Map<String, dynamic> updates) async {
-    if (_apiClient == null) return;
+  /// Returns why it failed, or null.
+  Future<Object?> updateConfig(Map<String, dynamic> updates) async {
+    final client = _apiClient;
+    if (client == null) return null;
     try {
-      final client = _apiClient!;
       final device = _device!;
       var frameId = _systemInfo?.deviceId;
-      if (updates.keys.any((key) => key.startsWith('bt_wake_'))) {
-        frameId = await _verifyWakeIdentity(client, device);
-        if (!_isCurrent(client)) return;
+      final wakeChanged = updates.keys.any((k) => k.startsWith('bt_wake_'));
+      if (wakeChanged) {
+        frameId = (await _verifyWakeIdentity(
+          client,
+          device,
+          wake: true,
+        )).info.deviceId;
+        if (!_isCurrent(client)) return null;
       }
       await client.updateConfig(updates);
-      if (!_isCurrent(client)) return;
+      if (!_isCurrent(client)) return null;
       _lastAppliedRevision = ++_configRevision;
+      _lastIdentityRevision = ++_identityRevision;
       // A successful change may be followed by a failed readback at sleep.
       // Never keep offering the previous module after disable or replacement.
       if (updates['bt_wake_enabled'] == false ||
@@ -1057,13 +1290,28 @@ class DeviceProvider extends ChangeNotifier {
           (updates.containsKey('bt_wake_mac') &&
               updates['bt_wake_mac'] != _config?.bluetoothWake?.mac)) {
         await SavedDevices.invalidateWakeTarget(device, frameId ?? '');
-        if (!_isCurrent(client)) return;
+        await _loadWakeTarget();
+        if (!_isCurrent(client)) return null;
+      }
+      if (wakeChanged) {
+        // Saved already: a frame that doesn't answer now is read again later
+        try {
+          final reply = await _verifyWakeIdentity(client, device);
+          if (!_isCurrent(client)) return null;
+          await _acceptIdentity(reply);
+        } catch (e) {
+          debugPrint('Reading the new wake settings failed: $e');
+        }
+        if (!_isCurrent(client)) return null;
       }
       await _refreshConfig();
-      notifyListeners();
+      if (_isCurrent(client)) notifyListeners();
+      return null;
     } catch (e) {
+      if (!_isCurrent(client)) return e;
       _error = e.toString();
       notifyListeners();
+      return e;
     }
   }
 
@@ -1073,6 +1321,8 @@ class DeviceProvider extends ChangeNotifier {
       await _apiClient!.rotate();
       await _refreshCurrentImage();
       notifyListeners();
+    } on FrameAsleepException {
+      rethrow; // not shown as done
     } catch (e) {
       _error = e.toString();
       notifyListeners();
@@ -1087,9 +1337,12 @@ class DeviceProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> _refreshConfig({bool background = false}) async {
+  Future<void> _refreshConfig({
+    bool background = false,
+    bool wake = false,
+  }) async {
     final client = _apiClient!;
-    final response = _readConfig(client);
+    final response = _readConfig(client, wake: wake);
     final reply = await (background
         ? response.timeout(const Duration(seconds: 5))
         : response);
@@ -1127,10 +1380,12 @@ class DeviceProvider extends ChangeNotifier {
     final frameId = _systemInfo?.deviceId ?? '';
     if (_config?.bluetoothWake != null ||
         await SavedDevices.hasWakeAssociation(device, frameId)) {
-      final verified = await _verifyWakeIdentity(
+      final verified = (await _verifyWakeIdentity(
         client,
         device,
-      ).timeout(ApiClient.wifiModeTimeout);
+        wake: true,
+        timeout: ApiClient.wifiModeTimeout,
+      )).info.deviceId;
       if (verified.isEmpty || verified != frameId) {
         throw StateError('Reconnect to the frame before switching WiFi mode.');
       }

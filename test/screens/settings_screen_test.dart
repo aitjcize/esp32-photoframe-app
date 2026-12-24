@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:esp32_photoframe_app/models/bluetooth_wake.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/services/api_client.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
@@ -12,7 +13,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:universal_ble/universal_ble.dart';
 
+import '../support/fake_ble.dart';
 import '../support/fake_frame.dart';
 import '../support/harness.dart';
 
@@ -75,6 +78,55 @@ void main() {
     await tester.scrollUntilVisible(find.text('Battery 15%'), 300);
     expect(find.text('3.90V • Charging • USB'), findsOneWidget);
     expect(find.byIcon(Icons.battery_charging_full), findsOneWidget);
+  });
+
+  testWidgets('a frame left asleep is offered the change again', (
+    tester,
+  ) async {
+    final ble = FakeBle()..on = false;
+    UniversalBle.setInstance(ble);
+    ble.onPress = (_) => frame.unreachable = false;
+    frame.systemInfo.addAll(fakeRadioInfo);
+    await open(tester);
+    // Nothing to configure on a radio that is always on
+    expect(find.text('Bluetooth Wake'), findsNothing);
+    frame.unreachable = true;
+    await tester.tap(find.text('Device Name'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Kitchen');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Turn on Bluetooth and try again.'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Not saved: The frame is still asleep.'), findsOneWidget);
+    ble.on = true;
+    await tester.tap(find.text('Try again'));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle();
+    expect(frame.config['device_name'], 'Kitchen');
+    expect(find.text('Kitchen'), findsOneWidget);
+  });
+
+  testWidgets('an update check left asleep says so', (tester) async {
+    UniversalBle.setInstance(FakeBle()..on = false);
+    frame.systemInfo.addAll(fakeRadioInfo);
+    await open(tester);
+    await tester.scrollUntilVisible(find.text('Check'), 300);
+    await tester.pumpAndSettle();
+    frame.unreachable = true;
+    await tester.tap(find.text('Check'));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Failed to check: The frame is still asleep.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('editing the device name saves it to the frame', (tester) async {
@@ -141,6 +193,33 @@ void main() {
       expect(SavedDevices.wakeTarget(prefs, provider.device!), isNull);
     },
   );
+
+  testWidgets('a built-in radio offers no module or mode to choose', (
+    tester,
+  ) async {
+    frame.systemInfo['device_id'] = fakeRadioInfo['device_id'];
+    frame.config.addAll({
+      'bt_wake_builtin': true,
+      'bt_wake_pins': [3],
+      'bt_wake_gpio': 3,
+      'bt_wake_enabled': false,
+      'bt_wake_mac': fakeRadioMac,
+    });
+    await open(tester);
+    await tapTile(tester, 'Bluetooth Wake');
+    expect(find.textContaining('XY-MBO'), findsNothing);
+    expect(find.text('Newbit module'), findsNothing);
+    expect(find.byType(DropdownButton<WakeMode>), findsNothing);
+    await tester.tap(find.text('Enable wake'));
+    // On, the frame reports the radio
+    frame.systemInfo.addAll(fakeRadioInfo);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(frame.patches.single['bt_wake_enabled'], isTrue);
+    expect(frame.patches.single, isNot(contains('bt_wake_mode')));
+    final prefs = await SharedPreferences.getInstance();
+    expect(SavedDevices.wakeTarget(prefs, frameDevice)!.name, isNotEmpty);
+  });
 
   testWidgets(
     'choose LINK alongside GPIO and save it while the frame is awake',

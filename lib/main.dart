@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import 'providers/device_provider.dart';
+import 'screens/bluetooth_wake_dialog.dart';
 import 'screens/devices_screen.dart';
 import 'screens/gallery_screen.dart';
 import 'screens/settings_screen.dart';
@@ -49,7 +50,10 @@ class PhotoFrameApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
-      create: (_) => DeviceProvider(),
+      create: (_) => DeviceProvider()
+        ..wakePrompt = wakePromptOn(
+          (router ?? _router).routerDelegate.navigatorKey,
+        ),
       child: MaterialApp.router(
         title: 'ESP32 PhotoFrame',
         theme: ThemeData(

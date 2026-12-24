@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:universal_ble/universal_ble.dart';
 
 import '../models/bluetooth_wake.dart';
+import 'bluetooth_setup.dart';
 
 class WakeException implements Exception {
   const WakeException(this.message);
@@ -11,6 +12,11 @@ class WakeException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Nothing was signalled: that ID is out of range, stale or another device's.
+class WrongRadioException extends WakeException {
+  const WrongRadioException(super.message);
 }
 
 /// Foreground only. Neither the frame's WiFi nor an automation server is needed.
@@ -22,39 +28,96 @@ class BluetoothWake {
 
   static Future<void> _ready() async {
     try {
-      await UniversalBle.requestPermissions();
+      // Bounded: the wake dialog can't be closed meanwhile
+      await UniversalBle.requestPermissions().timeout(
+        const Duration(seconds: 60),
+      );
     } catch (_) {
       throw const WakeException(
         'Allow Bluetooth access in system settings. Android 11 and earlier also require location access.',
       );
     }
-    if (await UniversalBle.getBluetoothAvailabilityState() !=
-        AvailabilityState.poweredOn) {
+    final state = await UniversalBle.getBluetoothAvailabilityState().timeout(
+      _timeout,
+    );
+    if (state == AvailabilityState.unauthorized) {
+      throw const WakeException('Allow Bluetooth access in system settings.');
+    }
+    if (state != AvailabilityState.poweredOn) {
       throw const WakeException('Turn on Bluetooth and try again.');
     }
   }
 
-  static Future<List<BleDevice>> scan() async {
+  /// The radio that stays on advertises every few seconds.
+  static const _findTime = Duration(seconds: 15);
+
+  static Future<void> _scan(
+    void Function(BleDevice) onFound,
+    Future<void> Function() until,
+  ) async {
     await _ready();
-    final found = <String, BleDevice>{};
     final sub = UniversalBle.scanStream.listen((device) {
-      if (device.connectable != false) found[device.deviceId] = device;
-    });
+      if (device.connectable != false) onFound(device);
+    }, onError: (Object _) {});
     try {
       await UniversalBle.startScan().timeout(_timeout);
-      await Future<void>.delayed(const Duration(seconds: 5));
+      await until();
     } finally {
       await sub.cancel();
       await UniversalBle.stopScan().timeout(_timeout);
     }
+  }
+
+  static Future<List<BleDevice>> scan() async {
+    final found = <String, BleDevice>{};
+    await _scan(
+      (device) => found[device.deviceId] = device,
+      () => Future<void>.delayed(const Duration(seconds: 5)),
+    );
     return found.values.toList()
       ..sort((a, b) => (b.rssi ?? -128).compareTo(a.rssi ?? -128));
   }
 
+  /// This phone's ID for the radio called [name] (see [isRadioName]), or null
+  /// if it isn't in range. Ends as soon as it is seen, or on [cancelled].
+  static Future<String?> find(
+    String name, {
+    required Future<void> cancelled,
+  }) async {
+    final seen = Completer<String?>();
+    String? id;
+    await _scan(
+      (device) {
+        // rawName is the advertised name, before the one iOS caches. The
+        // frame's own setup service shares it but can't wake the frame.
+        if (seen.isCompleted ||
+            !isRadioName(device.rawName ?? '', name) ||
+            device.services.contains(BluetoothSetup.service)) {
+          return;
+        }
+        seen.complete(device.deviceId);
+      },
+      () async => id = await Future.any([
+        seen.future,
+        cancelled.then((_) => null),
+      ]).timeout(_findTime, onTimeout: () => null),
+    );
+    return id;
+  }
+
   static Future<void> wake(String id, {WakeMode mode = WakeMode.pulse}) async {
     await _ready();
+    var connected = false;
     try {
-      await UniversalBle.connect(id, timeout: _timeout);
+      try {
+        await UniversalBle.connect(id, timeout: _timeout);
+        connected = true;
+      } catch (_) {
+        throw const WrongRadioException(
+          'Bluetooth failed. Check your permissions and move closer to the '
+          'frame.',
+        );
+      }
       if (mode == WakeMode.link) {
         // LINK is asserted by the connection itself, without a GATT write.
         await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -88,8 +151,8 @@ class BluetoothWake {
           return;
         }
       }
-      throw const WakeException(
-        'No writable XY-MBO26A output found. Check your module selection.',
+      throw const WrongRadioException(
+        'This Bluetooth device cannot wake the frame. Pick another one.',
       );
     } finally {
       var disconnected = false;
@@ -105,7 +168,7 @@ class BluetoothWake {
       } catch (_) {
         // Preserve the original write error when IO1 is used.
       }
-      if (mode == WakeMode.link && !disconnected) {
+      if (mode == WakeMode.link && connected && !disconnected) {
         throw const WakeException(
           'Could not confirm disconnection. Check the module and its LINK output.',
         );

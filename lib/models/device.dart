@@ -1,3 +1,5 @@
+import 'bluetooth_wake.dart';
+
 /// Where a frame in standalone hotspot mode (esp32-photoframe #90) serves its
 /// API: its own hotspot's address, the same for every such frame.
 const kHotspotHost = '192.168.4.1';
@@ -109,6 +111,9 @@ class SystemInfo {
   /// as color.
   final String displayType;
 
+  /// The built-in radio that can wake this frame, if it has one and it is on
+  final WakeRadio? wakeRadio;
+
   const SystemInfo({
     required this.deviceName,
     required this.deviceId,
@@ -119,6 +124,7 @@ class SystemInfo {
     required this.storageTotal,
     required this.storageUsed,
     this.displayType = '',
+    this.wakeRadio,
   });
 
   double get storageUsedPercent =>
@@ -147,6 +153,7 @@ class SystemInfo {
       storageTotal: (json['storage_total'] as num?)?.toInt() ?? 0,
       storageUsed: (json['storage_used'] as num?)?.toInt() ?? 0,
       displayType: json['display_type'] as String? ?? '',
+      wakeRadio: parseWakeRadio(json),
     );
   }
 }

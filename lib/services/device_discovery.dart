@@ -148,27 +148,7 @@ class DeviceDiscovery {
     try {
       await Future.wait(
         devices.where((d) => !d.isHotspot).map((device) async {
-          try {
-            final uri = Uri.parse(
-              'http://${device.host}:${device.port}/api/time',
-            );
-            // Sent without the saved password on purpose. A request with no
-            // credential gets 401 before the frame's lockout limiter and is
-            // never counted as a wrong password; one carrying a password the
-            // frame no longer takes would cost a failure every sweep and
-            // lock this phone out within minutes (esp32-photoframe #130).
-            final response = await client
-                .get(uri)
-                .timeout(const Duration(seconds: 3));
-            // 401 still proves the frame is up: it answered, it just wants a
-            // password. Calling it offline would hide it behind the wrong
-            // problem.
-            if (response.statusCode == 200 || response.statusCode == 401) {
-              online.add(device.onlineKey);
-            }
-          } catch (_) {
-            // Device offline or unreachable
-          }
+          if (await _answers(client, device)) online.add(device.onlineKey);
         }),
       );
     } finally {
@@ -185,6 +165,44 @@ class DeviceDiscovery {
       ..clear()
       ..addAll(online);
     _onlineController.add(Set.unmodifiable(_onlineDevices));
+  }
+
+  static Future<bool> _answers(http.Client client, Device device) async {
+    try {
+      final uri = Uri.parse('http://${device.host}:${device.port}/api/time');
+      // Sent without the saved password on purpose. A request with no
+      // credential gets 401 before the frame's lockout limiter and is
+      // never counted as a wrong password; one carrying a password the
+      // frame no longer takes would cost a failure every sweep and
+      // lock this phone out within minutes (esp32-photoframe #130).
+      final response = await client
+          .get(uri)
+          .timeout(const Duration(seconds: 3));
+      // 401 still proves the frame is up: it answered, it just wants a
+      // password. Calling it offline would hide it behind the wrong
+      // problem.
+      return response.statusCode == 200 || response.statusCode == 401;
+    } catch (_) {
+      return false; // Device offline or unreachable
+    }
+  }
+
+  /// Whether [device] is up right now, or null when this phone can't tell: a
+  /// hotspot frame only answers on its hotspot, and iOS doesn't list the ones
+  /// in range.
+  Future<bool?> isReachable(Device device) async {
+    if (device.isHotspot) {
+      if (device.hotspotSsid.isEmpty) return null;
+      final visible = await _hotspotWifi.visibleSsids();
+      if (visible != null) return visible.contains(device.hotspotSsid);
+      return (await probeHotspot()).contains(device.onlineKey) ? true : null;
+    }
+    final client = http.Client();
+    try {
+      return await _answers(client, device);
+    } finally {
+      client.close();
+    }
   }
 
   static final _localHostName = RegExp(

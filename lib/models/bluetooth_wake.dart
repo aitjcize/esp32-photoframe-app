@@ -20,12 +20,15 @@ class BluetoothWakeConfig {
     this.gpio,
     this.mac, {
     this.mode,
+    this.builtin = false,
   });
 
   final List<int> pins;
   final bool enabled;
   final int gpio;
   final String mac;
+  // The radio is part of the frame: no module to choose
+  final bool builtin;
   // Older firmware has a fixed pulse output and cannot accept a mode field.
   final WakeMode? mode;
   WakeMode get effectiveMode => mode ?? WakeMode.pulse;
@@ -36,6 +39,9 @@ class BluetoothWakeConfig {
       mac != 'FF:FF:FF:FF:FF:FF';
 
   static BluetoothWakeConfig? parse(Map<String, dynamic> json) {
+    final builtin = json['bt_wake_builtin'] == true;
+    final reported = json['bt_wake_mac'];
+    final address = reported is String ? reported.toUpperCase() : '';
     final pins = json['bt_wake_pins'];
     if (pins is! List ||
         pins.isEmpty ||
@@ -46,13 +52,14 @@ class BluetoothWakeConfig {
     if (mode == null && json.containsKey('bt_wake_mode')) return null;
     final choices = pins.cast<int>().toSet().toList();
     final gpio = json['bt_wake_gpio'];
-    final mac = json['bt_wake_mac'];
     return BluetoothWakeConfig(
       choices,
       json['bt_wake_enabled'] == true && gpio is int && choices.contains(gpio),
       gpio is int && choices.contains(gpio) ? gpio : choices.first,
-      mac is String && validMac(mac.toUpperCase()) ? mac.toUpperCase() : '',
-      mode: mode,
+      validMac(address) ? address : '',
+      // Not the owner's to choose, nor to be sent back
+      mode: builtin ? null : mode,
+      builtin: builtin,
     );
   }
 
@@ -70,4 +77,37 @@ typedef WakeTarget = ({
   String mac,
   String localId,
   WakeMode mode,
+  String name,
 });
+
+/// How to wake the frame, as /api/system-info reports it while it can be. A
+/// null address could not be read this time; an empty one was never entered.
+/// Only built-in radios have a name.
+typedef WakeRadio = ({String? mac, String name, WakeMode mode});
+
+WakeRadio? parseWakeRadio(Map<String, dynamic> json) {
+  final wake = json['bt_wake'];
+  if (wake is! Map) return null;
+  final mode = wake.containsKey('mode')
+      ? WakeMode.parse(wake['mode'])
+      : WakeMode.pulse;
+  if (mode == null) return null;
+  final mac = wake['mac'];
+  final name = wake['name'];
+  final address = mac is String ? mac.toUpperCase() : null;
+  return (
+    mac: address == '' || BluetoothWakeConfig.validMac(address ?? '')
+        ? address
+        : null,
+    name: name is String ? name : '',
+    mode: mode,
+  );
+}
+
+/// Whether [advertised] is the radio called [name], e.g. "Frame DAFC8",
+/// which is "PF-DAFC8" while its frame is in WiFi setup.
+bool isRadioName(String advertised, String name) {
+  if (name.isEmpty) return false;
+  final suffix = RegExp(r'^Frame ([0-9A-F]{5})$').firstMatch(name)?[1];
+  return advertised == name || (suffix != null && advertised == 'PF-$suffix');
+}

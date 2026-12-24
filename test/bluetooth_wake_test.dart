@@ -3,121 +3,28 @@ import 'dart:async';
 import 'package:esp32_photoframe_app/models/bluetooth_wake.dart';
 import 'package:esp32_photoframe_app/models/config.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/screens/devices_screen.dart';
+import 'package:esp32_photoframe_app/services/api_client.dart';
+import 'package:esp32_photoframe_app/services/wifi_binding.dart';
 import 'package:esp32_photoframe_app/services/bluetooth_wake.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
+import 'support/fake_ble.dart';
 import 'support/fake_discovery.dart';
 import 'support/fake_frame.dart';
 import 'support/harness.dart';
 
 const _mac = 'AA:BB:CC:DD:EE:FF';
-const _uuid = 'f288f69c-11d3-43cb-82c3-1fa55e8ddb22';
+const _uuid = fakeModuleId;
 const _wake = BluetoothWakeConfig([6, 7], true, 6, _mac);
-
-class _FakeBle extends UniversalBlePlatform {
-  final calls = <String>[];
-  bool permission = true;
-  bool losePress = false;
-  bool hangPress = false;
-  int releaseErrors = 0;
-  int discoveries = 0;
-  bool stuck = false;
-  bool connected = false;
-  var properties = [CharacteristicProperty.write];
-
-  @override
-  Future<void> requestPermissions({
-    bool withAndroidFineLocation = false,
-  }) async {
-    calls.add('permissions');
-    if (!permission) throw Exception('denied');
-  }
-
-  @override
-  Future<AvailabilityState> getBluetoothAvailabilityState() async =>
-      AvailabilityState.poweredOn;
-
-  @override
-  Future<void> startScan({
-    ScanFilter? scanFilter,
-    PlatformConfig? platformConfig,
-  }) async {
-    calls.add('scan');
-    updateScanResult(BleDevice(deviceId: _uuid, name: 'My module'));
-    updateScanResult(BleDevice(deviceId: _uuid, name: 'My module'));
-  }
-
-  @override
-  Future<void> stopScan() async => calls.add('stop');
-
-  @override
-  Future<void> connect(
-    String deviceId, {
-    Duration? connectionTimeout,
-    bool autoConnect = false,
-    ConnectionPlatformConfig? platformConfig,
-  }) async {
-    calls.add('connect $deviceId');
-    connected = true;
-    updateConnection(deviceId, true);
-  }
-
-  @override
-  Future<BleConnectionState> getConnectionState(String deviceId) async =>
-      connected
-      ? BleConnectionState.connected
-      : BleConnectionState.disconnected;
-
-  @override
-  Future<void> disconnect(String deviceId) async {
-    calls.add('disconnect');
-    if (stuck) return;
-    connected = false;
-    updateConnection(deviceId, false);
-  }
-
-  @override
-  Future<List<BleService>> discoverServices(
-    String deviceId,
-    bool withDescriptors, {
-    DiscoverServicesPlatformConfig? platformConfig,
-  }) async {
-    discoveries++;
-    return [
-      BleService('1111', [
-        BleCharacteristic('f001', [CharacteristicProperty.write], []),
-      ]),
-      BleService('f000', [BleCharacteristic('f001', properties, [])]),
-    ];
-  }
-
-  @override
-  Future<void> writeValue(
-    String deviceId,
-    String service,
-    String characteristic,
-    Uint8List value,
-    BleOutputProperty bleOutputProperty,
-  ) async {
-    expect(service, '0000f000-0000-1000-8000-00805f9b34fb');
-    expect(characteristic, '0000f001-0000-1000-8000-00805f9b34fb');
-    calls.add('${bleOutputProperty.name} ${value.single}');
-    if (value.single == 1 && hangPress) return Completer<void>().future;
-    if ((value.single == 1 && losePress) ||
-        (value.single == 0 && releaseErrors-- > 0)) {
-      throw Exception('write failed');
-    }
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+const WakeRadio _radio = (mac: _mac, name: '', mode: WakeMode.pulse);
 
 class _DelayedFrame extends FakeFrame {
   _DelayedFrame(this.path)
@@ -142,12 +49,30 @@ class _DelayedFrame extends FakeFrame {
   }
 }
 
+class _SleepsAfterPatch extends FakeFrame {
+  _SleepsAfterPatch()
+    : super(
+        config: {
+          'bt_wake_pins': [6],
+          ..._wake.toPatch(),
+          'bt_wake_mode': 'pulse',
+        },
+      );
+
+  @override
+  Future<http.Response> handle(http.Request request) async {
+    final reply = await super.handle(request);
+    if (request.method == 'PATCH') unreachable = true;
+    return reply;
+  }
+}
+
 void main() {
-  late _FakeBle ble;
+  late FakeBle ble;
 
   setUp(() {
     resetStorage();
-    UniversalBle.setInstance(ble = _FakeBle());
+    UniversalBle.setInstance(ble = FakeBle());
   });
 
   test('missing or invalid capability disables the feature', () {
@@ -206,13 +131,13 @@ void main() {
     WakeTarget? saved() => SavedDevices.wakeTarget(prefs, frameDevice);
     final original = saved()!;
     expect(original.mode, WakeMode.pulse);
-    await SavedDevices.cacheWakeConfig(frameDevice, 'a', _wake);
+    await SavedDevices.cacheWakeRadio(frameDevice, 'a', _radio);
     expect(saved(), original);
-    await SavedDevices.cacheWakeConfig(
-      frameDevice,
-      'a',
-      const BluetoothWakeConfig([6], true, 6, _mac, mode: WakeMode.link),
-    );
+    await SavedDevices.cacheWakeRadio(frameDevice, 'a', (
+      mac: _mac,
+      name: '',
+      mode: WakeMode.link,
+    ));
     await SavedDevices.rememberModule(frameDevice, original, 'old');
     expect(saved()!.mode, WakeMode.link);
     expect(saved()!.localId, isEmpty);
@@ -242,18 +167,10 @@ void main() {
   test(
     'a mode change invalidates the old target even if the frame sleeps',
     () async {
-      final frame = FakeFrame(
-        config: {
-          'bt_wake_pins': [6],
-          ..._wake.toPatch(),
-          'bt_wake_mode': 'pulse',
-        },
-      );
-      final provider = await connectedProvider(frame);
+      final provider = await connectedProvider(_SleepsAfterPatch());
       addTearDown(provider.dispose);
       final prefs = await SharedPreferences.getInstance();
       expect(SavedDevices.wakeTarget(prefs, frameDevice)?.mode, WakeMode.pulse);
-      frame.failures['GET /api/config'] = 500;
       await provider.updateConfig({'bt_wake_mode': 'link'});
       expect(SavedDevices.wakeTarget(prefs, frameDevice), isNull);
     },
@@ -266,22 +183,22 @@ void main() {
       const two = Device(host: kHotspotHost, name: 'two', hotspotSsid: 'Two');
       final prefs = await SharedPreferences.getInstance();
       WakeTarget? saved(Device d) => SavedDevices.wakeTarget(prefs, d);
-      await SavedDevices.cacheWakeConfig(one, '1', _wake);
-      await SavedDevices.cacheWakeConfig(two, '2', _wake);
+      await SavedDevices.cacheWakeRadio(one, '1', _radio);
+      await SavedDevices.cacheWakeRadio(two, '2', _radio);
       await SavedDevices.rememberModule(one, saved(one)!, _uuid);
-      await SavedDevices.cacheWakeConfig(one, '1', _wake);
+      await SavedDevices.cacheWakeRadio(one, '1', _radio);
       expect(saved(one)!.localId, _uuid);
       expect(saved(two)!.localId, isEmpty);
-      await SavedDevices.cacheWakeConfig(one, '3', _wake);
+      await SavedDevices.cacheWakeRadio(one, '3', _radio);
       expect(saved(one)!.localId, isEmpty);
       await SavedDevices.rememberModule(one, saved(one)!, _uuid);
-      await SavedDevices.cacheWakeConfig(
-        one,
-        '3',
-        const BluetoothWakeConfig([6], true, 6, ''),
-      );
+      await SavedDevices.cacheWakeRadio(one, '3', (
+        mac: '',
+        name: '',
+        mode: WakeMode.pulse,
+      ));
       expect(saved(one)!.localId, isEmpty);
-      await SavedDevices.cacheWakeConfig(one, '3', null);
+      await SavedDevices.cacheWakeRadio(one, '3', null);
       expect(saved(one), isNull);
       await SavedDevices.removeDevice(two);
       expect(saved(two), isNull);
@@ -317,24 +234,22 @@ void main() {
       const alias = Device(host: '192.168.1.22', name: 'same');
       final prefs = await SharedPreferences.getInstance();
       for (final device in [frameDevice, alias]) {
-        await SavedDevices.cacheWakeConfig(device, 'frame-a', _wake);
+        await SavedDevices.cacheWakeRadio(device, 'frame-a', _radio);
       }
       await SavedDevices.rememberModule(
         alias,
         SavedDevices.wakeTarget(prefs, alias)!,
         _uuid,
       );
-      const other = BluetoothWakeConfig(
-        [6],
-        true,
-        6,
-        '11:22:33:44:55:66',
+      const WakeRadio other = (
+        mac: '11:22:33:44:55:66',
+        name: '',
         mode: WakeMode.link,
       );
-      await SavedDevices.cacheWakeConfig(frameDevice, 'frame-a', other);
+      await SavedDevices.cacheWakeRadio(frameDevice, 'frame-a', other);
       expect(SavedDevices.wakeTarget(prefs, alias)?.mode, WakeMode.link);
       expect(SavedDevices.wakeTarget(prefs, alias)?.localId, isEmpty);
-      await SavedDevices.cacheWakeConfig(frameDevice, 'frame-a', null);
+      await SavedDevices.cacheWakeRadio(frameDevice, 'frame-a', null);
       expect(SavedDevices.wakeTarget(prefs, alias), isNull);
     },
   );
@@ -345,11 +260,11 @@ void main() {
       const alias = Device(host: '192.168.1.22', name: 'same');
       final prefs = await SharedPreferences.getInstance();
       for (final device in [frameDevice, alias]) {
-        await SavedDevices.cacheWakeConfig(device, 'frame-a', _wake);
+        await SavedDevices.cacheWakeRadio(device, 'frame-a', _radio);
       }
       await SavedDevices.removeDevice(alias);
       expect(SavedDevices.wakeTarget(prefs, frameDevice), isNotNull);
-      await SavedDevices.cacheWakeConfig(alias, 'frame-a', _wake);
+      await SavedDevices.cacheWakeRadio(alias, 'frame-a', _radio);
       await SavedDevices.clearWakeTarget(frameDevice);
       expect(SavedDevices.wakeTarget(prefs, alias), isNull);
     },
@@ -369,10 +284,10 @@ void main() {
       final provider = await connectedProvider(frame);
       addTearDown(provider.dispose);
       final prefs = await SharedPreferences.getInstance();
-      await SavedDevices.cacheWakeConfig(
+      await SavedDevices.cacheWakeRadio(
         alias,
         provider.systemInfo!.deviceId,
-        _wake,
+        _radio,
       );
       await provider.updateConfig({
         'bt_wake_mode': 'link',
@@ -410,14 +325,17 @@ void main() {
     () async {
       const alias = Device(host: '192.168.1.22', name: 'alias');
       final frame = _DelayedFrame('/api/config')
-        ..config.removeWhere((k, _) => k.startsWith('bt_wake_'));
+        ..config.removeWhere((k, _) => k.startsWith('bt_wake_'))
+        ..systemInfo['bt_wake'] = {'mode': 'pulse', 'mac': _mac};
       final prefs = await SharedPreferences.getInstance();
       final id = frame.systemInfo['device_id'] as String;
-      await SavedDevices.cacheWakeConfig(alias, id, _wake);
+      await SavedDevices.cacheWakeRadio(alias, id, _radio);
       final provider = await connectedProvider(frame);
       addTearDown(provider.dispose);
       expect(frame.delayed, isTrue);
-      frame.systemInfo['device_id'] = 'replacement';
+      frame.systemInfo
+        ..['device_id'] = 'replacement'
+        ..remove('bt_wake');
       frame.pending.complete();
       await settle();
       expect(SavedDevices.wakeTarget(prefs, alias)?.mac, _mac);
@@ -455,6 +373,7 @@ void main() {
       expect(SavedDevices.wakeTarget(prefs, frameDevice), isNotNull);
       provider.disconnect();
       frame.systemInfo['device_id'] = 'another-frame';
+      frame.config['bt_wake_enabled'] = false;
       frame.failures['GET /api/config'] = 500;
       await provider.connectToDevice(frameDevice);
       expect(SavedDevices.wakeTarget(prefs, frameDevice), isNull);
@@ -499,6 +418,36 @@ void main() {
     );
   }
 
+  test('a late reply is not taken for the frame being connected to', () async {
+    final frame = _DelayedFrame('/api/config');
+    final gate = Completer<void>();
+    final provider = DeviceProvider(
+      apiClientFactory: ({required baseUrl, required password}) =>
+          ApiClient(baseUrl: baseUrl, password: password, client: frame.client),
+      wifiBinding: WifiBinding((_) => gate.future),
+      hotspotWifi: FakeHotspotWifi(),
+    );
+    addTearDown(provider.dispose);
+    await provider.connectToDevice(frameDevice);
+    await settle();
+    expect(frame.delayed, isTrue);
+    const booth = Device(
+      name: 'Booth',
+      host: kHotspotHost,
+      hotspotSsid: 'PhotoFrame - BBBBB',
+      hotspotPassword: 'password',
+    );
+    unawaited(provider.connectToDevice(booth).then((_) {}, onError: (_) {}));
+    await settle();
+    frame.pending.complete();
+    await settle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(SavedDevices.wakeTarget(prefs, booth), isNull);
+    expect(provider.config, isNull);
+    gate.complete();
+    await settle();
+  });
+
   test(
     'a delayed password check cannot restore a replaced wake target',
     () async {
@@ -517,6 +466,28 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       expect(SavedDevices.wakeTarget(prefs, frameDevice), isNull);
       expect(provider.config!.bluetoothWake!.enabled, isFalse);
+    },
+  );
+
+  test(
+    'system info read before a save cannot bring back the old module',
+    () async {
+      final frame = _DelayedFrame('/api/system-info')..delayed = true;
+      final provider = await connectedProvider(frame);
+      addTearDown(provider.dispose);
+      frame.delayed = false;
+      final stale = provider.refreshAll();
+      await settle();
+      expect(frame.delayed, isTrue);
+      await provider.updateConfig({'bt_wake_mac': '11:22:33:44:55:66'});
+      frame.unreachable = true; // so nothing after it can put it right
+      frame.pending.complete();
+      await stale;
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        SavedDevices.wakeTarget(prefs, frameDevice)!.mac,
+        '11:22:33:44:55:66',
+      );
     },
   );
 
@@ -603,6 +574,19 @@ void main() {
     expect(ble.calls, ['permissions', 'connect $_mac', 'disconnect']);
   });
 
+  for (final mode in WakeMode.values) {
+    test(
+      'an ID that leads nowhere is told apart in ${mode.name} mode',
+      () async {
+        ble.gone = {'old'};
+        await expectLater(
+          BluetoothWake.wake('old', mode: mode),
+          throwsA(isA<WrongRadioException>()),
+        );
+      },
+    );
+  }
+
   test('denied permissions never reach the module', () async {
     ble.permission = false;
     await expectLater(BluetoothWake.wake(_mac), throwsA(isA<WakeException>()));
@@ -655,82 +639,436 @@ void main() {
     ]);
   });
 
+  test('how to wake a frame comes from its system info', () {
+    WakeRadio? radio(Object? wake) =>
+        SystemInfo.fromJson({'bt_wake': wake}).wakeRadio;
+    const name = 'Frame DAFC8';
+    expect(radio({'mode': 'pulse', 'mac': _mac.toLowerCase(), 'name': name}), (
+      mac: _mac,
+      name: name,
+      mode: WakeMode.pulse,
+    ));
+    // Not read this time is not the same as none entered
+    expect(radio({}), (mac: null, name: '', mode: WakeMode.pulse));
+    expect(radio({'mac': ''})!.mac, '');
+    expect(radio({'mac': 'nonsense'})!.mac, isNull);
+    expect(radio({'mode': 'link'})!.mode, WakeMode.link);
+    for (final wake in [
+      {'mode': 'future'},
+      {'mode': null},
+      null,
+      true,
+      <Object>[],
+    ]) {
+      expect(radio(wake), isNull, reason: '$wake');
+    }
+    expect(SystemInfo.fromJson({'bt_wake_mac': _mac}).wakeRadio, isNull);
+  });
+
+  test('the wake settings of a built-in radio', () {
+    // Without pins there is nothing to configure
+    const wired = {
+      'bt_wake_builtin': true,
+      'bt_wake_enabled': true,
+      'bt_wake_mode': 'pulse',
+      'bt_wake_mac': _mac,
+      'bt_wake_pins': [3],
+      'bt_wake_gpio': 3,
+    };
+    final config = BluetoothWakeConfig.parse(wired)!;
+    expect(config.builtin, isTrue);
+    // How it wakes is the hardware's: not sent back
+    expect(config.toPatch(), isNot(contains('bt_wake_mode')));
+    expect(
+      BluetoothWakeConfig.parse({...wired}..remove('bt_wake_mode'))!.enabled,
+      isTrue,
+    );
+    expect(
+      BluetoothWakeConfig.parse({...wired}..remove('bt_wake_pins')),
+      isNull,
+    );
+  });
+
+  test('a radio name matches exactly, in setup too', () {
+    const name = 'Frame DAFC8';
+    expect(isRadioName(name, name), isTrue);
+    expect(isRadioName('PF-DAFC8', name), isTrue);
+    for (final other in ['PF-DAFC9', 'Frame DAFC', 'PhotoFrame', '']) {
+      expect(isRadioName(other, name), isFalse, reason: other);
+    }
+    expect(isRadioName('', ''), isFalse);
+  });
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final mode in WakeMode.values) {
-      testWidgets('offline ${mode.name} wake on ${platform.name}', (
-        tester,
-      ) async {
+      testWidgets('tapping a sleeping frame on ${platform.name} wakes it by '
+          '${mode.name} and opens it', (tester) async {
         debugDefaultTargetPlatformOverride = platform;
         addTearDown(() => debugDefaultTargetPlatformOverride = null);
-        final frame = FakeFrame(
-          config: {
-            'bt_wake_pins': [6],
-            ..._wake.toPatch(),
-            if (mode == WakeMode.link) 'bt_wake_mode': mode.name,
-          },
-        );
-        final provider = await connectedProvider(frame);
-        await SavedDevices.addDevice(frameDevice);
-        provider.disconnect();
-        frame.unreachable = true;
-        await pumpScreen(
-          tester,
-          provider,
-          DevicesScreen(createDiscovery: () => FakeDiscovery()),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Wake via Bluetooth'));
-        await tester.pumpAndSettle();
-        expect(ble.calls, isEmpty);
+        final row = await _sleeping(tester, mode: mode);
+        expect(find.byIcon(Icons.bluetooth), findsOneWidget);
+        expect(find.textContaining('Tap to wake'), findsOneWidget);
+        row.discovery.reachable = [false, false, true];
+        await tester.tap(find.text(frameDevice.name));
+        await tester.pump();
+        await tester.pump();
         final ios = platform == TargetPlatform.iOS;
+        final id = ios ? _uuid : _mac;
         if (ios) {
+          expect(ble.calls, isEmpty);
           expect(find.textContaining(_mac), findsNothing);
           await tester.tap(find.text('Scan nearby'));
           await tester.pump();
           await tester.pump(const Duration(seconds: 5));
           // Let the platform stream finish cancelling outside the fake clock.
           await tester.runAsync(() async {});
-          await tester.pump();
-          expect(ble.calls, ['permissions', 'scan', 'stop']);
           await tester.pumpAndSettle();
+          expect(ble.calls, ['permissions', 'scan', 'stop']);
           await tester.tap(find.text('My module'));
           await tester.pumpAndSettle();
           expect(ble.calls.last, 'stop');
+          await tester.tap(find.text('Wake'));
+          await tester.pump();
         }
-        final id = ios ? _uuid : _mac;
-        expect(find.text('Module: $id'), findsOneWidget);
-        await tester.tap(find.text('Wake'));
-        await tester.pump();
+        row.frame.unreachable = false;
         await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump();
+        expect(find.text('Waiting for it to start…'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 1));
         await tester.pumpAndSettle();
-        if (mode == WakeMode.link) {
-          expect(ble.calls.skipWhile((call) => !call.startsWith('connect')), [
-            'connect $id',
-            'disconnect',
-          ]);
-          expect(ble.discoveries, 0);
-          expect(
-            find.textContaining('Connected and disconnected'),
-            findsOneWidget,
-          );
-        } else {
-          expect(
-            ble.calls,
-            containsAllInOrder([
-              'connect $id',
-              'withResponse 1',
-              'withResponse 0',
-              'disconnect',
-            ]),
-          );
-          expect(find.textContaining('Wake pulse sent'), findsOneWidget);
-        }
-        expect(provider.device, isNull);
+        expect(ble.calls.skipWhile((call) => !call.startsWith('connect')), [
+          'connect $id',
+          if (mode == WakeMode.pulse) ...['withResponse 1', 'withResponse 0'],
+          'disconnect',
+        ]);
+        expect(find.text(routeMarker('/gallery')), findsOneWidget);
+        expect(row.provider.isConnected, isTrue);
         final prefs = await SharedPreferences.getInstance();
-        expect(SavedDevices.wakeTarget(prefs, frameDevice)!.localId, id);
-        expect(SavedDevices.wakeTarget(prefs, frameDevice)!.mode, mode);
+        final saved = SavedDevices.wakeTarget(prefs, frameDevice)!;
+        expect(saved.localId, ios ? _uuid : isEmpty);
+        expect(saved.mode, mode);
         debugDefaultTargetPlatformOverride = null;
       });
     }
   }
+
+  group('a built-in radio on a phone that hides addresses', () {
+    const name = 'Frame DAFC8';
+
+    setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.iOS);
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    Future<WakeTarget> saved() async => SavedDevices.wakeTarget(
+      await SharedPreferences.getInstance(),
+      frameDevice,
+    )!;
+
+    Future<void> remember(String id) async =>
+        SavedDevices.rememberModule(frameDevice, await saved(), id);
+
+    /// Pumps until [done]; the scan's stream only cancels in real time.
+    Future<void> until(WidgetTester tester, bool Function() done) async {
+      for (var i = 0; i < 80 && !done(); i++) {
+        await tester.runAsync(() async {});
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.text('Scan nearby'), findsNothing);
+      }
+      expect(done(), isTrue, reason: 'timed out waiting');
+    }
+
+    Future<
+      ({FakeFrame frame, FakeDiscovery discovery, DeviceProvider provider})
+    >
+    tap(WidgetTester tester, {String? remembered}) async {
+      final row = await _sleeping(tester, radio: true);
+      if (remembered != null) {
+        await remember(remembered);
+        // As the device list loads it
+        await tester.pumpWidget(const SizedBox());
+      }
+      final opened = remembered == null
+          ? row
+          : await _sleeping(tester, radio: true);
+      opened.discovery.reachable = [false];
+      ble.onPress = (_) {
+        opened.frame.unreachable = false;
+        opened.discovery.reachable = [true];
+      };
+      ble.calls.clear();
+      await tester.tap(find.text(frameDevice.name));
+      await tester.pump();
+      return opened;
+    }
+
+    bool inGallery() =>
+        find.text(routeMarker('/gallery')).evaluate().isNotEmpty;
+
+    for (final advertised in [name, 'PF-DAFC8']) {
+      testWidgets('is found by its name, $advertised, among others', (
+        tester,
+      ) async {
+        ble.named = {
+          'other': 'Frame 12345',
+          'other-setup': 'PF-12345',
+          'own-setup': advertised,
+          'mine': advertised,
+        };
+        ble.setup = {'own-setup'};
+        await tap(tester);
+        await until(tester, inGallery);
+        expect(ble.calls, [
+          'permissions',
+          'scan',
+          'stop',
+          'permissions',
+          'connect mine',
+          'withResponse 1',
+          'withResponse 0',
+          'disconnect',
+        ]);
+        expect((await saved()).localId, 'mine');
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+
+    testWidgets('is woken by its remembered ID without a scan', (tester) async {
+      await tap(tester, remembered: 'mine');
+      await until(tester, inGallery);
+      expect(ble.calls, isNot(contains('scan')));
+      expect(ble.calls, contains('connect mine'));
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('is looked for again when its remembered ID is stale', (
+      tester,
+    ) async {
+      ble.gone = {'old'};
+      ble.named = {'new': name};
+      await tap(tester, remembered: 'old');
+      await until(tester, inGallery);
+      expect(ble.calls.where((c) => c.startsWith('connect') || c == 'scan'), [
+        'connect old',
+        'scan',
+        'connect new',
+      ]);
+      expect((await saved()).localId, 'new');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('that is out of range can be tried again', (tester) async {
+      ble.named = {'other': 'Frame 12345'};
+      await tap(tester);
+      await tester.pump();
+      expect(find.text('Waking the frame…'), findsOneWidget);
+      await until(
+        tester,
+        () => find.textContaining('Move closer').evaluate().isNotEmpty,
+      );
+      expect(ble.calls.where((c) => c.startsWith('connect')), isEmpty);
+      ble.named['mine'] = name;
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Try again'));
+      await until(tester, inGallery);
+      expect(ble.calls, contains('connect mine'));
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('stops being looked for on Cancel, and is not woken', (
+      tester,
+    ) async {
+      await tap(tester);
+      await tester.pump();
+      await tester.tap(find.text('Cancel'));
+      await tester.runAsync(() async {});
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {});
+      ble.named = {'mine': name};
+      await tester.pump(const Duration(seconds: 1));
+      expect(ble.calls, ['permissions', 'scan', 'stop']);
+      expect(find.byType(DevicesScreen), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('without a reported name is picked from the list', (
+      tester,
+    ) async {
+      final row = await _sleeping(tester, radio: true, named: false);
+      row.discovery.reachable = [false];
+      await tester.tap(find.text(frameDevice.name));
+      await tester.pumpAndSettle();
+      expect(find.text('Scan nearby'), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  testWidgets('a frame that is awake after all opens without Bluetooth', (
+    tester,
+  ) async {
+    final row = await _sleeping(tester);
+    row.frame.unreachable = false;
+    row.discovery.reachable = [true];
+    await tester.tap(find.text(frameDevice.name));
+    await tester.pumpAndSettle();
+    expect(ble.calls, isEmpty);
+    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+  });
+
+  testWidgets('typing the address of a sleeping frame wakes it too', (
+    tester,
+  ) async {
+    final row = await _sleeping(tester);
+    row.discovery.reachable = [false];
+    ble.on = false;
+    await tester.tap(find.text('Enter IP address manually'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), frameDevice.host);
+    await tester.tap(find.text('Connect'));
+    await tester.pumpAndSettle();
+    expect(find.text('Turn on Bluetooth and try again.'), findsOneWidget);
+  });
+
+  testWidgets('a frame online is shown as such, with its radio', (
+    tester,
+  ) async {
+    await _sleeping(tester, online: true);
+    expect(find.byIcon(Icons.wifi), findsOneWidget);
+    expect(find.byTooltip('Can be woken over Bluetooth'), findsOneWidget);
+    expect(find.textContaining('Tap to wake'), findsNothing);
+  });
+
+  testWidgets('a failed wake says why and can be tried again', (tester) async {
+    final row = await _sleeping(tester);
+    ble.permission = false;
+    row.discovery.reachable = [false];
+    await tester.tap(find.text(frameDevice.name));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Allow Bluetooth access'), findsOneWidget);
+    expect(ble.calls, ['permissions']);
+    ble.permission = true;
+    row.frame.unreachable = false;
+    row.discovery.reachable = [true];
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+  });
+
+  testWidgets('a frame that never comes online stops the wait and offers '
+      'another radio', (tester) async {
+    final row = await _sleeping(tester);
+    row.discovery.reachable = [false];
+    await tester.tap(find.text(frameDevice.name));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    for (var i = 0; i < 46; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await tester.pumpAndSettle();
+    expect(find.textContaining('did not come online'), findsOneWidget);
+    expect(find.text('Scan nearby'), findsOneWidget);
+    // One wake per tap
+    expect(ble.calls.where((c) => c.startsWith('connect')), hasLength(1));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(row.provider.device, isNull);
+  });
+
+  testWidgets('a second pick replaces the wrong radio it remembered', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final row = await _sleeping(tester);
+    row.discovery.reachable = [false];
+    await tester.tap(find.text(frameDevice.name));
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    for (final id in ['wrong', 'right']) {
+      ble.nearby = id;
+      await tester.tap(find.text('Scan nearby'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.runAsync(() async {});
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('My module'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(FilledButton));
+      await tester.pump();
+      for (var i = 0; i < 47; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pumpAndSettle();
+      expect(SavedDevices.wakeTarget(prefs, frameDevice)!.localId, id);
+    }
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('waiting for the frame can be cancelled', (tester) async {
+    final row = await _sleeping(tester);
+    row.discovery.reachable = [false];
+    await tester.tap(find.text(frameDevice.name));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byType(DevicesScreen), findsOneWidget);
+    expect(row.provider.device, isNull);
+  });
+
+  testWidgets('a frame this phone cannot check is opened after a fixed wait', (
+    tester,
+  ) async {
+    final row = await _sleeping(tester);
+    row.discovery.reachable = [null];
+    row.frame.unreachable = false;
+    await tester.tap(find.text(frameDevice.name));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('Waiting for it to start…'), findsOneWidget);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+  });
+}
+
+/// The devices screen with a saved frame that reported Bluetooth wake.
+Future<({FakeFrame frame, FakeDiscovery discovery, DeviceProvider provider})>
+_sleeping(
+  WidgetTester tester, {
+  WakeMode mode = WakeMode.pulse,
+  bool online = false,
+  bool radio = false,
+  bool named = true,
+}) async {
+  final frame = FakeFrame(
+    config: {
+      if (!radio) ...{
+        'bt_wake_pins': [6],
+        ..._wake.toPatch(),
+        if (mode == WakeMode.link) 'bt_wake_mode': mode.name,
+      },
+    },
+  );
+  if (radio) frame.systemInfo.addAll(fakeRadioInfo);
+  if (!named) {
+    frame.systemInfo['bt_wake'] = {'mac': fakeRadioMac};
+  }
+  final provider = await connectedProvider(frame);
+  await SavedDevices.addDevice(frameDevice);
+  provider.disconnect();
+  frame.unreachable = !online;
+  final discovery = FakeDiscovery(online: online ? {frameDevice.host} : null);
+  await pumpScreen(
+    tester,
+    provider,
+    DevicesScreen(createDiscovery: () => discovery),
+  );
+  await tester.pumpAndSettle();
+  return (frame: frame, discovery: discovery, provider: provider);
 }

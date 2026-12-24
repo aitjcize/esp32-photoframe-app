@@ -2,13 +2,16 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
+import 'package:esp32_photoframe_app/screens/gallery_screen.dart';
 import 'package:esp32_photoframe_app/screens/preview_screen.dart';
 import 'package:esp32_photoframe_app/services/epaper/image_processor.dart';
 import 'package:esp32_photoframe_app/services/epaper/presets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:universal_ble/universal_ble.dart';
 
+import '../support/fake_ble.dart';
 import '../support/fake_frame.dart';
 import '../support/harness.dart';
 
@@ -354,6 +357,105 @@ void main() {
       );
       expect(results, isEmpty);
       expect(find.byType(PreviewScreen), findsOneWidget);
+    });
+  });
+
+  group('a sleeping frame', () {
+    late FakeBle ble;
+
+    setUp(() {
+      frame.systemInfo.addAll(fakeRadioInfo);
+      UniversalBle.setInstance(ble = FakeBle());
+      ble.onPress = (_) => frame.unreachable = false;
+    });
+
+    bool shows(String text) => find.textContaining(text).evaluate().isNotEmpty;
+
+    testWidgets('is woken to display the edited image', (tester) async {
+      await open(tester);
+      frame.unreachable = true;
+      await tester.tap(find.byTooltip('Display on frame'));
+      await pumpUntil(tester, () => shows('Waking the frame'));
+      await pumpUntil(tester, () => shows('Image displayed'));
+      await tester.pumpAndSettle();
+      expect(ble.calls, contains('connect $fakeRadioMac'));
+      expect(ble.calls, isNot(contains('scan')));
+      expect(frame.uploads, hasLength(1));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(PreviewScreen), findsOneWidget);
+    });
+
+    testWidgets('is woken to upload it', (tester) async {
+      await open(tester);
+      frame.unreachable = true;
+      await tester.tap(find.byTooltip('Upload to album'));
+      await pumpUntil(tester, () => results.isNotEmpty);
+      expect(results.single, isTrue);
+      expect(ble.calls, contains('connect $fakeRadioMac'));
+      expect(frame.uploads.single.album, 'Trips');
+      expect(frame.albums['Trips'], hasLength(2));
+    });
+
+    testWidgets('one that is awake gets no Bluetooth', (tester) async {
+      await open(tester);
+      await tester.tap(find.byTooltip('Display on frame'));
+      await pumpUntil(tester, () => shows('Image displayed'));
+      expect(ble.calls, isEmpty);
+    });
+
+    testWidgets('left asleep keeps the image in the editor', (tester) async {
+      await open(tester);
+      frame.unreachable = true;
+      ble.on = false;
+      await tester.tap(find.byTooltip('Upload to album'));
+      await pumpUntil(tester, () => shows('Turn on Bluetooth'));
+      await tester.tap(find.text('Cancel'));
+      await pumpUntil(
+        tester,
+        () => shows('Upload failed: The frame is still asleep.'),
+      );
+      expect(results, isEmpty);
+      expect(dithered(), findsWidgets);
+      expect(frame.uploads, isEmpty);
+      // And it can still be sent
+      ble.on = true;
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Upload to album'));
+      await pumpUntil(tester, () => results.isNotEmpty);
+      expect(frame.uploads, hasLength(1));
+    });
+
+    testWidgets('does not close the editor over the gallery', (tester) async {
+      final provider = await connectedProvider(frame);
+      await pumpScreen(
+        tester,
+        provider,
+        const GalleryScreen(),
+        size: const Size(1000, 1600),
+      );
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byType(GalleryScreen))).push(
+        MaterialPageRoute<bool>(
+          builder: (_) => PreviewScreen(
+            imageBytes: photo(60, 36),
+            filename: 'IMG_1.png',
+            album: 'Trips',
+            initialSettings: provider.processingSettings,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await pumpUntil(tester, () => dithered().evaluate().isNotEmpty);
+      frame.unreachable = true;
+      await tester.pump(const Duration(seconds: 61));
+      await tester.pump(const Duration(seconds: 61));
+      await tester.pumpAndSettle();
+      expect(provider.asleep, isTrue);
+      expect(ble.calls, isEmpty);
+      expect(dithered(), findsWidgets);
+      await tester.tap(find.byTooltip('Display on frame'));
+      await pumpUntil(tester, () => frame.uploads.isNotEmpty);
+      await pumpUntil(tester, () => !provider.asleep);
     });
   });
 }

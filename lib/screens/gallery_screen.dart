@@ -8,7 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../models/album.dart' show Album, PhotoInfo;
 import '../providers/device_provider.dart';
-import '../services/api_client.dart' show ApiException;
+import '../services/api_client.dart' show ApiException, FrameAsleepException;
 import '../services/saved_devices.dart';
 import 'ai_generation_screen.dart';
 import 'preview_screen.dart';
@@ -28,6 +28,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
   bool get _isSelecting => _selectedImages.isNotEmpty;
   bool _navigatingAway = false;
   bool _lockoutNoticed = false;
+  bool _asleepNoticed = false;
 
   @override
   void initState() {
@@ -46,7 +47,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
     });
   }
 
-  Future<void> _selectAlbum(String album) async {
+  /// [refresh]: the user asked for the frame's own list. [tapped]: they asked
+  /// for the album, which only needs the frame when none of it is cached.
+  Future<void> _selectAlbum(
+    String album, {
+    bool refresh = false,
+    bool tapped = false,
+  }) async {
     final provider = context.read<DeviceProvider>();
 
     // Show cached images immediately
@@ -66,7 +73,10 @@ class _GalleryScreenState extends State<GalleryScreen> {
         if (mounted) setState(() => _loadingImages = false);
         return;
       }
-      final images = await api.getImages(album);
+      final images = await api.getImages(
+        album,
+        wake: refresh || (tapped && cached.isEmpty),
+      );
       if (mounted && _selectedAlbum == album) {
         setState(() {
           _images = images;
@@ -445,6 +455,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
         .toList();
     final count = toMove.length;
     int moved = 0;
+    var asleep = false;
     String? reason;
     for (final filepath in toMove) {
       try {
@@ -452,11 +463,14 @@ class _GalleryScreenState extends State<GalleryScreen> {
         moved++;
       } catch (e) {
         reason ??= describeMoveFailure(e);
+        // Don't ask again for each of the rest
+        asleep = e is FrameAsleepException;
+        if (asleep) break;
       }
     }
 
     if (mounted) {
-      setState(() => _selectedImages.clear());
+      if (!asleep) setState(() => _selectedImages.clear());
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -500,18 +514,26 @@ class _GalleryScreenState extends State<GalleryScreen> {
     if (api == null) return;
 
     int deleted = 0;
+    FrameAsleepException? asleep;
     for (final filepath in _selectedImages.toList()) {
       try {
         await api.deleteImage(filepath);
         deleted++;
+      } on FrameAsleepException catch (e) {
+        asleep = e;
+        break;
       } catch (_) {}
     }
 
     if (mounted) {
-      setState(() => _selectedImages.clear());
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Deleted $deleted image(s)')));
+      if (asleep == null) setState(() => _selectedImages.clear());
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Deleted $deleted image(s)${asleep == null ? '' : ': $asleep'}',
+          ),
+        ),
+      );
       if (_selectedAlbum != null) _selectAlbum(_selectedAlbum!);
     }
   }
@@ -523,8 +545,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
     final battery = provider.batteryInfo;
     final sysInfo = provider.systemInfo;
 
-    // Navigate back if device goes offline (once only)
-    if (provider.deviceOffline && !_navigatingAway) {
+    // Navigate back if device goes offline (once only), which also closes an
+    // editor open above. One that can be woken needs neither.
+    if (provider.deviceOffline && !provider.asleep && !_navigatingAway) {
       _navigatingAway = true;
       // Read before disconnect(), which clears it. A frame that started asking
       // for a password is not offline, and saying so would send the owner
@@ -562,6 +585,21 @@ class _GalleryScreenState extends State<GalleryScreen> {
       });
     } else if (!provider.lockedOut) {
       _lockoutNoticed = false;
+    }
+
+    if (provider.asleep && !_asleepNoticed) {
+      _asleepNoticed = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('The frame is asleep. Using it wakes it.'),
+            ),
+          );
+        }
+      });
+    } else if (!provider.asleep) {
+      _asleepNoticed = false;
     }
 
     return Scaffold(
@@ -657,7 +695,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
                 return _AlbumChip(
                   album: album,
                   selected: album.name == _selectedAlbum,
-                  onTap: () => _selectAlbum(album.name),
+                  onTap: () => _selectAlbum(album.name, tapped: true),
                   onToggleEnabled: (value) => _toggleAlbumEnabled(album, value),
                   onDelete: album.name == 'Default'
                       ? null
@@ -689,7 +727,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
                     ),
                   )
                 : RefreshIndicator(
-                    onRefresh: () => _selectAlbum(_selectedAlbum!),
+                    onRefresh: () =>
+                        _selectAlbum(_selectedAlbum!, refresh: true),
                     child: GridView.builder(
                       padding: const EdgeInsets.all(8),
                       gridDelegate:
@@ -809,6 +848,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
             case 0:
               break;
             case 1:
+              // Nothing to show there yet: it fell asleep before saying
+              if (provider.config == null) provider.refreshConfig(wake: true);
               context.go('/settings');
           }
         },

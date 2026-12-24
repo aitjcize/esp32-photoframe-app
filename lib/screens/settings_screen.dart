@@ -269,7 +269,8 @@ class SettingsScreen extends StatelessWidget {
                   title: const Text('Auto Rotate'),
                   subtitle: const Text('Automatically cycle through images'),
                   value: config.autoRotate,
-                  onChanged: (v) => provider.updateConfig({'auto_rotate': v}),
+                  onChanged: (v) =>
+                      _save(context, provider, {'auto_rotate': v}),
                 ),
                 if (config.rotateSchedules != null)
                   // Every source setting is a schedule's (#180)
@@ -337,8 +338,9 @@ class SettingsScreen extends StatelessWidget {
                     SwitchListTile(
                       title: const Text('Save Downloaded Images'),
                       value: config.saveDownloadedImages,
-                      onChanged: (v) =>
-                          provider.updateConfig({'save_downloaded_images': v}),
+                      onChanged: (v) => _save(context, provider, {
+                        'save_downloaded_images': v,
+                      }),
                     ),
                     ListTile(
                       title: const Text('Access Token'),
@@ -380,7 +382,7 @@ class SettingsScreen extends StatelessWidget {
                         : const Text('Disabled'),
                     value: config.sleepScheduleEnabled,
                     onChanged: (v) =>
-                        provider.updateConfig({'sleep_schedule_enabled': v}),
+                        _save(context, provider, {'sleep_schedule_enabled': v}),
                   ),
                   if (config.sleepScheduleEnabled) ...[
                     ListTile(
@@ -417,16 +419,18 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   value: config.deepSleepEnabled,
                   onChanged: (v) =>
-                      provider.updateConfig({'deep_sleep_enabled': v}),
+                      _save(context, provider, {'deep_sleep_enabled': v}),
                 ),
 
                 if (config.bluetoothWake case final wake?)
                   ListTile(
                     title: const Text('Bluetooth Wake'),
                     subtitle: Text(
-                      wake.enabled
-                          ? '${wake.effectiveMode.module} · GPIO ${wake.gpio}'
-                          : 'Off',
+                      !wake.enabled
+                          ? 'Off'
+                          : wake.builtin
+                          ? 'Built-in radio'
+                          : '${wake.effectiveMode.module} · GPIO ${wake.gpio}',
                     ),
                     trailing: const Icon(Icons.bluetooth),
                     onTap: () async {
@@ -512,7 +516,8 @@ class SettingsScreen extends StatelessWidget {
                       'Checks daily and installs eligible firmware updates automatically.',
                     ),
                     value: config.autoUpdate!,
-                    onChanged: (v) => provider.updateConfig({'auto_update': v}),
+                    onChanged: (v) =>
+                        _save(context, provider, {'auto_update': v}),
                   ),
 
                 // === Device ===
@@ -658,7 +663,8 @@ class SettingsScreen extends StatelessWidget {
     if (legacyInterval != null) {
       updates['rotate_interval'] = legacyInterval;
     }
-    provider.updateConfig(updates);
+    if (!context.mounted) return;
+    _save(context, provider, updates);
   }
 
   Future<void> _editSchedules(
@@ -672,8 +678,8 @@ class SettingsScreen extends StatelessWidget {
             RotationScheduleScreen(schedules: config.rotateSchedules),
       ),
     );
-    if (result is List<Map<String, dynamic>>) {
-      provider.updateConfig({'rotate_schedules': result});
+    if (result is List<Map<String, dynamic>> && context.mounted) {
+      _save(context, provider, {'rotate_schedules': result});
     }
   }
 
@@ -681,6 +687,30 @@ class SettingsScreen extends StatelessWidget {
     final h = minutesFromMidnight ~/ 60;
     final m = minutesFromMidnight % 60;
     return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+  }
+
+  /// Offers again what a frame that stayed asleep didn't get
+  Future<void> _save(
+    BuildContext context,
+    DeviceProvider provider,
+    Map<String, dynamic> updates,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final device = provider.device;
+    Future<void> send() async {
+      // The offer outlives this screen: never for another frame
+      if (provider.device != device) return;
+      final error = await provider.updateConfig(updates);
+      if (error is! FrameAsleepException || !messenger.mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Not saved: $error'),
+          action: SnackBarAction(label: 'Try again', onPressed: send),
+        ),
+      );
+    }
+
+    await send();
   }
 
   // Generic text editor dialog
@@ -708,7 +738,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           FilledButton(
             onPressed: () {
-              provider.updateConfig({key: controller.text.trim()});
+              _save(context, provider, {key: controller.text.trim()});
               Navigator.pop(context);
             },
             child: const Text('Save'),
@@ -910,7 +940,7 @@ class SettingsScreen extends StatelessWidget {
               if (passCtrl.text.isNotEmpty) {
                 updates['wifi_password'] = passCtrl.text;
               }
-              provider.updateConfig(updates);
+              _save(context, provider, updates);
               Navigator.pop(context);
             },
             child: const Text('Save'),
@@ -935,7 +965,7 @@ class SettingsScreen extends StatelessWidget {
         children: options.entries.map((e) {
           return SimpleDialogOption(
             onPressed: () {
-              provider.updateConfig({key: e.key});
+              _save(context, provider, {key: e.key});
               Navigator.pop(context);
             },
             child: Text(e.value),
@@ -956,8 +986,8 @@ class SettingsScreen extends StatelessWidget {
       minute: currentMinutes % 60,
     );
     final picked = await showTimePicker(context: context, initialTime: initial);
-    if (picked != null) {
-      provider.updateConfig({key: picked.hour * 60 + picked.minute});
+    if (picked != null && context.mounted) {
+      _save(context, provider, {key: picked.hour * 60 + picked.minute});
     }
   }
 
@@ -999,7 +1029,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           FilledButton(
             onPressed: () {
-              provider.updateConfig({
+              _save(context, provider, {
                 'http_header_key': keyCtrl.text.trim(),
                 'http_header_value': valCtrl.text.trim(),
               });
@@ -1595,6 +1625,10 @@ class _OtaSectionState extends State<_OtaSection> {
     } catch (e) {
       if (!mounted) return;
       final message = e is ApiException ? e.body : e.toString();
+      if (e is FrameAsleepException) {
+        _fail('Failed to $action: $message');
+        return;
+      }
       // A lost PUT reply can mean the frame already saved the new channel.
       if (requestedChannel != null) setState(() => _channel = null);
       if (e is ApiException && (e.isUnauthorized || e.isRateLimited)) {

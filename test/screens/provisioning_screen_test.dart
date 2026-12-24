@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/screens/provisioning_screen.dart';
 import 'package:esp32_photoframe_app/screens/wifi_qr_scan_screen.dart';
@@ -7,6 +8,7 @@ import 'package:esp32_photoframe_app/services/wifi_qr.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:esp32_photoframe_app/services/wifi_binding.dart';
 import 'package:http/http.dart' as http;
 
@@ -115,16 +117,28 @@ class FakeSetupBle implements BluetoothSetup {
   final commands = <String>[];
   bool denied = false;
   bool dropSave = false;
+  bool unreachable = false;
+  bool asleep = false;
   bool closed = false;
   @override
   Future<List<SetupFrame>> scan() async {
     if (denied) throw StateError('Denied');
-    return [SetupFrame(qr.ssid, -70, bleId: 'id')];
+    return [
+      asleep
+          ? SetupFrame(qr.ssid, -70, wakeId: 'n32')
+          : SetupFrame(qr.ssid, -70, bleId: 'id'),
+    ];
   }
 
   @override
-  Future<void> connect(String id, WifiQr code) async {
-    expect(id, 'id');
+  Future<void> connect(
+    SetupFrame frame,
+    WifiQr code, {
+    void Function()? onWake,
+  }) async {
+    expect(frame.wakeId ?? frame.bleId, asleep ? 'n32' : 'id');
+    if (asleep) onWake?.call();
+    if (unreachable) throw TimeoutException('No answer');
     expect(code, qr);
   }
 
@@ -216,14 +230,45 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> openBle(WidgetTester tester) async {
+  Future<void> openBle(WidgetTester tester, {bool asleep = false}) async {
     await wait(tester);
-    expect(find.text('Bluetooth setup'), findsOneWidget);
+    expect(
+      find.text(asleep ? 'Bluetooth setup \u2022 Asleep' : 'Bluetooth setup'),
+      findsOneWidget,
+    );
     await tester.tap(find.text(FakeSetupBle.qr.ssid));
     await tester.pumpAndSettle();
     await scan(tester, FakeSetupBle.qr);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a frame asleep during setup is listed and woken', (
+    tester,
+  ) async {
+    final ble = FakeSetupBle()..asleep = true;
+    await withScreen(tester, isIOS: true, ble: ble, () async {
+      await openBle(tester, asleep: true);
+      expect(ble.commands, ['info', 'scan']);
+      expect(find.text('Home & Cafe'), findsOneWidget);
+      // Only a finished setup ties the radio to the frame
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('setup_radio:${FakeSetupBle.qr.ssid}'), isNull);
+      await configure(tester, 'Home & Cafe');
+      await submit(tester);
+      expect(prefs.getString('setup_radio:${FakeSetupBle.qr.ssid}'), 'n32');
+    });
+  });
+
+  testWidgets('a frame never reached is not reported as a lost connection', (
+    tester,
+  ) async {
+    final ble = FakeSetupBle()..unreachable = true;
+    await withScreen(tester, isIOS: true, ble: ble, () async {
+      await openBle(tester);
+      expect(find.textContaining('Could not connect'), findsOneWidget);
+      expect(find.textContaining('Lost the Bluetooth'), findsNothing);
+    });
+  });
 
   testWidgets('one row prefers Bluetooth and saves without joining the AP', (
     tester,

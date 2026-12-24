@@ -1,21 +1,41 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import '../models/bluetooth_wake.dart';
 import '../models/device.dart';
+import '../providers/device_provider.dart';
 import '../services/bluetooth_wake.dart';
 
-/// Return the selected local ID only after an explicit, successful wake.
+/// Wakes [device] over Bluetooth and waits until it answers over WiFi. Pops
+/// true once it can be opened. A phone that can't use the radio's address (iOS
+/// hides them) finds a built-in one by its name, and has a module, whose name
+/// the app can't know, picked from a scan once.
 class BluetoothWakeDialog extends StatefulWidget {
   const BluetoothWakeDialog({
     super.key,
     required this.device,
     required this.target,
+    required this.isReachable,
+    required this.onWoken,
   });
 
   final Device device;
   final WakeTarget target;
+
+  /// Whether the frame answers now, or null when this phone can't tell.
+  final Future<bool?> Function() isReachable;
+
+  /// Called with the radio's ID on this phone once it took the wake signal.
+  final Future<void> Function(String id) onWoken;
+
+  /// A cold boot, WiFi and a DHCP lease.
+  static const patience = Duration(seconds: 45);
+
+  /// How long to give a frame this phone can't check on.
+  static const blindWait = Duration(seconds: 10);
 
   @override
   State<BluetoothWakeDialog> createState() => _BluetoothWakeDialogState();
@@ -27,68 +47,194 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
   late String _id = _useMac ? widget.target.mac : widget.target.localId;
   List<BleDevice> _found = [];
   String? _error;
-  String? _busy;
+  String? _busy = _waking;
+  // Bluetooth is in use: leaving now could keep the wake signal on
+  bool _radio = false;
+  final _closed = Completer<void>();
 
-  Future<void> _run({required bool scan}) async {
+  static const _waking = 'Waking the frame…';
+
+  bool get _named => widget.target.name.isNotEmpty;
+
+  @override
+  void dispose() {
+    _closed.complete();
+    super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  Future<void> _start() async {
+    final awake = await widget.isReachable();
+    if (!mounted) return;
+    if (awake == true) {
+      Navigator.pop(context, true);
+      return;
+    }
+    setState(() => _busy = null);
+    if (_id.isNotEmpty || _named) await _wake();
+  }
+
+  Future<void> _use(String busy, Future<void> Function() action) async {
     if (_busy != null) return;
     setState(() {
       _error = null;
       _found = [];
-      _busy = scan
-          ? 'Looking for nearby modules…'
-          : widget.target.mode == WakeMode.link
-          ? 'Connecting to wake the frame…'
-          : 'Sending wake pulse…';
+      _busy = busy;
+      _radio = true;
     });
     try {
-      if (scan) {
+      await action();
+    } catch (e) {
+      _error = e is WakeException
+          ? e.message
+          : 'Bluetooth failed. Check your permissions and move closer to the frame.';
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = null;
+          _radio = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _scan() =>
+      _use('Looking for nearby Bluetooth devices…', () async {
         final devices = await BluetoothWake.scan();
         if (devices.isEmpty) {
           throw const WakeException('No nearby devices found.');
         }
         _found = devices;
-      } else {
-        await BluetoothWake.wake(_id, mode: widget.target.mode);
-        if (mounted) Navigator.pop(context, _id);
+      });
+
+  static const _notFound =
+      'Could not reach the frame. Move closer and try again.';
+
+  /// Finds a built-in radio by its name. False when the dialog was closed.
+  Future<bool> _find() async {
+    if (!mounted) return false;
+    // Nothing is signalled yet, so this can be cancelled
+    setState(() => _radio = false);
+    final id = await BluetoothWake.find(
+      widget.target.name,
+      cancelled: _closed.future,
+    );
+    if (!mounted) return false;
+    if (id == null) throw const WakeException(_notFound);
+    setState(() {
+      _id = id;
+      _radio = true;
+    });
+    return true;
+  }
+
+  Future<void> _wake() async {
+    await _use(_waking, () async {
+      if (_id.isNotEmpty) {
+        try {
+          return await BluetoothWake.wake(_id, mode: widget.target.mode);
+        } on WrongRadioException {
+          if (!_named) rethrow;
+        }
       }
-    } catch (e) {
-      _error = e is WakeException
-          ? e.message
-          : 'Bluetooth failed. Check your permissions and move closer to the module.';
-    } finally {
-      if (mounted) setState(() => _busy = null);
+      if (!await _find()) return;
+      try {
+        await BluetoothWake.wake(_id, mode: widget.target.mode);
+      } on WrongRadioException {
+        throw const WakeException(_notFound);
+      }
+    });
+    if (!mounted || _error != null) return;
+    setState(() => _busy = 'Waiting for it to start…');
+    await widget.onWoken(_id);
+    if (await _online()) {
+      if (mounted) Navigator.pop(context, true);
+      return;
     }
+    if (!mounted) return;
+    setState(() {
+      _busy = null;
+      // Look for it again, in case the remembered one isn't it
+      if (_named && !_useMac) _id = '';
+      _error =
+          'The frame did not come online. '
+          'Check that ${_named ? '' : 'you picked its own radio and that '}'
+          'this phone is on the same network.';
+    });
+  }
+
+  Future<bool> _online() async {
+    final waited = Stopwatch()..start();
+    var elapsed = Duration.zero;
+    const step = Duration(seconds: 1);
+    while (mounted) {
+      final reachable = await widget.isReachable();
+      if (reachable == true) return true;
+      final limit = reachable == null
+          ? BluetoothWakeDialog.blindWait
+          : BluetoothWakeDialog.patience;
+      // Checks can take seconds of their own
+      final spent = waited.elapsed > elapsed ? waited.elapsed : elapsed;
+      if (spent >= limit) return reachable == null;
+      await Future<void>.delayed(step);
+      elapsed += step;
+    }
+    return false;
   }
 
   @override
   Widget build(BuildContext context) {
     final busy = _busy != null;
     return PopScope(
-      canPop: !busy,
+      canPop: !_radio,
       child: AlertDialog(
-        title: Text('Wake ${widget.device.name}'),
+        title: Text(widget.device.name),
         scrollable: true,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Only use the Newbit ${widget.target.mode.module} wired to this frame.',
-            ),
-            if (widget.target.mode == WakeMode.link)
-              const Text(
-                'A brief connection triggers LINK. Check the module identity before waking.',
-              ),
-            if (_id.isNotEmpty) Text('Module: $_id'),
-            if (!_useMac && !busy) ...[
-              if (_ios)
-                const Text(
-                  'iOS hides MAC addresses. Select the module on this phone.',
+            if (busy) ...[
+              const LinearProgressIndicator(),
+              const SizedBox(height: 12),
+              Text(_busy!),
+            ] else ...[
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
                 ),
-              TextButton.icon(
-                icon: const Icon(Icons.bluetooth_searching),
-                onPressed: () => _run(scan: true),
-                label: const Text('Scan nearby'),
-              ),
+              if (_named)
+                const SizedBox()
+              else if (_id.isEmpty)
+                Text(
+                  '${_ios ? 'iOS hides Bluetooth addresses. ' : ''}'
+                  "Pick this frame's radio once, and this phone will "
+                  'remember it.',
+                )
+              else
+                Text('Radio: $_id'),
+              if (widget.target.mode == WakeMode.link)
+                const Text(
+                  'Connecting is enough to wake a frame, so pick only the '
+                  'module wired to this one.',
+                ),
+              // Also after a failure: another radio may have been picked
+              if (!_named && (!_useMac || _error != null))
+                TextButton.icon(
+                  icon: const Icon(Icons.bluetooth_searching),
+                  onPressed: _scan,
+                  label: const Text('Scan nearby'),
+                ),
               for (final device in _found)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -103,36 +249,52 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
                   onTap: () => setState(() {
                     _id = device.deviceId;
                     _found = [];
+                    _error = null;
                   }),
                 ),
             ],
-            if (_busy != null) ...[
-              const LinearProgressIndicator(),
-              Text(_busy!),
-            ],
-            if (_error != null)
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
           ],
         ),
         actions: [
           TextButton(
-            onPressed: busy ? null : () => Navigator.pop(context),
+            onPressed: _radio ? null : () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
-            onPressed: busy || _id.isEmpty || _found.isNotEmpty
-                ? null
-                : () => _run(scan: false),
-            child: const Text('Wake'),
-          ),
+          if (!busy)
+            FilledButton(
+              onPressed: (_id.isEmpty && !_named) || _found.isNotEmpty
+                  ? null
+                  : _wake,
+              child: Text(_error == null ? 'Wake' : 'Try again'),
+            ),
         ],
       ),
     );
   }
 }
+
+/// Wakes the connected frame from any screen, over the navigator of [key].
+WakePrompt wakePromptOn(GlobalKey<NavigatorState> key) =>
+    ({
+      required device,
+      required target,
+      required isReachable,
+      required onWoken,
+    }) async {
+      final context = key.currentContext;
+      if (context == null) return false;
+      final woken = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => BluetoothWakeDialog(
+          device: device,
+          target: target,
+          isReachable: isReachable,
+          onWoken: onWoken,
+        ),
+      );
+      return woken ?? false;
+    };
 
 class BluetoothWakeSettings extends StatefulWidget {
   const BluetoothWakeSettings({super.key, required this.config});
@@ -169,6 +331,7 @@ class _BluetoothWakeSettingsState extends State<BluetoothWakeSettings> {
         _pin,
         address,
         mode: _mode,
+        builtin: widget.config.builtin,
       ),
     );
   }
@@ -176,6 +339,7 @@ class _BluetoothWakeSettingsState extends State<BluetoothWakeSettings> {
   @override
   Widget build(BuildContext context) {
     final pins = widget.config.pins;
+    final builtin = widget.config.builtin;
     return AlertDialog(
       title: const Text('Bluetooth Wake'),
       scrollable: true,
@@ -184,11 +348,13 @@ class _BluetoothWakeSettingsState extends State<BluetoothWakeSettings> {
         children: [
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text(_mode == null ? 'Enable XY-MBO26A' : 'Enable wake'),
+            title: Text(
+              _mode == null && !builtin ? 'Enable XY-MBO26A' : 'Enable wake',
+            ),
             value: _enabled,
             onChanged: (v) => setState(() => _enabled = v),
           ),
-          if (_mode != null) ...[
+          if (_mode != null && !builtin) ...[
             const Text('Newbit module'),
             DropdownButton<WakeMode>(
               value: _mode,
@@ -212,23 +378,27 @@ class _BluetoothWakeSettingsState extends State<BluetoothWakeSettings> {
                   : 'Send a short pulse to IO1 over Bluetooth.',
             ),
           ],
-          DropdownButton<int>(
-            value: _pin,
-            isExpanded: true,
-            items: [
-              for (final pin in pins)
-                DropdownMenuItem(
-                  value: pin,
-                  child: Text('GPIO $pin${pin == pins.first ? " (Wake)" : ""}'),
-                ),
-            ],
-            onChanged: (pin) => setState(() => _pin = pin!),
-          ),
-          Text(
-            _pin == pins.first
-                ? 'Shared Wake requires hardware inversion and a pulse limiter. Holding Wake for 5 seconds can reset WiFi.'
-                : 'Use a direct active-high signal on this dedicated input.',
-          ),
+          if (!builtin) ...[
+            DropdownButton<int>(
+              value: _pin,
+              isExpanded: true,
+              items: [
+                for (final pin in pins)
+                  DropdownMenuItem(
+                    value: pin,
+                    child: Text(
+                      'GPIO $pin${pin == pins.first ? " (Wake)" : ""}',
+                    ),
+                  ),
+              ],
+              onChanged: (pin) => setState(() => _pin = pin!),
+            ),
+            Text(
+              _pin == pins.first
+                  ? 'Shared Wake requires hardware inversion and a pulse limiter. Holding Wake for 5 seconds can reset WiFi.'
+                  : 'Use a direct active-high signal on this dedicated input.',
+            ),
+          ],
           const SizedBox(height: 16),
           TextField(
             controller: _mac,

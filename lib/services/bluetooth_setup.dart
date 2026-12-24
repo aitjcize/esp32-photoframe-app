@@ -7,25 +7,33 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:universal_ble/universal_ble.dart';
 
+import 'bluetooth_wake.dart';
 import 'wifi_qr.dart';
 
 class SetupFrame {
-  const SetupFrame(this.ssid, this.signal, {this.bleId});
+  const SetupFrame(this.ssid, this.signal, {this.bleId, this.wakeId});
   final String ssid;
   final int? signal;
+
+  /// The frame's own setup service, while it is awake.
   final String? bleId;
+
+  /// A separate radio that stays on while the frame sleeps, and wakes it.
+  final String? wakeId;
 
   static SetupFrame? advertised(BleDevice device) {
     final name = device.rawName ?? '';
-    if (!device.services.contains(BluetoothSetup.service) ||
-        device.connectable == false ||
+    if (device.connectable == false ||
         !RegExp(r'^PF-[0-9A-F]{5}$').hasMatch(name)) {
       return null;
     }
+    // Both radios use this name. Only the frame itself has the service.
+    final awake = device.services.contains(BluetoothSetup.service);
     return SetupFrame(
       'PhotoFrame - ${name.substring(3)}',
       device.rssi,
-      bleId: device.deviceId,
+      bleId: awake ? device.deviceId : null,
+      wakeId: awake ? null : device.deviceId,
     );
   }
 
@@ -35,12 +43,17 @@ class SetupFrame {
     final byName = <String, SetupFrame>{};
     for (final frame in frames) {
       final old = byName[frame.ssid];
-      if (old == null ||
-          (old.bleId == null && frame.bleId != null) ||
-          ((old.bleId == null) == (frame.bleId == null) &&
-              (frame.signal ?? -128) > (old.signal ?? -128))) {
+      if (old == null) {
         byName[frame.ssid] = frame;
+        continue;
       }
+      final stronger = (frame.signal ?? -128) > (old.signal ?? -128);
+      byName[frame.ssid] = SetupFrame(
+        frame.ssid,
+        stronger ? frame.signal : old.signal,
+        bleId: frame.bleId ?? old.bleId,
+        wakeId: frame.wakeId ?? old.wakeId,
+      );
     }
     return byName.values.toList();
   }
@@ -49,17 +62,30 @@ class SetupFrame {
 /// Foreground setup only. An authenticated response is required even when
 /// the frame is about to restart. Never retry a save on another transport.
 class BluetoothSetup {
+  BluetoothSetup({bool? onPhone})
+    : _onPhone = onPhone ?? (Platform.isAndroid || Platform.isIOS);
+  final bool _onPhone;
+
   static const service = '94df3000-3bdb-479b-a07c-64a420e18c1b';
   static const _challenge = '94df3001-3bdb-479b-a07c-64a420e18c1b';
   static const _data = '94df3002-3bdb-479b-a07c-64a420e18c1b';
   static const _timeout = Duration(seconds: 8);
+
+  /// The radio that stays on advertises every few seconds.
+  static const _scanTime = Duration(seconds: 5);
+
+  /// A cold boot until the frame advertises its setup service.
+  static const _bootTime = Duration(seconds: 45);
   String? _id;
   SetupExchange? _exchange;
   final _stop = Completer<void>();
   bool get _closed => _stop.isCompleted;
 
-  Future<List<SetupFrame>> scan() async {
-    if (!Platform.isAndroid && !Platform.isIOS) return [];
+  Future<List<SetupFrame>> scan() => _scan(_scanTime);
+
+  /// Ends early once [until] is found awake.
+  Future<List<SetupFrame>> _scan(Duration time, {String? until}) async {
+    if (!_onPhone) return [];
     await UniversalBle.requestPermissions().timeout(
       const Duration(seconds: 60),
     );
@@ -71,15 +97,22 @@ class BluetoothSetup {
       return [];
     }
     final found = <SetupFrame>[];
+    final awake = Completer<void>();
     final sub = UniversalBle.scanStream.listen((device) {
       final frame = SetupFrame.advertised(device);
-      if (frame != null) found.add(frame);
+      if (frame == null) return;
+      found.add(frame);
+      if (frame.ssid == until && frame.bleId != null && !awake.isCompleted) {
+        awake.complete();
+      }
     }, onError: (Object _) {});
     try {
-      await UniversalBle.startScan(
-        scanFilter: ScanFilter(withServices: [service]),
-      ).timeout(_timeout);
-      await _stop.future.timeout(const Duration(seconds: 3), onTimeout: () {});
+      // No service filter: the radio of a sleeping frame has none to match
+      await UniversalBle.startScan().timeout(_timeout);
+      await Future.any([
+        _stop.future,
+        awake.future,
+      ]).timeout(time, onTimeout: () {});
     } finally {
       await sub.cancel();
       await UniversalBle.stopScan().timeout(_timeout);
@@ -87,9 +120,22 @@ class BluetoothSetup {
     return SetupFrame.merge(found);
   }
 
-  Future<void> connect(String id, WifiQr qr) async {
+  /// Wakes [frame] first if it sleeps, telling [onWake].
+  Future<void> connect(
+    SetupFrame frame,
+    WifiQr qr, {
+    void Function()? onWake,
+  }) async {
     if (_closed || qr.password.length != 12 || qr.type.toUpperCase() != 'WPA') {
       throw const FormatException('Scan the setup QR code on this frame.');
+    }
+    final id = await _awakeId(frame, onWake);
+    if (_closed || id == null) {
+      if (_closed) return;
+      throw const WakeException(
+        "Could not find the frame's setup over Bluetooth. Move closer and try "
+        'again.',
+      );
     }
     _id = id;
     await UniversalBle.connect(id, timeout: _timeout);
@@ -119,6 +165,24 @@ class BluetoothSetup {
         timeout: _timeout,
       ),
     );
+  }
+
+  Future<String?> _awakeId(SetupFrame frame, void Function()? onWake) async {
+    final wakeId = frame.wakeId;
+    if (wakeId == null) return frame.bleId;
+    Future<String?> find(Duration time) async {
+      for (final found in await _scan(time, until: frame.ssid)) {
+        if (found.ssid == frame.ssid && found.bleId != null) return found.bleId;
+      }
+      return null;
+    }
+
+    // Look again: scanning the QR takes long enough to fall asleep or wake
+    final id = await find(_scanTime);
+    if (id != null || _closed) return id;
+    onWake?.call();
+    await BluetoothWake.wake(wakeId);
+    return _closed ? null : find(_bootTime);
   }
 
   Future<String> request(String command) => _exchange!.request(command);

@@ -9,6 +9,7 @@ import 'package:wifi_scan/wifi_scan.dart';
 
 import '../models/device.dart';
 import '../services/bluetooth_setup.dart';
+import '../services/bluetooth_wake.dart';
 import '../services/hotspot_wifi.dart';
 import '../services/saved_devices.dart';
 import '../services/wifi_save.dart';
@@ -68,6 +69,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   // The setup QR names the hotspot on Android and during Bluetooth setup.
   String? _hotspotSsid;
   String? _hotspotPassword;
+  // The built-in radio that woke this frame, by this phone's ID for it
+  String? _radioId;
   List<dynamic> _wifiNetworks = [];
   String? _selectedSsid;
   final _passwordController = TextEditingController();
@@ -214,12 +217,25 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   static const _joinHelp =
       'To open this hotspot in ESP Frame, enable WiFi and location services and allow location access for ESP Frame.';
 
-  void _bleError() {
+  /// [error] is null once the settings were sent: whether they arrived is
+  /// then unknown.
+  void _bleError([Object? error, bool connected = true]) {
+    if (error != null) debugPrint('Bluetooth setup failed: $error');
     unawaited(_bluetooth?.close());
     if (!mounted) return;
     setState(() {
       _step = _ProvisionStep.error;
-      _errorMessage = _hotspotMode
+      _errorMessage = error is WakeException
+          ? error.message
+          : !connected
+          ? 'Could not connect to the frame over Bluetooth, so nothing was '
+                'changed. Move closer and try again.\n\n'
+                'Details: $error'
+          : error != null
+          ? 'Lost the Bluetooth connection to the frame, so nothing was changed. '
+                'If its setup screen is still showing, stay close and try again.\n\n'
+                'Details: $error'
+          : _hotspotMode
           ? 'Bluetooth setup could not be confirmed. If the frame restarted, use the hotspot details below to join it before retrying.'
           : 'Bluetooth setup could not be confirmed. Check the frame before retrying or use its WiFi hotspot.';
     });
@@ -282,7 +298,10 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     String? password;
     final qr = await Navigator.of(context).push<WifiQr>(
       MaterialPageRoute(
-        builder: (_) => WifiQrScanScreen(hotspotName: hotspot.ssid),
+        builder: (_) => WifiQrScanScreen(
+          hotspotName: hotspot.ssid,
+          viaBluetooth: hotspot.bleId != null || hotspot.wakeId != null,
+        ),
       ),
     );
     if (qr == null || !mounted) return;
@@ -297,6 +316,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     }
     if (qr.type.toLowerCase() != 'nopass') password = qr.password;
     _hotspotSsid = hotspot.ssid;
+    _radioId = hotspot.wakeId == hotspot.bleId ? null : hotspot.wakeId;
     _hotspotPassword = password;
 
     setState(() {
@@ -304,13 +324,25 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       _statusMessage = 'Connecting to ${hotspot.ssid}...';
     });
 
-    if (hotspot.bleId != null) {
+    if (hotspot.bleId != null || hotspot.wakeId != null) {
       _viaBle = true;
+      var connected = false;
       try {
-        await _bluetooth!.connect(hotspot.bleId!, qr);
+        await _bluetooth!.connect(
+          hotspot,
+          qr,
+          onWake: () {
+            if (!mounted) return;
+            setState(
+              () => _statusMessage =
+                  'Waking the frame. This can take up to a minute...',
+            );
+          },
+        );
+        connected = true;
         if (mounted) await _fetchWifiNetworks();
-      } catch (_) {
-        _bleError();
+      } catch (e) {
+        _bleError(e, connected);
       }
       return;
     }
@@ -431,7 +463,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       await _loadCurrentSettings();
       if (!mounted) return;
       final networks =
-          jsonDecode(await _read('scan', '/api/wifi/scan', 10))
+          jsonDecode(await _read('scan', '/api/wifi/scan', 25))
               as List<dynamic>;
       networks.sort(
         (a, b) =>
@@ -446,7 +478,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
         });
       }
     } catch (e) {
-      if (_viaBle) return _bleError();
+      if (_viaBle) return _bleError(e);
       if (mounted) {
         setState(() {
           _step = _ProvisionStep.error;
@@ -510,10 +542,14 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   Future<bool> _save(Map<String, String> fields) async {
     if (_viaBle) {
       try {
-        return await _bluetooth!.request(
-              'save:${Uri(queryParameters: fields).query}',
-            ) ==
-            'ok';
+        final reply = await _bluetooth!.request(
+          'save:${Uri(queryParameters: fields).query}',
+        );
+        final id = _radioId;
+        if (reply == 'ok' && id != null) {
+          await SavedDevices.rememberSetupRadio(_hotspotSsid!, id);
+        }
+        return reply == 'ok';
       } finally {
         await _bluetooth!.close();
       }
@@ -719,6 +755,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                           subtitle: Text(
                             ap.bleId != null
                                 ? 'Bluetooth setup'
+                                : ap.wakeId != null
+                                ? 'Bluetooth setup \u2022 Asleep'
                                 : 'Signal: ${ap.signal} dBm',
                           ),
                           trailing: const Icon(Icons.chevron_right),
@@ -727,7 +765,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                       },
                     ),
                   ),
-                  if (_frames.any((frame) => frame.bleId != null))
+                  if (_frames.any((f) => f.bleId != null || f.wakeId != null))
                     _wifiInstead(),
                 ],
               );
@@ -746,7 +784,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
               ),
               const SizedBox(height: 16),
               const Text(
-                'Scan the "Scan to connect WiFi" QR code on your\n'
+                'Scan the "Scan to connect" QR code on your\n'
                 'frame\'s screen with the Camera app and tap Join,\n'
                 'then return here.',
                 textAlign: TextAlign.center,

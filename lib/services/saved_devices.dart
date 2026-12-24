@@ -109,11 +109,36 @@ class SavedDevices {
     if (values == null) return null;
     final mode = switch (values.length) {
       3 => WakeMode.pulse, // Original phone associations predate LINK.
-      4 => WakeMode.parse(values[3]),
+      4 || 5 => WakeMode.parse(values[3]),
       _ => null,
     };
     if (mode == null) return null;
-    return (frameId: values[0], mac: values[1], localId: values[2], mode: mode);
+    return (
+      frameId: values[0],
+      mac: values[1],
+      localId: values[2],
+      mode: mode,
+      name: values.elementAtOrNull(4) ?? '',
+    );
+  }
+
+  static List<String> _targetValues(WakeTarget target) => [
+    target.frameId,
+    target.mac,
+    target.localId,
+    target.mode.name,
+    if (target.name.isNotEmpty) target.name,
+  ];
+
+  // Setup knows the radio before the frame has an address to save it under.
+  // The setup SSID is built from the frame's ID, which ties the two.
+  static String _setupRadioKey(String ssid) => 'setup_radio:$ssid';
+
+  /// Remembers [id], this phone's ID for the radio of the frame that was just
+  /// set up under [ssid], until that frame reports a built-in radio.
+  static Future<void> rememberSetupRadio(String ssid, String id) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_setupRadioKey(ssid), id);
   }
 
   static Future<void> checkWakeIdentity(Device device, String frameId) async {
@@ -146,31 +171,41 @@ class SavedDevices {
     return _wakeKeys(prefs, device, frameId).any(prefs.containsKey);
   }
 
-  static Future<void> cacheWakeConfig(
+  /// Saves how to wake [device], or forgets it when [radio] is null.
+  static Future<void> cacheWakeRadio(
     Device device,
     String frameId,
-    BluetoothWakeConfig? config,
+    WakeRadio? radio,
   ) async {
     final prefs = await SharedPreferences.getInstance();
+    final ssid = hotspotSsidFor(frameId);
+    // Setup only knows built-in radios, which are the ones with a name
+    final setupId = radio != null && radio.name.isNotEmpty && ssid.isNotEmpty
+        ? prefs.getString(_setupRadioKey(ssid))
+        : null;
     // A .local name and an IP address can be shortcuts to the same frame.
     final writes = <Future<bool>>[];
     for (final key in _wakeKeys(prefs, device, frameId)) {
-      final old = _readTarget(prefs, key);
-      if (config == null || !config.enabled) {
+      if (radio == null) {
         if (prefs.containsKey(key)) writes.add(prefs.remove(key));
-      } else if (old?.frameId != frameId ||
-          old?.mac != config.mac ||
-          old?.mode != config.effectiveMode) {
-        writes.add(
-          prefs.setStringList(key, [
-            frameId,
-            config.mac,
-            '',
-            config.effectiveMode.name,
-          ]),
-        );
+        continue;
+      }
+      final saved = _readTarget(prefs, key);
+      final old = saved?.frameId == frameId ? saved : null;
+      final mac = radio.mac ?? old?.mac ?? '';
+      final sameRadio = old?.mac == mac && old?.mode == radio.mode;
+      final target = (
+        frameId: frameId,
+        mac: mac,
+        localId: setupId ?? (sameRadio ? old!.localId : ''),
+        mode: radio.mode,
+        name: radio.name.isEmpty && sameRadio ? old!.name : radio.name,
+      );
+      if (saved != target) {
+        writes.add(prefs.setStringList(key, _targetValues(target)));
       }
     }
+    if (setupId != null) writes.add(prefs.remove(_setupRadioKey(ssid)));
     await Future.wait(writes);
   }
 
@@ -181,12 +216,16 @@ class SavedDevices {
   ) async {
     final prefs = await SharedPreferences.getInstance();
     if (wakeTarget(prefs, device) == target) {
-      await prefs.setStringList(_wakeKey(device), [
-        target.frameId,
-        target.mac,
-        id,
-        target.mode.name,
-      ]);
+      await prefs.setStringList(
+        _wakeKey(device),
+        _targetValues((
+          frameId: target.frameId,
+          mac: target.mac,
+          localId: id,
+          mode: target.mode,
+          name: target.name,
+        )),
+      );
     }
   }
 
@@ -205,7 +244,7 @@ class SavedDevices {
 
   static Future<void> clearWakeTarget(Device device, {String? frameId}) async {
     final prefs = await SharedPreferences.getInstance();
-    await cacheWakeConfig(
+    await cacheWakeRadio(
       device,
       frameId ?? wakeTarget(prefs, device)?.frameId ?? '',
       null,
@@ -223,12 +262,7 @@ class SavedDevices {
     await removeDevice(old);
     await addDevice(next);
     if (target != null && frameId.isNotEmpty && target.frameId == frameId) {
-      await prefs.setStringList(_wakeKey(next), [
-        frameId,
-        target.mac,
-        target.localId,
-        target.mode.name,
-      ]);
+      await prefs.setStringList(_wakeKey(next), _targetValues(target));
     } else {
       await prefs.remove(_wakeKey(next));
     }

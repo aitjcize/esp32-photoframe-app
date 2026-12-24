@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
+import 'package:esp32_photoframe_app/screens/bluetooth_wake_dialog.dart';
 import 'package:esp32_photoframe_app/services/api_client.dart';
 import 'package:esp32_photoframe_app/services/hotspot_wifi.dart';
 import 'package:esp32_photoframe_app/services/wifi_binding.dart';
@@ -122,6 +123,7 @@ Future<void> pumpScreen(
         ),
     ],
   );
+  provider.wakePrompt = wakePromptOn(router.routerDelegate.navigatorKey);
   await tester.pumpWidget(
     ChangeNotifierProvider<DeviceProvider>(
       create: (_) => provider,

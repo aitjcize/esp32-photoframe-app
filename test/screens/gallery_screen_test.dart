@@ -12,7 +12,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:universal_ble/universal_ble.dart';
 
+import '../support/fake_ble.dart';
 import '../support/fake_frame.dart';
 import '../support/fake_image_picker.dart';
 import '../support/harness.dart';
@@ -535,6 +537,81 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.byType(PreviewScreen), findsNothing);
+    });
+  });
+
+  group('a sleeping frame that can be woken', () {
+    late FakeBle ble;
+
+    setUp(() {
+      frame.systemInfo.addAll(fakeRadioInfo);
+      UniversalBle.setInstance(ble = FakeBle());
+      ble.onPress = (_) => frame.unreachable = false;
+    });
+
+    testWidgets('keeps the gallery open and says so once', (tester) async {
+      final provider = await open(tester);
+      frame.unreachable = true;
+      await tester.pump(const Duration(seconds: 61));
+      await tester.pump();
+      expect(find.textContaining('The frame is asleep'), findsOneWidget);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 61));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('The frame is asleep'), findsNothing);
+      expect(find.byType(GalleryScreen), findsOneWidget);
+      expect(provider.device, isNotNull);
+      expect(ble.calls, isEmpty);
+    });
+
+    testWidgets('wakes for next image', (tester) async {
+      await open(tester);
+      frame.unreachable = true;
+      await tester.tap(find.byTooltip('Next image'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Display updated'), findsOneWidget);
+      expect(frame.requestsTo('POST', '/api/rotate'), hasLength(2));
+    });
+
+    testWidgets('left asleep, is asked about once for a whole selection', (
+      tester,
+    ) async {
+      await open(tester);
+      frame.unreachable = true;
+      ble.on = false;
+      await tester.longPress(tiles().first);
+      await tester.pumpAndSettle();
+      await tapAndSettle(tester, tiles().at(1));
+      await tapAndSettle(tester, find.byTooltip('Delete selected'));
+      await tapAndSettle(tester, find.text('Delete'));
+      expect(find.text('Turn on Bluetooth and try again.'), findsOneWidget);
+      await tapAndSettle(tester, find.text('Cancel'));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.textContaining('Deleted 0 image(s): The frame'), findsOne);
+      expect(find.text('2 selected'), findsOneWidget);
+      expect(frame.albums['Default'], hasLength(2));
+    });
+
+    testWidgets('wakes for an album only when nothing of it is cached', (
+      tester,
+    ) async {
+      await open(tester);
+      frame.unreachable = true;
+      ble.on = false;
+      await tapAndSettle(tester, find.text('Default'));
+      expect(find.byType(AlertDialog), findsNothing);
+      // The album's spinner never settles
+      await tester.tap(find.text('Trips'));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tapAndSettle(tester, find.text('Cancel'));
     });
   });
 

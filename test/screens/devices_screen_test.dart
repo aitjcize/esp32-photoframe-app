@@ -407,6 +407,32 @@ void main() {
       expect(find.text('Password Required'), findsNothing);
       expect(provider.device!.password, 'pw');
     });
+
+    testWidgets('typing the address hotspot frames share picks none of them', (
+      tester,
+    ) async {
+      const study = Device(
+        name: 'Study',
+        host: kHotspotHost,
+        hotspotSsid: 'PhotoFrame - AAAAA',
+      );
+      saved(
+        [study],
+        passwords: {
+          'frame_password:$kHotspotHost:80:${study.hotspotSsid}': 'pw',
+        },
+      );
+      await open(tester);
+      await tapAndSettle(tester, find.text('Enter IP address manually'));
+      await tester.enterText(find.byType(TextField), kHotspotHost);
+      await tapAndSettle(tester, find.text('Connect'));
+      expect(
+        frame.requests.map((r) => r.headers['authorization']),
+        everyElement(isNot(FakeFrame.authHeader('pw'))),
+      );
+      expect(frame.requests, isNotEmpty);
+      expect(provider.device?.hotspotSsid, isNot(study.hotspotSsid));
+    });
   });
 
   testWidgets('manual entry connects to the typed address', (tester) async {

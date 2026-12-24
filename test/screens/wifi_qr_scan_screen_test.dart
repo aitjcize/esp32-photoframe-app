@@ -25,6 +25,22 @@ void main() {
 
   tearDown(() => WifiQrScanScreen.testScanner = null);
 
+  testWidgets('over Bluetooth it does not talk of joining a hotspot', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: WifiQrScanScreen(
+          hotspotName: 'PhotoFrame - 1A2B',
+          viaBluetooth: true,
+        ),
+      ),
+    );
+    expect(find.text('Confirm this is your frame'), findsOneWidget);
+    expect(find.textContaining('connect WiFi'), findsNothing);
+    expect(find.textContaining('stays on its current network'), findsOneWidget);
+  });
+
   Future<void> open(WidgetTester tester) => pumpPushed<WifiQr>(
     tester,
     providerFor(FakeFrame()),

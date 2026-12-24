@@ -349,6 +349,24 @@ void main() {
       },
     );
 
+    test('one joined by hand is known to be awake', () async {
+      // iOS lists no hotspots in range
+      hotspots.visible = null;
+      Future<bool?> ask(String ssid) => http.runWithClient(
+        () => discovery.isReachable(
+          Device(name: 'Booth', host: kHotspotHost, hotspotSsid: ssid),
+        ),
+        () => MockClient(
+          (_) async => http.Response(
+            jsonEncode({'device_name': 'Booth', 'device_id': '3c84271a2b3c'}),
+            200,
+          ),
+        ),
+      );
+      expect(await ask('PhotoFrame - A2B3C'), isTrue);
+      expect(await ask('PhotoFrame - BBBBB'), isNull);
+    });
+
     test('nothing there leaves the list alone', () async {
       await probe((_) => throw const SocketException('unreachable'));
       expect(discovery.currentDevices, isEmpty);

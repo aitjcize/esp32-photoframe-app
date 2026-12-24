@@ -51,6 +51,17 @@ class FakeDiscovery extends DeviceDiscovery {
     });
   }
 
+  /// Answers to [isReachable] in order, the last one repeating. Without any,
+  /// [online] decides.
+  List<bool?> reachable = [];
+
+  @override
+  Future<bool?> isReachable(Device device) async => switch (reachable) {
+    [] => online.contains(device.host),
+    [final last] => last,
+    _ => reachable.removeAt(0),
+  };
+
   @override
   void updateSavedDevices(List<Device> savedDevices) =>
       startOnlineCheck(savedDevices);

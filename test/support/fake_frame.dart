@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:esp32_photoframe_app/services/frame_http_client.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
@@ -26,6 +27,13 @@ class Upload {
 
   UploadedPart part(String field) => parts.firstWhere((p) => p.field == field);
 }
+
+/// What a frame with a built-in wake radio adds to its system info.
+const fakeRadioMac = 'AA:BB:CC:DD:EE:FF';
+const fakeRadioInfo = {
+  'device_id': '0011220dafc8',
+  'bt_wake': {'mode': 'pulse', 'mac': fakeRadioMac, 'name': 'Frame DAFC8'},
+};
 
 /// A small 2x2 PNG, served for every /api/image request.
 final Uint8List tinyPng = Uint8List.fromList(
@@ -171,7 +179,10 @@ class FakeFrame {
   /// body instead of handling them.
   final Map<String, int> failures = {};
 
-  /// While set, no request is answered: the frame is asleep or gone.
+  /// Requests ("METHOD /path") that arrive, but whose reply is lost
+  final Set<String> lostReplies = {};
+
+  /// While set, no request connects: the frame is asleep or gone.
   bool unreachable = false;
 
   /// While set, requests wait for it before they are answered, so a test
@@ -217,8 +228,11 @@ class FakeFrame {
   Future<http.Response> handle(http.Request request) async {
     requests.add(request);
     await gate;
-    if (unreachable) throw http.ClientException('connection refused');
+    if (unreachable) throw NotConnectedException('connection refused');
     final route = '${request.method} ${request.url.path}';
+    if (lostReplies.contains(route)) {
+      throw http.ClientException('connection reset');
+    }
     final failure = failures[route];
     if (failure != null) {
       return http.Response('{"error":"injected failure"}', failure);
@@ -274,7 +288,16 @@ class FakeFrame {
           },
         });
       case 'GET /api/system-info':
-        return _json(systemInfo);
+        return _json({
+          // A module on a pin, as long as it is enabled
+          if (config['bt_wake_enabled'] == true &&
+              config['bt_wake_pins'] != null)
+            'bt_wake': {
+              'mode': config['bt_wake_mode'] ?? 'pulse',
+              'mac': config['bt_wake_mac'] ?? '',
+            },
+          ...systemInfo,
+        });
       case 'GET /api/battery':
         final b = battery;
         return b == null ? http.Response('not found', 404) : _json(b);

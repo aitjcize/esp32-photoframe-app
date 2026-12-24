@@ -147,7 +147,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               children: [
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: () => provider.rotateImage(),
+                    onPressed: () => provider.rotateImage().ignore(),
                     icon: const Icon(Icons.skip_next),
                     label: const Text('Next Image'),
                   ),

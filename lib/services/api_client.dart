@@ -8,6 +8,7 @@ import '../models/album.dart';
 import '../models/config.dart';
 import '../models/device.dart';
 import '../models/wifi_network.dart';
+import 'frame_http_client.dart';
 
 /// The frame ignores the username; the password is the whole credential.
 const String _authUsername = 'photoframe';
@@ -43,21 +44,74 @@ class _AuthenticatedClient extends http.BaseClient {
   void close() => _inner.close();
 }
 
+/// The frame is asleep and was not woken: the request was never sent.
+class FrameAsleepException implements Exception {
+  const FrameAsleepException([this.message = 'The frame is still asleep.']);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Requests that act for the user wake a sleeping frame first, see [wake].
+/// Those the app makes by itself (keep-alive, refreshes, polling) must not,
+/// or the frame would never sleep.
 class ApiClient {
-  final String baseUrl;
+  /// Changes when a woken frame comes back at another address
+  String baseUrl;
 
   /// Password for the frame's own HTTP API. Empty means the frame is open.
   final String password;
 
-  final http.Client _client;
+  late final http.Client _client;
 
-  ApiClient({required this.baseUrl, this.password = '', http.Client? client})
-    : _client = password.isEmpty
-          ? (client ?? http.Client())
-          : _AuthenticatedClient(
-              client ?? http.Client(),
-              frameAuthHeaders(password),
-            );
+  /// Whether [wake] can do anything for this frame
+  bool Function() canWake = () => false;
+
+  /// Wakes the frame and waits until it answers, or throws
+  /// [FrameAsleepException].
+  Future<void> Function()? wake;
+
+  /// Whether what answers at [baseUrl] may be another frame. [wake] clears it;
+  /// until then no request of the user's is sent there.
+  bool unverified = false;
+
+  /// A sleeping frame doesn't refuse a connection, it lets it time out
+  static const _connectTimeout = Duration(seconds: 5);
+
+  ApiClient({required this.baseUrl, this.password = '', http.Client? client}) {
+    final inner =
+        client ??
+        frameHttpClient(
+          connectTimeout: () => canWake() ? _connectTimeout : null,
+        );
+    _client = password.isEmpty
+        ? inner
+        : _AuthenticatedClient(inner, frameAuthHeaders(password));
+  }
+
+  /// Runs [send], and once more after waking the frame if it could not be
+  /// connected to. Any other failure may have reached the frame. [timeout] is
+  /// for each attempt, not the wake.
+  Future<T> _awake<T>(
+    Future<T> Function() send, {
+    bool wake = true,
+    Duration? timeout,
+  }) async {
+    Future<T> attempt() => timeout == null ? send() : send().timeout(timeout);
+    final waker = this.wake;
+    if (!wake || waker == null) return attempt();
+    if (!unverified) {
+      try {
+        return await attempt();
+      } on NotConnectedException {
+        if (!canWake()) rethrow;
+      }
+    }
+    await waker();
+    return attempt();
+  }
 
   /// Headers for fetching a device image from outside this client: the image
   /// widgets are handed [getImageUrl] and do their own fetching, so they never
@@ -74,8 +128,21 @@ class ApiClient {
 
   // --- System ---
 
-  Future<SystemInfo> getSystemInfo() async {
-    final response = await _client.get(_uri('/api/system-info'));
+  /// Whether the frame answers, even with a 401
+  Future<bool> isUp() async {
+    final response = await _client.get(_uri('/api/time'));
+    return response.statusCode == 200 || response.statusCode == 401;
+  }
+
+  Future<SystemInfo> getSystemInfo({
+    bool wake = false,
+    Duration? timeout,
+  }) async {
+    final response = await _awake(
+      () => _client.get(_uri('/api/system-info')),
+      wake: wake,
+      timeout: timeout,
+    );
     _checkResponse(response);
     return SystemInfo.fromJson(jsonDecode(response.body));
   }
@@ -117,7 +184,7 @@ class ApiClient {
 
   /// The networks the frame sees, strongest first
   Future<List<WifiNetwork>> scanWifi() async {
-    final response = await _client.get(_uri('/api/wifi/scan'));
+    final response = await _awake(() => _client.get(_uri('/api/wifi/scan')));
     _checkResponse(response);
     return (jsonDecode(response.body) as List)
         .map((e) => WifiNetwork.fromJson(e as Map<String, dynamic>))
@@ -138,17 +205,18 @@ class ApiClient {
     String? password,
   }) async {
     // Bounded: the frame tries the network for up to 15 s before answering
-    final response = await _client
-        .post(
-          _uri('/api/wifi/mode'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({
-            'mode': mode,
-            if (ssid != null) 'ssid': ssid,
-            if (password != null && password.isNotEmpty) 'password': password,
-          }),
-        )
-        .timeout(wifiModeTimeout);
+    final response = await _awake(
+      () => _client.post(
+        _uri('/api/wifi/mode'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'mode': mode,
+          if (ssid != null) 'ssid': ssid,
+          if (password != null && password.isNotEmpty) 'password': password,
+        }),
+      ),
+      timeout: wifiModeTimeout,
+    );
     _checkResponse(response);
     final data = jsonDecode(response.body) as Map;
     return WifiModeResult(
@@ -160,17 +228,26 @@ class ApiClient {
 
   // --- Config ---
 
-  Future<DeviceConfig> getConfig() async {
-    final response = await _client.get(_uri('/api/config'));
+  Future<DeviceConfig> getConfig({bool wake = false}) async {
+    final response = await _awake(
+      () => _client.get(_uri('/api/config')),
+      wake: wake,
+    );
     _checkResponse(response);
     return DeviceConfig.fromJson(jsonDecode(response.body));
   }
 
-  Future<void> updateConfig(Map<String, dynamic> updates) async {
-    final response = await _client.patch(
-      _uri('/api/config'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode(updates),
+  Future<void> updateConfig(
+    Map<String, dynamic> updates, {
+    Duration? timeout,
+  }) async {
+    final response = await _awake(
+      () => _client.patch(
+        _uri('/api/config'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(updates),
+      ),
+      timeout: timeout,
     );
     _checkResponse(response);
   }
@@ -183,29 +260,33 @@ class ApiClient {
     Uint8List? thumbnailBytes,
     String? thumbnailFilename,
   }) async {
-    final request = http.MultipartRequest('POST', _uri('/api/display-image'));
-    request.files.add(
-      http.MultipartFile.fromBytes('image', imageBytes, filename: filename),
-    );
-    if (thumbnailBytes != null) {
+    // Built anew for each attempt: a request can be sent only once
+    final response = await _awake(() async {
+      final request = http.MultipartRequest('POST', _uri('/api/display-image'));
       request.files.add(
-        http.MultipartFile.fromBytes(
-          'thumbnail',
-          thumbnailBytes,
-          filename: thumbnailFilename ?? 'thumb_$filename',
-        ),
+        http.MultipartFile.fromBytes('image', imageBytes, filename: filename),
       );
-    }
-    final streamed = await _client.send(request);
-    final response = await http.Response.fromStream(streamed);
+      if (thumbnailBytes != null) {
+        request.files.add(
+          http.MultipartFile.fromBytes(
+            'thumbnail',
+            thumbnailBytes,
+            filename: thumbnailFilename ?? 'thumb_$filename',
+          ),
+        );
+      }
+      return http.Response.fromStream(await _client.send(request));
+    });
     _checkResponse(response);
   }
 
   Future<void> displayByPath(String filepath) async {
-    final response = await _client.post(
-      _uri('/api/display'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'filepath': filepath}),
+    final response = await _awake(
+      () => _client.post(
+        _uri('/api/display'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'filepath': filepath}),
+      ),
     );
     _checkResponse(response);
   }
@@ -218,7 +299,7 @@ class ApiClient {
   }
 
   Future<void> rotate() async {
-    final response = await _client.post(_uri('/api/rotate'));
+    final response = await _awake(() => _client.post(_uri('/api/rotate')));
     _checkResponse(response);
   }
 
@@ -232,32 +313,41 @@ class ApiClient {
   }
 
   Future<void> createAlbum(String name) async {
-    final response = await _client.post(
-      _uri('/api/albums'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'name': name}),
+    final response = await _awake(
+      () => _client.post(
+        _uri('/api/albums'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'name': name}),
+      ),
     );
     _checkResponse(response);
   }
 
   Future<void> deleteAlbum(String name) async {
-    final response = await _client.delete(_uri('/api/albums', {'name': name}));
+    final response = await _awake(
+      () => _client.delete(_uri('/api/albums', {'name': name})),
+    );
     _checkResponse(response);
   }
 
   Future<void> setAlbumEnabled(String name, bool enabled) async {
-    final response = await _client.put(
-      _uri('/api/albums/enabled', {'name': name}),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'enabled': enabled}),
+    final response = await _awake(
+      () => _client.put(
+        _uri('/api/albums/enabled', {'name': name}),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'enabled': enabled}),
+      ),
     );
     _checkResponse(response);
   }
 
   // --- Images ---
 
-  Future<List<PhotoInfo>> getImages(String album) async {
-    final response = await _client.get(_uri('/api/images', {'album': album}));
+  Future<List<PhotoInfo>> getImages(String album, {bool wake = false}) async {
+    final response = await _awake(
+      () => _client.get(_uri('/api/images', {'album': album})),
+      wake: wake,
+    );
     _checkResponse(response);
     final List<dynamic> data = jsonDecode(response.body);
     return data
@@ -276,32 +366,36 @@ class ApiClient {
     Uint8List? thumbnailBytes,
     String? thumbnailFilename,
   }) async {
-    final request = http.MultipartRequest(
-      'POST',
-      _uri('/api/upload', {'album': album}),
-    );
-    request.files.add(
-      http.MultipartFile.fromBytes('image', imageBytes, filename: filename),
-    );
-    if (thumbnailBytes != null) {
-      request.files.add(
-        http.MultipartFile.fromBytes(
-          'thumbnail',
-          thumbnailBytes,
-          filename: thumbnailFilename ?? 'thumb_$filename',
-        ),
+    // Built anew for each attempt: a request can be sent only once
+    final response = await _awake(() async {
+      final request = http.MultipartRequest(
+        'POST',
+        _uri('/api/upload', {'album': album}),
       );
-    }
-    final streamed = await _client.send(request);
-    final response = await http.Response.fromStream(streamed);
+      request.files.add(
+        http.MultipartFile.fromBytes('image', imageBytes, filename: filename),
+      );
+      if (thumbnailBytes != null) {
+        request.files.add(
+          http.MultipartFile.fromBytes(
+            'thumbnail',
+            thumbnailBytes,
+            filename: thumbnailFilename ?? 'thumb_$filename',
+          ),
+        );
+      }
+      return http.Response.fromStream(await _client.send(request));
+    });
     _checkResponse(response);
   }
 
   Future<void> deleteImage(String filepath) async {
-    final response = await _client.post(
-      _uri('/api/delete'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'filepath': filepath}),
+    final response = await _awake(
+      () => _client.post(
+        _uri('/api/delete'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'filepath': filepath}),
+      ),
     );
     _checkResponse(response);
   }
@@ -309,10 +403,12 @@ class ApiClient {
   /// Moves an album image, with its thumbnail, into another album
   /// (esp32-photoframe #182). Older firmware has no such route.
   Future<void> moveImage(String filepath, String album) async {
-    final response = await _client.post(
-      _uri('/api/move'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'filepath': filepath, 'album': album}),
+    final response = await _awake(
+      () => _client.post(
+        _uri('/api/move'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'filepath': filepath, 'album': album}),
+      ),
     );
     _checkResponse(response);
   }
@@ -344,31 +440,34 @@ class ApiClient {
     ({String channel, String version})? target,
     Duration timeout = const Duration(seconds: 10),
   }) async {
-    // Abort the transport before reading status back. Never retry an install.
-    final abort = Completer<void>();
-    final request = http.AbortableRequest(
-      method,
-      _uri(path),
-      abortTrigger: abort.future,
-    );
-    if (channel != null) {
-      request.headers['Content-Type'] = 'application/json';
-      request.body = jsonEncode({'channel': channel});
-    }
-    if (target != null) {
-      request.headers['X-OTA-Channel'] = target.channel;
-      request.headers['X-OTA-Version'] = target.version;
-    }
-    final response = await _client
-        .send(request)
-        .then(http.Response.fromStream)
-        .timeout(
-          timeout,
-          onTimeout: () {
-            abort.complete();
-            throw TimeoutException('No reply from the frame');
-          },
-        );
+    final response = await _awake(() {
+      // Abort the transport before reading status back. Never retry an
+      // install that may have arrived.
+      final abort = Completer<void>();
+      final request = http.AbortableRequest(
+        method,
+        _uri(path),
+        abortTrigger: abort.future,
+      );
+      if (channel != null) {
+        request.headers['Content-Type'] = 'application/json';
+        request.body = jsonEncode({'channel': channel});
+      }
+      if (target != null) {
+        request.headers['X-OTA-Channel'] = target.channel;
+        request.headers['X-OTA-Version'] = target.version;
+      }
+      return _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(
+            timeout,
+            onTimeout: () {
+              abort.complete();
+              throw TimeoutException('No reply from the frame');
+            },
+          );
+    });
     _checkOtaResponse(response);
   }
 
@@ -400,16 +499,18 @@ class ApiClient {
   // --- Config Backup/Restore ---
 
   Future<Map<String, dynamic>> getRawConfig() async {
-    final response = await _client.get(_uri('/api/config'));
+    final response = await _awake(() => _client.get(_uri('/api/config')));
     _checkResponse(response);
     return jsonDecode(response.body);
   }
 
   Future<void> setRawConfig(Map<String, dynamic> config) async {
-    final response = await _client.post(
-      _uri('/api/config'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode(config),
+    final response = await _awake(
+      () => _client.post(
+        _uri('/api/config'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(config),
+      ),
     );
     _checkResponse(response);
   }
@@ -417,7 +518,9 @@ class ApiClient {
   // --- Factory Reset ---
 
   Future<void> factoryReset() async {
-    final response = await _client.post(_uri('/api/factory-reset'));
+    final response = await _awake(
+      () => _client.post(_uri('/api/factory-reset')),
+    );
     _checkResponse(response);
   }
 

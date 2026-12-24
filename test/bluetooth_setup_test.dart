@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:esp32_photoframe_app/services/bluetooth_setup.dart';
+import 'package:esp32_photoframe_app/services/bluetooth_wake.dart';
 import 'package:esp32_photoframe_app/services/wifi_qr.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:universal_ble/universal_ble.dart';
+
+import 'support/fake_ble.dart';
 
 void main() {
   const qr = WifiQr(
@@ -27,7 +31,12 @@ void main() {
       ),
     );
     expect(advertised('PF-01ABC')?.ssid, qr.ssid);
-    expect(advertised('PF-01ABC', setup: false), isNull);
+    // The radio that stays on while the frame sleeps
+    final asleep = advertised('PF-01ABC', setup: false)!;
+    expect((asleep.bleId, asleep.wakeId), (null, 'id'));
+    expect(advertised('PhotoFrame 01ABC', setup: false), isNull);
+    final both = SetupFrame.merge([asleep, advertised('PF-01ABC')!]).single;
+    expect((both.bleId, both.wakeId), ('id', 'id'));
     expect(advertised('PF-01ABC', connectable: false), isNull);
     expect(advertised('PF-01AB'), isNull);
     expect(advertised('PF-01ABZ'), isNull);
@@ -50,11 +59,130 @@ void main() {
   test('open legacy QR cannot authorize a BLE connection', () async {
     await expectLater(
       BluetoothSetup().connect(
-        'test',
+        SetupFrame(qr.ssid, -50, bleId: 'test'),
         WifiQr(ssid: qr.ssid, password: '', type: 'nopass'),
       ),
       throwsFormatException,
     );
+  });
+
+  group('a frame that fell asleep in setup', () {
+    late FakeBle ble;
+    late BluetoothSetup setup;
+    late int wakes;
+    // Inside the test: the plugin's queue belongs to the clock it is made under
+    void start() {
+      ble = FakeBle()..named = {'n32': 'PF-01ABC'};
+      UniversalBle.setInstance(ble);
+      setup = BluetoothSetup(onPhone: true);
+      wakes = 0;
+    }
+
+    // Another frame in setup must never be taken for this one
+    void boot(String id, String name) {
+      ble.setup.add(id);
+      ble.updateScanResult(
+        BleDevice(
+          deviceId: id,
+          name: name,
+          services: const [BluetoothSetup.service],
+        ),
+      );
+    }
+
+    // [result] is 'pending' until connect() ends, then its error or null
+    Object? result;
+    void connect() {
+      result = 'pending';
+      unawaited(
+        setup
+            .connect(
+              SetupFrame(qr.ssid, -50, wakeId: 'n32'),
+              qr,
+              onWake: () => wakes++,
+            )
+            .then<void>(
+              (_) => result = null,
+              onError: (Object e) => result = e,
+            ),
+      );
+    }
+
+    // In small steps: each await in connect() starts its timer late
+    Future<void> pass(WidgetTester tester, int seconds) async {
+      for (var i = 0; i < seconds * 5; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+        // The scan stream finishes cancelling outside the fake clock
+        await tester.runAsync(() async {});
+      }
+    }
+
+    testWidgets('is woken, found once it has started and connected', (
+      tester,
+    ) async {
+      start();
+      ble.onPress = (_) {
+        Timer(const Duration(seconds: 5), () => boot('other', 'PF-0FFFF'));
+        Timer(const Duration(seconds: 20), () => boot('c5', 'PF-01ABC'));
+      };
+      connect();
+      await pass(tester, 4);
+      expect(wakes, 0);
+      await pass(tester, 3);
+      expect(wakes, 1);
+      await pass(tester, 10);
+      expect(result, 'pending');
+      await pass(tester, 15);
+      expect(result, isNull);
+      expect(ble.calls.where((c) => c.startsWith('connect')), [
+        'connect n32',
+        'connect c5',
+      ]);
+      expect(ble.calls.where((c) => c == 'stop').length, 2);
+    });
+
+    testWidgets('is not signalled if it woke by itself', (tester) async {
+      start();
+      ble
+        ..named['c5'] = 'PF-01ABC'
+        ..setup = {'c5'};
+      connect();
+      await pass(tester, 2);
+      expect(result, isNull);
+      expect(wakes, 0);
+      expect(ble.calls, isNot(contains('connect n32')));
+    });
+
+    testWidgets('that never starts is given up on', (tester) async {
+      start();
+      connect();
+      await pass(tester, 55);
+      expect(result, isA<WakeException>());
+      expect(ble.calls.last, 'stop');
+    });
+
+    testWidgets('is left alone once setup is closed', (tester) async {
+      start();
+      connect();
+      await pass(tester, 1);
+      unawaited(setup.close());
+      await pass(tester, 1);
+      expect(result, isNull);
+      expect(ble.calls, isNot(contains('connect n32')));
+      expect(ble.calls.last, 'stop');
+
+      setup = BluetoothSetup(onPhone: true);
+      connect();
+      await pass(tester, 8);
+      expect(wakes, 1);
+      unawaited(setup.close());
+      await pass(tester, 1);
+      boot('c5', 'PF-01ABC');
+      await pass(tester, 1);
+      expect(result, isNull);
+      expect(ble.calls.last, 'stop');
+      expect(ble.calls, isNot(contains('connect c5')));
+    });
   });
 
   for (final corrupt in [false, true]) {
