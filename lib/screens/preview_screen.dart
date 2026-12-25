@@ -244,6 +244,47 @@ class _PreviewScreenState extends State<PreviewScreen> {
     _prepareAndProcess();
   }
 
+  // The picture as decoded, turned clockwise by quarters and then mirrored
+  int _turns = 0;
+  bool _mirrored = false;
+
+  /// Turns the picture clockwise, [quarters] being 1 or 3.
+  void _turn(int quarters) {
+    // Turned after it was mirrored is the other way round before it
+    _turns = (_turns + (_mirrored ? 4 - quarters : quarters)) % 4;
+    _decodedSource = img.copyRotate(_decodedSource!, angle: 90 * quarters);
+    _srcWidth = _decodedSource!.width;
+    _srcHeight = _decodedSource!.height;
+    if (_scaleMode == epaper.ScaleMode.custom) _initCustomZoomPan();
+    _reorient();
+  }
+
+  void _mirror() {
+    _mirrored = !_mirrored;
+    _decodedSource = img.flipHorizontal(_decodedSource!);
+    _panX = _displayDims.$1 - (_panX + _srcWidth * _zoom);
+    _reorient();
+  }
+
+  void _reorient() {
+    setState(() {
+      // Of the old one, until the new is made
+      _previewBytes = null;
+      _isDragging = _scaleMode == epaper.ScaleMode.custom;
+    });
+    _debounce?.cancel();
+    _prepareAndProcess();
+  }
+
+  /// The photo as it is turned and mirrored
+  Widget _source(BoxFit fit) => Transform.flip(
+    flipX: _mirrored,
+    child: RotatedBox(
+      quarterTurns: _turns,
+      child: Image.memory(_orientedSourceBytes ?? widget.imageBytes, fit: fit),
+    ),
+  );
+
   Panel get _panel => context.read<DeviceProvider>().panel;
   bool get _isGrayscale => _panel.grayscale;
   PalettePair get _palette => _panel.palette;
@@ -297,11 +338,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
       height: containerHeight,
       child: ColoredBox(
         color: bgColor,
-        child: Image.memory(
-          _orientedSourceBytes ?? widget.imageBytes,
-          fit: _scaleMode == epaper.ScaleMode.cover
-              ? BoxFit.cover
-              : BoxFit.contain,
+        child: _source(
+          _scaleMode == epaper.ScaleMode.cover ? BoxFit.cover : BoxFit.contain,
         ),
       ),
     );
@@ -343,10 +381,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                 top: imgY,
                 width: imgW,
                 height: imgH,
-                child: Image.memory(
-                  _orientedSourceBytes ?? widget.imageBytes,
-                  fit: BoxFit.fill,
-                ),
+                child: _source(BoxFit.fill),
               ),
             ],
           ),
@@ -790,8 +825,28 @@ class _PreviewScreenState extends State<PreviewScreen> {
           ],
 
           // Scale mode
-          Text('Layout', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Layout',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              for (final (icon, tooltip, change) in [
+                (Icons.rotate_left, 'Turn left', () => _turn(3)),
+                (Icons.rotate_right, 'Turn right', () => _turn(1)),
+                (Icons.flip, 'Mirror', _mirror),
+              ])
+                IconButton(
+                  icon: Icon(icon),
+                  tooltip: tooltip,
+                  onPressed: _decodedSource == null || _uploading
+                      ? null
+                      : change,
+                ),
+            ],
+          ),
           SegmentedButton<epaper.ScaleMode>(
             segments: const [
               ButtonSegment(

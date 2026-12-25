@@ -297,6 +297,83 @@ void main() {
     });
   });
 
+  group('turning and mirroring', () {
+    // Where the red half of the photo is in what the frame gets
+    Future<String> red(WidgetTester tester) async {
+      await pumpUntil(tester, () => dithered().evaluate().isNotEmpty);
+      await tester.tap(find.text('Show now'));
+      await pumpUntil(
+        tester,
+        () =>
+            find.text('The frame shows the new picture').evaluate().isNotEmpty,
+      );
+      final sent = img.decodeJpg(frame.uploads.single.part('thumbnail').bytes)!;
+      bool redAt(double x, double y) {
+        final p = sent.getPixel(
+          (sent.width * x).toInt(),
+          (sent.height * y).toInt(),
+        );
+        return p.r > p.b;
+      }
+
+      return switch ((redAt(.2, .5), redAt(.8, .5), redAt(.5, .2))) {
+        (true, false, _) => 'left',
+        (false, true, _) => 'right',
+        (_, _, true) => 'top',
+        _ => 'bottom',
+      };
+    }
+
+    for (final (taps, side) in [
+      (['Turn right'], 'top'),
+      (['Turn left'], 'bottom'),
+      (['Mirror'], 'right'),
+      // Turned as it looks: the mirrored one
+      (['Mirror', 'Turn right'], 'bottom'),
+      (['Turn right', 'Mirror', 'Turn right'], 'right'),
+    ]) {
+      testWidgets('${taps.join(', ')}: red is at the $side', (tester) async {
+        await open(tester);
+        for (final tap in taps) {
+          await tester.tap(find.byTooltip(tap));
+          await tester.pump();
+        }
+        expect(await red(tester), side);
+      });
+    }
+
+    testWidgets('what is dragged is turned the same way', (tester) async {
+      await open(tester);
+      await tester.tap(find.byTooltip('Mirror'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Turn right'));
+      await tester.pump();
+      await tester.tap(find.text('Custom').first);
+      await tester.pump();
+      final live = tester.widget<RotatedBox>(
+        find.ancestor(
+          of: find.byType(Image),
+          matching: find.byType(RotatedBox),
+        ),
+      );
+      expect(live.quarterTurns, 3);
+      expect(
+        tester
+            .widget<Transform>(
+              find.ancestor(
+                of: find.byType(RotatedBox),
+                matching: find.byWidgetPredicate(
+                  (w) => w is Transform && w.transform.entry(0, 0) == -1,
+                ),
+              ),
+            )
+            .transform
+            .entry(0, 0),
+        -1,
+      );
+    });
+  });
+
   group('sending', () {
     testWidgets('display sends the dithered panel image and stays', (
       tester,
