@@ -123,12 +123,16 @@ class ServerClient {
       _authed('POST', 'devices/${frame.id}/wake', timeout: _wakeTimeout);
 
   /// The albums worth showing: the gallery's, and the synced ones with photos.
-  Future<List<ServerAlbum>> albums() async {
+  Future<List<ServerAlbum>> albums() async => (await allAlbums())
+      .where((a) => a.isGallery || (a.synced && a.count > 0))
+      .toList();
+
+  Future<List<ServerAlbum>> allAlbums() async {
     final json = await _authed('GET', 'albums');
     return [
       for (final a in json as List? ?? const [])
         ServerAlbum.fromJson(a as Map<String, dynamic>),
-    ].where((a) => a.isGallery || (a.synced && a.count > 0)).toList();
+    ];
   }
 
   /// [limit] photos from [offset] on, newest first, of [album] or of all.
@@ -189,6 +193,89 @@ class ServerClient {
     'devices/${frame.id}/push',
     body: {'image_id': photo},
     timeout: const Duration(minutes: 3),
+  );
+
+  Future<List<ServerConnection>> connections() async {
+    final json = await _authed('GET', 'connections');
+    return [
+      for (final c in json as List? ?? const [])
+        ServerConnection.fromJson(c as Map<String, dynamic>),
+    ];
+  }
+
+  /// Where frames fetch their pictures: at the address the server was given
+  /// for them, or else where this phone reaches it.
+  Future<String> imageUrl() async {
+    final json = await _authed('GET', 'settings') as Map<String, dynamic>;
+    final given = json['device_image_base_url'];
+    final base = given is String && given.trim().isNotEmpty
+        ? given.trim()
+        : '$address';
+    return '${base.replaceFirst(RegExp(r'/+$'), '')}/image';
+  }
+
+  /// The URLs with which [frame] is known to fetch from this server.
+  Future<Set<String>> frameUrls(ServerFrame frame) async {
+    final json =
+        await _authed('GET', 'devices/${frame.id}/config')
+            as Map<String, dynamic>;
+    return {for (final u in json['server_urls'] as List? ?? const []) '$u'};
+  }
+
+  /// A new token with which [frame] fetches its pictures.
+  Future<String> frameToken(ServerFrame frame) async => _tokenIn(
+    await _authed(
+      'POST',
+      'auth/tokens',
+      body: {'name': frame.name, 'device_id': frame.id},
+    ),
+  );
+
+  /// Has the server read [frame]'s settings, which must be awake.
+  Future<void> readFrame(ServerFrame frame) => _authed(
+    'POST',
+    'devices/${frame.id}/refresh',
+    timeout: const Duration(seconds: 60),
+  );
+
+  Future<List<int>> scheduleAlbums(
+    ServerFrame frame,
+    String schedule,
+    String source,
+  ) async {
+    final json =
+        await _authed(
+              'GET',
+              'devices/${frame.id}/schedules/$schedule/albums',
+              query: {'source': source},
+            )
+            as Map<String, dynamic>;
+    return [
+      for (final id in json['album_ids'] as List? ?? const [])
+        (id as num).toInt(),
+    ];
+  }
+
+  Future<void> bindSchedule(ServerFrame frame, ServerBinding binding) =>
+      _authed(
+        'PUT',
+        'devices/${frame.id}/schedules/${binding.schedule}',
+        body: {
+          'source': binding.source,
+          'image_connection_id': binding.connection,
+          'rotation_order': binding.order,
+        },
+      );
+
+  Future<void> setScheduleAlbums(
+    ServerFrame frame,
+    String schedule,
+    String source,
+    List<int> albums,
+  ) => _authed(
+    'PUT',
+    'devices/${frame.id}/schedules/$schedule/albums',
+    body: {'source': source, 'album_ids': albums},
   );
 
   static String _tokenIn(Object? json) {

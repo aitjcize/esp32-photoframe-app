@@ -6,6 +6,8 @@ class ServerFrame {
     required this.host,
     this.frameId = '',
     this.canWake = false,
+    this.source = '',
+    this.bindings = const [],
   });
 
   /// The server's own number for it
@@ -20,13 +22,68 @@ class ServerFrame {
   /// Whether the server knows a radio that wakes it
   final bool canWake;
 
+  /// The photo source of its schedules without one of their own
+  final String source;
+
+  /// The schedules with their own photo source on this server
+  final List<ServerBinding> bindings;
+
   factory ServerFrame.fromJson(Map<String, dynamic> json) => ServerFrame(
     id: (json['id'] as num).toInt(),
     name: json['name'] as String? ?? '',
     host: json['host'] as String? ?? '',
     frameId: json['frame_id'] as String? ?? '',
     canWake: json['bt_wake_ready'] == true,
+    source: json['source'] as String? ?? '',
+    bindings: [
+      for (final b in json['schedule_bindings'] as List? ?? const [])
+        ServerBinding.fromJson(b as Map<String, dynamic>),
+    ],
   );
+}
+
+/// Where one of a frame's schedules gets its photos on the server.
+class ServerBinding {
+  const ServerBinding({
+    required this.schedule,
+    required this.source,
+    this.connection,
+    this.order = 'random',
+  });
+
+  final String schedule;
+  final String source;
+
+  /// Null: every account of [source]
+  final int? connection;
+  final String order;
+
+  factory ServerBinding.fromJson(Map<String, dynamic> json) => ServerBinding(
+    schedule: json['schedule_id'] as String? ?? '',
+    source: json['source'] as String? ?? '',
+    connection: (json['image_connection_id'] as num?)?.toInt(),
+    order: json['rotation_order'] as String? ?? 'random',
+  );
+}
+
+/// An account the server gets photos from.
+class ServerConnection {
+  const ServerConnection({
+    required this.id,
+    required this.source,
+    required this.name,
+  });
+
+  final int id;
+  final String source;
+  final String name;
+
+  factory ServerConnection.fromJson(Map<String, dynamic> json) =>
+      ServerConnection(
+        id: (json['id'] as num).toInt(),
+        source: json['source'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+      );
 }
 
 /// An album on the server: one of its own gallery's, or one synced from a
@@ -37,6 +94,7 @@ class ServerAlbum {
     required this.name,
     required this.source,
     this.connection = '',
+    this.connectionId,
     this.count = 0,
     this.synced = false,
   });
@@ -47,6 +105,7 @@ class ServerAlbum {
 
   /// The name of the account it is synced from
   final String connection;
+  final int? connectionId;
   final int count;
   final bool synced;
 
@@ -58,6 +117,7 @@ class ServerAlbum {
     name: json['name'] as String? ?? '',
     source: json['source'] as String? ?? '',
     connection: json['connection_name'] as String? ?? '',
+    connectionId: (json['connection_id'] as num?)?.toInt(),
     count: (json['asset_count'] as num?)?.toInt() ?? 0,
     synced: json['sync_enabled'] == true,
   );

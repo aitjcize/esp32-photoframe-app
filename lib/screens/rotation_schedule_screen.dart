@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../services/cron.dart';
+import '../services/server_schedules.dart';
 
 /// Full-screen editor for the rotation schedule. Pops with the compiled
 /// `List<String>` of cron expressions, or with [schedules] given, the frame's
-/// `rotate_schedules` (null if cancelled).
+/// `rotate_schedules` (null if cancelled), or a [ServerScheduleEdit] when some
+/// show the PhotoFrame server's photos.
 class RotationScheduleScreen extends StatefulWidget {
   final List<String> initial;
   // The frame's schedules, each with its own image source (#180); null on
@@ -14,8 +16,13 @@ class RotationScheduleScreen extends StatefulWidget {
   // False when the device runs pre-cron firmware, which only understands a
   // single every-day interval. Drives an advisory banner.
   final bool supportsCron;
+
+  /// Reads what the PhotoFrame server offers the frame's [schedules]; null
+  /// when it doesn't have the frame. Not given without a server.
+  final Future<ServerSchedules?> Function()? loadServer;
   const RotationScheduleScreen({
     super.key,
+    this.loadServer,
     this.initial = const [],
     this.schedules,
     this.sleep,
@@ -30,6 +37,11 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   late List<ScheduleCard> _cards;
   // The frame's schedules shown open; the rest show a one-line summary
   final Set<ScheduleCard> _open = Set.identity();
+  ServerSchedules? _server;
+  bool _loadingServer = false;
+
+  /// Why the server's photos can't be chosen
+  String? _noServer;
 
   @override
   void initState() {
@@ -47,7 +59,40 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
       final seconds = cronToInterval(widget.initial) ?? 3600;
       _cards = [_intervalCard(seconds)];
     }
+    if (_withSettings && widget.loadServer != null) _loadServer();
   }
+
+  Future<void> _loadServer() async {
+    _loadingServer = true;
+    try {
+      _server = await widget.loadServer!().timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => throw 'it did not answer.',
+      );
+      _noServer = _server == null
+          ? 'To use photos from your PhotoFrame server here, add this frame '
+                'to it first, with the server button on the Devices screen.'
+          : null;
+      _server?.adopt(_cards);
+    } catch (e) {
+      _noServer = "Your PhotoFrame server's photos can't be chosen now: $e";
+    }
+    if (mounted) setState(() => _loadingServer = false);
+  }
+
+  Object get _result {
+    final server = _server;
+    if (!_withSettings) return _compiled;
+    if (server != null && _cards.any((c) => c.pick != null)) {
+      return ServerScheduleEdit(server, _cards);
+    }
+    return schedulesFromCards(_cards);
+  }
+
+  String _describe(ScheduleCard card) => switch (card.pick) {
+    final pick? => '${describeCard(card)} \u2022 ${_server!.labelOf(pick)}',
+    null => describeSchedule(card),
+  };
 
   ScheduleCard _intervalCard(int seconds) {
     final card = ScheduleCard();
@@ -113,6 +158,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   // The device rejects the whole config on any invalid rule or a rule set
   // over the 7-rule budget, so only allow saving a schedule it will accept.
   bool get _canSave =>
+      !_loadingServer &&
       _compiled.isNotEmpty &&
       _totalRules <= 7 &&
       _compiled.every(isValidCron) &&
@@ -141,10 +187,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
         actions: [
           TextButton(
             onPressed: _canSave
-                ? () => Navigator.pop<Object>(
-                    context,
-                    _withSettings ? schedulesFromCards(_cards) : _compiled,
-                  )
+                ? () => Navigator.pop<Object>(context, _result)
                 : null,
             child: const Text('Save'),
           ),
@@ -153,6 +196,12 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: [
+          if (_loadingServer) const LinearProgressIndicator(),
+          if (_noServer case final reason?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(reason, style: Theme.of(context).textTheme.bodySmall),
+            ),
           if (!widget.supportsCron)
             Card(
               color: Theme.of(context).colorScheme.secondaryContainer,
@@ -256,8 +305,8 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
             ),
             subtitle: Text(
               problem == null
-                  ? describeSchedule(card)
-                  : '${describeSchedule(card)} \u2022 $problem',
+                  ? _describe(card)
+                  : '${_describe(card)} \u2022 $problem',
               style: problem == null
                   ? null
                   : TextStyle(color: theme.colorScheme.error),
@@ -381,6 +430,13 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
 
   // Where the schedule's pictures come from
   List<Widget> _buildSource(ScheduleCard card) {
+    // Until then a URL may be the server's, whose token must stay with it
+    if (_loadingServer) {
+      return const [
+        Divider(height: 24),
+        Text("Reading your PhotoFrame server's photos…"),
+      ];
+    }
     final server = serverOf(card.url);
     final shared =
         server.isNotEmpty &&
@@ -415,9 +471,22 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
         children: [
           _dropdown<String>(
             label: 'Source',
-            value: card.source,
-            items: const {'storage': 'Storage', 'url': 'URL'},
+            value: card.pick != null ? 'server' : card.source,
+            items: {
+              'storage': 'Storage',
+              'url': 'URL',
+              if (_server != null) 'server': 'Server',
+            },
             onChanged: (v) => setState(() {
+              if (v == 'server') {
+                if (card.pick == null) _server!.use(card, _cards);
+                return;
+              }
+              // A storage schedule may still hold the server's from before
+              if (card.pick != null ||
+                  (v == 'url' && (_server?.isServerUrl(card.url) ?? false))) {
+                ServerSchedules.leave(card);
+              }
               card.source = v;
               adoptManageConfig(_cards, card);
             }),
@@ -431,7 +500,8 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
             ),
         ],
       ),
-      if (card.source == 'url') ...[
+      if (card.pick case final pick?) ..._buildPick(pick),
+      if (card.source == 'url' && card.pick == null) ...[
         field(
           'Image URL',
           card.url,
@@ -467,6 +537,8 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
           value: card.saveDownloaded,
           onChanged: (v) => setState(() => card.saveDownloaded = v),
         ),
+      ],
+      if (card.source == 'url')
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text("Let this server manage the frame's settings"),
@@ -480,6 +552,63 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
             card.manageConfig = v;
             shareManageConfig(_cards, card);
           }),
+        ),
+    ];
+  }
+
+  // Which of the PhotoFrame server's photos the schedule shows
+  List<Widget> _buildPick(ServerPick pick) {
+    final server = _server!;
+    final albums = server.albumsFor(pick);
+    return [
+      const SizedBox(height: 12),
+      _dropdown<String>(
+        label: 'Photos from',
+        value: pick.source,
+        items: server.sources(pick.source),
+        width: double.infinity,
+        onChanged: (v) => setState(() => server.setSource(pick, v)),
+      ),
+      if (server.ordered(pick)) ...[
+        if (albums.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            children: [
+              FilterChip(
+                label: const Text('All photos'),
+                selected: server.showsAll(pick),
+                onSelected: (_) => setState(() => server.showAll(pick)),
+              ),
+              for (final album in albums)
+                FilterChip(
+                  label: Text(
+                    pick.source.startsWith('any:') &&
+                            album.connection.isNotEmpty
+                        ? '${album.connection} · ${album.name}'
+                        : album.name,
+                  ),
+                  selected: pick.albums.contains(album.id),
+                  onSelected: (on) => setState(
+                    () => on
+                        ? pick.albums.add(album.id)
+                        : pick.albums.remove(album.id),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 12),
+        _dropdown<String>(
+          label: 'Order',
+          value: pick.order,
+          width: double.infinity,
+          items: const {
+            'random': 'Random',
+            'oldest_first': 'Oldest first',
+            'newest_first': 'Newest first',
+          },
+          onChanged: (v) => setState(() => pick.order = v),
         ),
       ],
     ];
@@ -659,12 +788,14 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     required T value,
     required Map<T, String> items,
     required ValueChanged<T> onChanged,
+    double width = 140,
   }) {
     return SizedBox(
-      width: 140,
+      width: width,
       child: DropdownButtonFormField<T>(
         value: value,
         isDense: true,
+        isExpanded: width != 140,
         decoration: InputDecoration(
           labelText: label,
           border: const OutlineInputBorder(),

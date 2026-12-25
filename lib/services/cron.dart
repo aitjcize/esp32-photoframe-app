@@ -155,6 +155,9 @@ class ScheduleCard {
   bool manageConfig; // the URL's server may change the frame's settings
   Map<String, dynamic> extra; // fields this app doesn't know, sent back as is
 
+  /// Which photos of the PhotoFrame server it shows; null: not from there
+  ServerPick? pick;
+
   ScheduleCard({
     this.daysMode = 'everyday',
     Set<int>? customDays,
@@ -188,7 +191,29 @@ class ScheduleCard {
     headerValue = o.headerValue;
     saveDownloaded = o.saveDownloaded;
     manageConfig = o.manageConfig;
+    pick = o.pick?.copy();
   }
+}
+
+/// The photos of the PhotoFrame server that a schedule shows.
+class ServerPick {
+  ServerPick(this.source, {this.order = 'random', List<int>? albums})
+    : albums = albums ?? [];
+
+  /// A source of the server's own ('gallery'), one account ('conn:3'), every
+  /// account of a kind ('any:immich'), or '' for the frame's usual one.
+  String source;
+  String order; // random | oldest_first | newest_first
+  List<int> albums; // empty: every photo of the source
+
+  ServerPick copy() => ServerPick(source, order: order, albums: [...albums]);
+
+  bool sameAs(ServerPick? o) =>
+      o != null &&
+      source == o.source &&
+      order == o.order &&
+      albums.length == o.albums.length &&
+      albums.toSet().containsAll(o.albums);
 }
 
 String _daysToCron(ScheduleCard c) {

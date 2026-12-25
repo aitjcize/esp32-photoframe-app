@@ -52,6 +52,9 @@ class FakeServer {
   /// Calls that fail, by their call
   final failing = <String>{};
 
+  /// Holds back the settings while set
+  Future<void>? settingsGate;
+
   /// Holds back photo lists while set
   Future<void>? photosGate;
 
@@ -100,6 +103,7 @@ class FakeServer {
     if (call == 'GET /api/devices') return json(frames);
     if (call == 'GET /api/connections') return json(connections);
     if (call == 'GET /api/settings') {
+      await settingsGate;
       return json({'device_image_base_url': ?frameBase});
     }
     if (call.startsWith('GET') && url.path.endsWith('/config')) {

@@ -12,10 +12,13 @@ import '../models/config.dart';
 import '../models/device.dart';
 import '../models/wifi_network.dart';
 import '../providers/device_provider.dart';
+import '../providers/server_provider.dart';
 import '../services/api_client.dart';
 import '../services/cron.dart';
 import '../services/hostname.dart';
 import '../services/saved_devices.dart';
+import '../services/server_client.dart';
+import '../services/server_schedules.dart';
 import 'bluetooth_wake_dialog.dart';
 import 'hotspot_join_dialog.dart';
 import 'rotation_schedule_screen.dart';
@@ -660,15 +663,99 @@ class SettingsScreen extends StatelessWidget {
     DeviceProvider provider,
     DeviceConfig config,
   ) async {
+    final server = context.read<ServerProvider?>();
+    final device = provider.device;
+    final address = server?.address;
+    final schedules = config.rotateSchedules ?? const [];
     final result = await Navigator.of(context).push<Object>(
       MaterialPageRoute(
-        builder: (_) =>
-            RotationScheduleScreen(schedules: config.rotateSchedules),
+        builder: (_) => RotationScheduleScreen(
+          schedules: config.rotateSchedules,
+          // From its own hotspot the frame reaches no server
+          loadServer: address == null || device == null || device.isHotspot
+              ? null
+              : () => server!.use(
+                  (client) => ServerSchedules.load(
+                    client,
+                    frameId: provider.systemInfo?.deviceId ?? '',
+                    host: device.host,
+                    schedules: schedules,
+                  ),
+                ),
+        ),
       ),
     );
-    if (result is List<Map<String, dynamic>> && context.mounted) {
+    if (!context.mounted) return;
+    if (result is List<Map<String, dynamic>>) {
       _save(context, provider, {'rotate_schedules': result});
+    } else if (result is ServerScheduleEdit) {
+      await _saveServerSchedules(context, provider, server!, address!, result);
     }
+  }
+
+  /// Saves schedules that show the server's photos: a token for them, then the
+  /// frame, then the server.
+  Future<void> _saveServerSchedules(
+    BuildContext context,
+    DeviceProvider provider,
+    ServerProvider server,
+    Uri address,
+    ServerScheduleEdit edit,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final device = provider.device;
+    void offer(String text, Future<void> Function() again) {
+      if (!messenger.mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(text),
+          action: SnackBarAction(label: 'Try again', onPressed: again),
+        ),
+      );
+    }
+
+    Future<void> store() async {
+      try {
+        await server.use(
+          at: address,
+          (client) => edit.server.store(client, edit.cards),
+        );
+      } on ServerException catch (e) {
+        offer(
+          'The frame has the schedules, but your server does not know which '
+          'photos they show: ${e.message}',
+          store,
+        );
+      }
+    }
+
+    Future<void> send() async {
+      // The offer outlives this screen: never for another frame
+      if (provider.device != device) return;
+      try {
+        await server.use(
+          at: address,
+          (client) => edit.server.prepare(client, edit.cards),
+        );
+      } on ServerException catch (e) {
+        return offer('Not saved: ${e.message}', send);
+      }
+      if (provider.device != device) return;
+      final error = await provider.updateConfig({
+        'rotate_schedules': schedulesFromCards(edit.cards),
+      });
+      if (provider.device != device) return;
+      if (error is FrameAsleepException) {
+        return offer('Not saved: $error', send);
+      }
+      // It may have them all the same. Sending them again does no harm
+      if (error != null) {
+        return offer('The frame did not confirm the schedules: $error', send);
+      }
+      await store();
+    }
+
+    await send();
   }
 
   String _formatMinutes(int minutesFromMidnight) {
