@@ -133,23 +133,56 @@ void main() {
     });
   });
 
-  testWidgets('the photos of every source, and of each', (tester) async {
+  Finder box(String source) => find.byKey(ValueKey(source));
+  Finder chip(String name) => find.widgetWithText(ChoiceChip, name);
+
+  testWidgets('each source with photos is a box, and a chip once open', (
+    tester,
+  ) async {
+    server.connections = [
+      ...server.connections,
+      {'id': 4, 'source': 'immich', 'name': 'Work'},
+    ];
+    bool open(String name) => tester.widget<ChoiceChip>(chip(name)).selected;
     await run(tester, () async {
       await tap(tester, tab('Photos'));
-      expect(photo(11), findsOneWidget);
-      expect(photo(12), findsOneWidget);
+      expect(find.text('All photos'), findsNothing);
+      expect(find.text('All of Immich'), findsNothing);
+      expect(photo(11), findsNothing);
+      for (final (key, says) in [
+        ('gallery', '1 photo'),
+        ('conn:3', '1 photo'),
+        ('conn:4', 'No photos yet'),
+      ]) {
+        expect(
+          find.descendant(of: box(key), matching: find.text(says)),
+          findsOneWidget,
+          reason: key,
+        );
+      }
+      expect(open('Gallery'), isFalse);
       // Albums only once there is a source to have them
       expect(find.text('Trips'), findsNothing);
       expect(find.text('Fractal'), findsNothing);
-      await tap(tester, find.text('Immich · Home'));
+      await tap(tester, box('conn:3'));
+      expect(box('conn:3'), findsNothing);
+      expect(open('Immich · Home'), isTrue);
+      expect(chip('Immich · Home').hitTestable(), findsOneWidget);
       expect(photo(11), findsNothing);
       expect(photo(12), findsOneWidget);
       expect(find.text('Family'), findsOneWidget);
       expect(find.text('Trips'), findsNothing);
       expect(find.text('Add photos'), findsNothing);
-      await tap(tester, find.text('Gallery'));
+      await tap(tester, chip('Gallery'));
+      expect(open('Gallery'), isTrue);
+      expect(open('Immich · Home'), isFalse);
       expect(find.text('Trips'), findsOneWidget);
       expect(find.text('Add photos'), findsOneWidget);
+
+      await tap(tester, find.byTooltip('All sources'));
+      expect(box('conn:3'), findsOneWidget);
+      expect(open('Gallery'), isFalse);
+      expect(find.byTooltip('All sources'), findsNothing);
     });
   });
 
@@ -160,6 +193,7 @@ void main() {
         {'id': 5, 'name': 'Hall', 'host': 'hall'},
       ];
       await tap(tester, tab('Photos'));
+      await tap(tester, box('conn:3'));
       await tap(tester, photo(12));
       await tap(tester, find.text('Show on frame'));
       await tap(tester, find.widgetWithText(ListTile, 'Hall'));
@@ -174,6 +208,11 @@ void main() {
   ) async {
     await run(tester, () async {
       await tap(tester, tab('Photos'));
+      await tap(tester, box('gallery'));
+      // First to the sources
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(box('gallery'), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.widgetWithText(AppBar, 'Frames'), findsOneWidget);

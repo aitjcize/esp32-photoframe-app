@@ -28,6 +28,8 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Those opened so far: the others ask the server for nothing yet
   final _opened = {_Tab.frames};
 
+  final _photos = GlobalKey<ServerGalleryState>();
+
   void _select(_Tab tab) => setState(() {
     _tab = tab;
     _opened.add(tab);
@@ -67,7 +69,9 @@ class _HomeScreenState extends State<HomeScreen> {
     return PopScope(
       canPop: _tab == _Tab.frames,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped) _select(_Tab.frames);
+        if (popped) return;
+        if (_tab == _Tab.photos && _photos.currentState?.back() == true) return;
+        _select(_Tab.frames);
       },
       child: IndexedStack(
         index: _tab.index,
@@ -85,7 +89,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         active: tab == _tab,
                         bottomBar: bar,
                       ),
-                      _Tab.photos => _PhotosScreen(bottomBar: bar),
+                      _Tab.photos => _PhotosScreen(
+                        gallery: _photos,
+                        bottomBar: bar,
+                      ),
                       _Tab.create => CreateScreen(
                         active: tab == _tab,
                         bottomBar: bar,
@@ -110,8 +117,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
 /// The photos of every source on the server.
 class _PhotosScreen extends StatelessWidget {
-  const _PhotosScreen({required this.bottomBar});
+  const _PhotosScreen({required this.gallery, required this.bottomBar});
 
+  final GlobalKey<ServerGalleryState> gallery;
   final Widget bottomBar;
 
   @override
@@ -132,7 +140,7 @@ class _PhotosScreen extends StatelessWidget {
         const SizedBox(width: 4),
       ],
     ),
-    body: const ServerGallery(),
+    body: ServerGallery(key: gallery),
     bottomNavigationBar: bottomBar,
   );
 }

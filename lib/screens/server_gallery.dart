@@ -18,8 +18,8 @@ import 'server_screen.dart';
 enum _PhotoAction { show, move, delete }
 
 /// The photos on the PhotoFrame server: browse, upload, file in albums, and
-/// show one on a frame. With [forFrame] it opens on the source the connected
-/// frame shows, and can have it show another.
+/// show one on a frame. It opens on the sources there are, or with [forFrame]
+/// on the one the connected frame shows, and can have it show another.
 class ServerGallery extends StatefulWidget {
   const ServerGallery({super.key, this.forFrame = false, this.active = true});
 
@@ -29,22 +29,28 @@ class ServerGallery extends StatefulWidget {
   final bool active;
 
   @override
-  State<ServerGallery> createState() => _ServerGalleryState();
+  State<ServerGallery> createState() => ServerGalleryState();
 }
 
-/// Not a source's key: the photos of every source
-const _everything = '';
+/// Not a source's key: none is open, which shows all there are
+const _none = '';
 
-class _ServerGalleryState extends State<ServerGallery> {
+/// The newest photo of a source, and how many it has
+typedef _Cover = ({ServerPhoto? photo, int total});
+
+class ServerGalleryState extends State<ServerGallery> {
   /// Null until the server has told
   ServerSources? _sources;
 
   /// Null if the server doesn't have the frame
   FrameSources? _frame;
-  String _source = _everything;
+  String _source = _none;
 
   /// Whether the user chose [_source], rather than the frame
   bool _chosen = false;
+
+  /// By source, once loaded
+  Map<String, _Cover> _covers = const {};
 
   /// Null shows every photo of the source.
   ServerAlbum? _album;
@@ -76,8 +82,9 @@ class _ServerGalleryState extends State<ServerGallery> {
     _view++;
     _sources = null;
     _frame = null;
-    _source = _everything;
+    _source = _none;
     _chosen = false;
+    _covers = const {};
     _album = null;
     _photos = const [];
     if (address != null) unawaited(_load());
@@ -127,7 +134,7 @@ class _ServerGalleryState extends State<ServerGallery> {
     final server = context.read<ServerProvider>();
     // It ends this view's earlier pages too
     _loadingMore = false;
-    _loading = _photos.isEmpty;
+    _loading = _overview ? _covers.isEmpty : _photos.isEmpty;
     _error = null;
     try {
       if (again || _sources == null) {
@@ -145,6 +152,15 @@ class _ServerGalleryState extends State<ServerGallery> {
         );
         if (!mounted || view != _view) return;
         _adopt(sources, frame);
+      }
+      if (_overview) {
+        final covers = await server.use(_readCovers);
+        if (!mounted || view != _view) return;
+        setState(() {
+          _covers = covers;
+          _loading = false;
+        });
+        return;
       }
       final page = _browsable
           ? await server.use((c) => _page(c, 0))
@@ -165,6 +181,22 @@ class _ServerGalleryState extends State<ServerGallery> {
     }
   }
 
+  Future<Map<String, _Cover>> _readCovers(ServerClient client) async {
+    final sources = _sources!;
+    Future<_Cover> cover(String key) async {
+      final page = await client.photos(
+        source: sources.sourceOf(key),
+        connection: sources.connectionOf(key),
+        limit: 1,
+      );
+      return (photo: page.photos.firstOrNull, total: page.total);
+    }
+
+    final keys = _choices(sources).keys.toList();
+    final covers = await Future.wait(keys.map(cover));
+    return Map.fromIterables(keys, covers);
+  }
+
   void _adopt(ServerSources sources, FrameSources? frame) => setState(() {
     final source = _source, album = _album;
     _sources = sources;
@@ -174,7 +206,7 @@ class _ServerGalleryState extends State<ServerGallery> {
       _source = widget.forFrame
           ? frame?.keys.where((k) => k.isNotEmpty).firstOrNull ??
                 ServerSources.gallery
-          : _everything;
+          : _none;
     }
     _album = _source == source
         ? sources.albumsOf(source).where((a) => a.id == album?.id).firstOrNull
@@ -188,11 +220,13 @@ class _ServerGalleryState extends State<ServerGallery> {
 
   /// What can be looked at, by key: with photos first.
   Map<String, String> _choices(ServerSources sources) {
-    final all = sources.sources(_everything)..remove(_everything);
+    final all = sources.sources(_none)..remove(_none);
     return {
-      if (!widget.forFrame) _everything: 'All photos',
       for (final MapEntry(:key, :value) in all.entries)
-        if (sources.hasPhotos(key)) key: value,
+        // Only a frame can be given every account of a kind
+        if (sources.hasPhotos(key) &&
+            (widget.forFrame || !key.startsWith('any:')))
+          key: value,
       // Only for the frame to show
       if (widget.forFrame)
         for (final MapEntry(:key, :value) in all.entries)
@@ -205,14 +239,24 @@ class _ServerGalleryState extends State<ServerGallery> {
   }
 
   bool get _browsable =>
-      _source == _everything || (_sources?.hasPhotos(_source) ?? true);
+      _source == _none || (_sources?.hasPhotos(_source) ?? true);
+
+  /// Whether the sources themselves are shown, to choose from
+  bool get _overview => !widget.forFrame && _source == _none;
+
+  /// Leaves a source for the overview. False if none was open there.
+  bool back() {
+    if (widget.forFrame || _overview) return false;
+    _look(_none);
+    return true;
+  }
 
   Future<({List<ServerPhoto> photos, int total})> _page(
     ServerClient client,
     int offset,
   ) => client.photos(
     album: _album?.id,
-    source: _source == _everything ? '' : _sources!.sourceOf(_source),
+    source: _source == _none ? '' : _sources!.sourceOf(_source),
     connection: _sources!.connectionOf(_source),
     offset: offset,
   );
@@ -268,10 +312,19 @@ class _ServerGalleryState extends State<ServerGallery> {
     if (source == _source) return;
     setState(() {
       _source = source;
-      _chosen = true;
+      _chosen = source != _none;
       _album = null;
       _photos = const [];
       _load(again: false);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final chip = _chip.currentContext;
+      if (chip == null || !chip.mounted) return;
+      Scrollable.ensureVisible(
+        chip,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 200),
+      );
     });
   }
 
@@ -752,13 +805,13 @@ class _ServerGalleryState extends State<ServerGallery> {
                 _sourceBar(sources)
               else
                 _sourceChips(sources),
-              if (_source != _everything && _browsable) _albumChips(sources),
+              if (_source != _none && _browsable) _albumChips(sources),
             ],
-            Expanded(child: _grid(context)),
+            Expanded(child: _content(context)),
           ],
         ),
         // Elsewhere photos come from the source itself
-        if (_source == _everything || _source == ServerSources.gallery)
+        if (_source == _none || _source == ServerSources.gallery)
           Positioned(
             right: 16,
             bottom: 16,
@@ -860,14 +913,45 @@ class _ServerGalleryState extends State<ServerGallery> {
     ),
   );
 
-  Widget _sourceChips(ServerSources sources) => _chips([
-    for (final MapEntry(:key, value: name) in _choices(sources).entries)
-      ChoiceChip(
-        label: Text(name),
-        selected: key == _source,
-        onSelected: (_) => _look(key),
-      ),
-  ]);
+  /// The chip of the source shown, which may be out of sight
+  final _chip = GlobalKey();
+
+  Widget _sourceChips(ServerSources sources) => SizedBox(
+    height: 52,
+    child: Row(
+      children: [
+        if (!_overview)
+          Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: IconButton(
+              icon: const Icon(Icons.grid_view),
+              tooltip: 'All sources',
+              onPressed: back,
+            ),
+          ),
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.only(left: _overview ? 16 : 4, right: 16),
+            child: Row(
+              spacing: 8,
+              children: [
+                for (final MapEntry(:key, value: name) in _choices(
+                  sources,
+                ).entries)
+                  ChoiceChip(
+                    key: key == _source ? _chip : null,
+                    label: Text(name),
+                    selected: key == _source,
+                    onSelected: (_) => _look(key),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _albumChips(ServerSources sources) {
     final several = _source.startsWith('any:');
@@ -898,7 +982,7 @@ class _ServerGalleryState extends State<ServerGallery> {
     onSelected: (_) => _select(album),
   );
 
-  Widget _grid(BuildContext context) {
+  Widget _content(BuildContext context) {
     if (_error case final error?) {
       return Center(
         child: Padding(
@@ -940,43 +1024,120 @@ class _ServerGalleryState extends State<ServerGallery> {
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          if (_photos.isEmpty)
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(child: Text('No photos here yet')),
-            ),
-          SliverPadding(
-            // Room for the upload button
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
-            sliver: SliverGrid.builder(
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 150,
-                crossAxisSpacing: 6,
-                mainAxisSpacing: 6,
+          if (_overview)
+            _boxes()
+          else ...[
+            if (_photos.isEmpty)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(child: Text('No photos here yet')),
               ),
-              itemCount: _photos.length,
-              itemBuilder: (context, index) {
-                if (index >= _photos.length - 12) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) _loadMore();
-                  });
-                }
-                final photo = _photos[index];
-                return GestureDetector(
-                  key: ValueKey(photo.id),
-                  onTap: () => _open(photo),
-                  child: Hero(
-                    tag: _tag(photo),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: _thumbnail(photo),
+            SliverPadding(
+              // Room for the upload button
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
+              sliver: SliverGrid.builder(
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 150,
+                  crossAxisSpacing: 6,
+                  mainAxisSpacing: 6,
+                ),
+                itemCount: _photos.length,
+                itemBuilder: (context, index) {
+                  if (index >= _photos.length - 12) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) _loadMore();
+                    });
+                  }
+                  final photo = _photos[index];
+                  return GestureDetector(
+                    key: ValueKey(photo.id),
+                    onTap: () => _open(photo),
+                    child: Hero(
+                      tag: _tag(photo),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: _thumbnail(photo),
+                      ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
-          ),
+          ],
         ],
+      ),
+    );
+  }
+
+  /// Each source as an album: its newest photo, name and number of photos.
+  Widget _boxes() {
+    final theme = Theme.of(context), scheme = theme.colorScheme;
+    const gap = 16.0;
+    final labels = MediaQuery.textScalerOf(context).scale(40) + 12;
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
+      sliver: SliverLayoutBuilder(
+        builder: (context, box) {
+          final width = box.crossAxisExtent;
+          final columns = (width / 240).ceil().clamp(2, 6);
+          final side = (width - gap * (columns - 1)) / columns;
+          return SliverGrid.count(
+            crossAxisCount: columns,
+            crossAxisSpacing: gap,
+            mainAxisSpacing: gap,
+            childAspectRatio: side / (side + labels),
+            children: [
+              for (final MapEntry(:key, value: name) in _choices(
+                _sources!,
+              ).entries)
+                InkWell(
+                  key: ValueKey(key),
+                  onTap: () => _look(key),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox.square(
+                        dimension: side,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: switch (_covers[key]?.photo) {
+                            final photo? => _thumbnail(photo),
+                            null => ColoredBox(
+                              color: scheme.surfaceContainerHighest,
+                              child: Icon(
+                                Icons.photo_library_outlined,
+                                color: scheme.outline,
+                              ),
+                            ),
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall,
+                      ),
+                      Text(
+                        switch (_covers[key]?.total ?? 0) {
+                          0 => 'No photos yet',
+                          1 => '1 photo',
+                          final total => '$total photos',
+                        },
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
