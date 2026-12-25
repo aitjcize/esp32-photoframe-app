@@ -178,6 +178,26 @@ class DeviceProvider extends ChangeNotifier {
     _wakeTarget = device == null
         ? null
         : SavedDevices.wakeTarget(prefs, device);
+    _keptShape = device == null ? null : SavedDevices.shape(prefs, device);
+  }
+
+  /// Of the open frame's panel, from when the app last saw it
+  double? _keptShape;
+
+  /// Width over height of the open frame's panel as it hangs, if known
+  double? get shape =>
+      (_stored != null || _config != null) &&
+          (_systemInfo?.displayWidth ?? _stored?.frame.width ?? 0) > 0
+      ? panel.aspectRatio
+      : _keptShape;
+
+  /// Keeps the shape for the list of frames, once the frame has told it.
+  Future<void> _keepShape() async {
+    final device = _device, shape = this.shape;
+    if (device == null || _stored != null || shape == null) return;
+    if (shape == _keptShape) return;
+    _keptShape = shape;
+    await SavedDevices.rememberShape(device, shape);
   }
 
   ApiClient _wakingClient(String baseUrl, String password) {
@@ -410,6 +430,7 @@ class DeviceProvider extends ChangeNotifier {
       _config = reply.config;
     }
     if (reply.identity case final identity?) await _acceptIdentity(identity);
+    await _keepShape();
   }
 
   List<Album> _albums = [];
@@ -555,6 +576,7 @@ class DeviceProvider extends ChangeNotifier {
     _stored = null;
     _device = device;
     _wakeTarget = null;
+    _keptShape = null;
     _systemInfo = null;
     _clockSet = false;
     await _reachHotspot(device);

@@ -3,12 +3,14 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 /// A picture as it hangs on the wall: a moulding, a white mat, the picture.
-/// It takes the shape of [image] within the space it is given, so a portrait
-/// frame looks like one. Without an image the panel is blank, but for [note].
+/// It takes the [shape] of the panel, or else of [image], within the space it
+/// is given, so a portrait frame looks like one. Without an image the panel is
+/// blank, but for [note].
 class FramePicture extends StatelessWidget {
   const FramePicture({
     super.key,
     this.image,
+    this.shape,
     this.note,
     this.shrinkWrap = false,
     this.semanticLabel,
@@ -18,6 +20,7 @@ class FramePicture extends StatelessWidget {
   FramePicture.bytes(
     Uint8List? bytes, {
     super.key,
+    this.shape,
     this.note,
     this.shrinkWrap = false,
     this.semanticLabel,
@@ -25,6 +28,10 @@ class FramePicture extends StatelessWidget {
        child = null;
 
   final ImageProvider? image;
+
+  /// Width over height of the panel as it hangs. A frame shown a photo from
+  /// elsewhere hands back all of it, and not only what fits its panel.
+  final double? shape;
   final String? note;
 
   /// Whether it is only as high as the picture, rather than centered in the
@@ -43,7 +50,7 @@ class FramePicture extends StatelessWidget {
       final mat = (short * 0.07).clamp(3.0, 18.0);
       final moulding = (short * 0.025).clamp(1.5, 6.0);
       Widget blank([String? note]) => AspectRatio(
-        aspectRatio: 5 / 3,
+        aspectRatio: shape ?? 5 / 3,
         child: ColoredBox(
           color: const Color(0xFFD9DCDA),
           child: note == null
@@ -88,12 +95,15 @@ class FramePicture extends StatelessWidget {
               null => blank(note),
               final image => Image(
                 image: image,
-                fit: BoxFit.contain,
+                fit: shape == null ? BoxFit.contain : BoxFit.cover,
                 gaplessPlayback: true,
                 semanticLabel: semanticLabel,
                 // The panel stays blank rather than shrink to nothing
-                frameBuilder: (_, child, frame, _) =>
-                    frame == null ? blank() : child,
+                frameBuilder: (_, child, frame, _) => frame == null
+                    ? blank()
+                    : shape == null
+                    ? child
+                    : AspectRatio(aspectRatio: shape!, child: child),
                 errorBuilder: (_, _, _) => blank(note),
               ),
             },

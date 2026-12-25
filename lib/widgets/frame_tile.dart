@@ -32,6 +32,7 @@ class FrameTile extends StatelessWidget {
     required this.name,
     required this.status,
     this.picture,
+    this.shape,
     this.heroTag,
     this.onTap,
     this.onOptions,
@@ -40,6 +41,9 @@ class FrameTile extends StatelessWidget {
   final String name;
   final FrameStatus status;
   final Uint8List? picture;
+
+  /// Of its panel; see [FramePicture.shape]
+  final double? shape;
   final String? heroTag;
   final VoidCallback? onTap;
   final VoidCallback? onOptions;
@@ -57,6 +61,7 @@ class FrameTile extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(8, 8, 8, 14),
           child: FramePicture.bytes(
             picture,
+            shape: shape,
             note: status == FrameStatus.starting ? null : noPictureYet,
             shrinkWrap: true,
           ),

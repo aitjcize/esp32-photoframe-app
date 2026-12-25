@@ -180,6 +180,20 @@ class SavedDevices {
     if (target.name.isNotEmpty) target.name,
   ];
 
+  // By itself for the same reason
+  static String _shapeKey(Device device) => 'frame_shape:${_id(device)}';
+
+  /// Width over height of the panel of [device] as it hangs, once known
+  static double? shape(SharedPreferences prefs, Device device) =>
+      prefs.getDouble(_shapeKey(device));
+
+  static Future<void> rememberShape(Device device, double shape) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getDouble(_shapeKey(device)) != shape) {
+      await prefs.setDouble(_shapeKey(device), shape);
+    }
+  }
+
   // Setup knows the radio before the frame has an address to save it under.
   // The setup SSID is built from the frame's ID, which ties the two.
   static String _setupRadioKey(String ssid) => 'setup_radio:$ssid';
@@ -310,11 +324,13 @@ class SavedDevices {
     final prefs = await SharedPreferences.getInstance();
     final target = wakeTarget(prefs, old);
     final picture = await FramePictures.load(old);
+    final hangs = shape(prefs, old);
     await removeDevice(old);
     await addDevice(next);
     if (picture case (:final picture, :final at)?) {
       await FramePictures.save(next, picture, at: at);
     }
+    if (hangs != null) await rememberShape(next, hangs);
     if (target != null && frameId.isNotEmpty && target.frameId == frameId) {
       await prefs.setStringList(_wakeKey(next), _targetValues(target));
     } else {
@@ -326,6 +342,7 @@ class SavedDevices {
     await _change((devices) => devices.remove(device));
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_wakeKey(device));
+    await prefs.remove(_shapeKey(device));
     await _secure.delete(key: _passwordKey(device));
     await _secure.delete(key: _hotspotPasswordKey(device));
     await FramePictures.remove(device);

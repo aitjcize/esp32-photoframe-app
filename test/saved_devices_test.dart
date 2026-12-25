@@ -149,12 +149,17 @@ void main() {
     await SavedDevices.addDevice(lan);
     final at = DateTime.utc(2027, 1, 2, 3, 4, 5);
     await FramePictures.save(lan, picture, at: at);
+    await SavedDevices.rememberShape(lan, 0.6);
     await SavedDevices.moveDevice(lan, moved, '');
     expect(await FramePictures.load(lan), isNull);
+    final prefs = await SharedPreferences.getInstance();
+    expect(SavedDevices.shape(prefs, lan), isNull);
+    expect(SavedDevices.shape(prefs, moved), 0.6);
     final kept = await FramePictures.load(moved);
     expect(kept?.picture, picture);
     expect(kept?.at.toUtc(), at);
     await SavedDevices.removeDevice(moved);
     expect(await FramePictures.load(moved), isNull);
+    expect(SavedDevices.shape(prefs, moved), isNull);
   });
 }

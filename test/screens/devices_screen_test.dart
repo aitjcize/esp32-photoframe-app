@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import '../support/fake_ble.dart';
@@ -189,6 +190,24 @@ void main() {
       await server!.connect('other.local', 'admin', 'pw');
       await tester.pumpAndSettle();
       expect(find.text('On your server'), findsNothing);
+    });
+
+    testWidgets('take the shape of the panel, as the server knows it', (
+      tester,
+    ) async {
+      double? shape() => tester
+          .widget<FrameTile>(find.widgetWithText(FrameTile, 'Study'))
+          .shape;
+      fake.frames.single.addAll({
+        'width': 800,
+        'height': 480,
+        'orientation': 'portrait',
+      });
+      await openSignedIn(tester);
+      expect(shape(), 0.6);
+      // Also when the server isn't there
+      final prefs = await SharedPreferences.getInstance();
+      expect(SavedDevices.shape(prefs, study), 0.6);
     });
 
     testWidgets('that were never seen are said to be missing', (tester) async {

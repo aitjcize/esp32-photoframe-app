@@ -76,6 +76,9 @@ class DevicesScreenState extends State<DevicesScreen>
     frames: const [],
   );
   final _targets = <Device, WakeTarget>{};
+
+  /// Of their panels; see [FrameTile.shape]
+  final _shapes = <Device, double>{};
   Set<String> _onlineHosts = {};
   final _pictures = <Device, Uint8List>{};
   // From when each of them is
@@ -212,6 +215,13 @@ class DevicesScreenState extends State<DevicesScreen>
         if (mounted) {
           setState(() => _told = (server: client.address, frames: frames));
         }
+        for (final device in _savedDevices) {
+          final frame = _onServer(frames, device);
+          if (frame == null || frame.width <= 0) continue;
+          _shapes[device] = frame.aspectRatio;
+          await SavedDevices.rememberShape(device, frame.aspectRatio);
+        }
+        if (mounted) setState(() {});
         await Future.wait([
           for (final device in _savedDevices)
             if (_onServer(frames, device) case final frame?
@@ -488,6 +498,12 @@ class DevicesScreenState extends State<DevicesScreen>
         final target = SavedDevices.wakeTarget(prefs, device);
         if (target != null) _targets[device] = target;
       }
+      _shapes
+        ..clear()
+        ..addAll({
+          for (final device in devices)
+            device: ?SavedDevices.shape(prefs, device),
+        });
       setState(() {
         _savedDevices = devices;
         _pictures.removeWhere((device, _) => !devices.contains(device));
@@ -1194,6 +1210,7 @@ class DevicesScreenState extends State<DevicesScreen>
           ? FrameStatus.canWake
           : FrameStatus.away,
       picture: _pictures[device],
+      shape: _shapes[device],
       heroTag: framePictureTag(device),
       onTap: () => open(device),
       onOptions: () => _showOptions(device),
