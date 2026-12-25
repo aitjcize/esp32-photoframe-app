@@ -1,0 +1,7 @@
+- Connect to your PhotoFrame server (v2.0.0): browse its photos, show them on a frame, and set up sources, albums and accounts.
+- Change a sleeping frame's settings through the server.
+- Create pictures with AI in a tab of their own.
+- A new look: each frame hangs on the wall with its picture.
+- Cover keeps people's heads in view.
+- Preview image processing and the date, weather and calendar.
+- Nearly every setting of the frame's web page, in pages by topic.
