@@ -904,6 +904,8 @@ void main() {
     shrinkText(tester);
     await open(tester);
     await tapTile(tester, 'Rotation schedule');
+    await tester.tap(find.text('Schedule 1'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('At specific times'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));

@@ -14,6 +14,17 @@ void main() {
     results = [];
   });
 
+  // Schedules start as their summaries; opens each
+  Future<void> openAll(WidgetTester tester) async {
+    final closed = find.byIcon(Icons.expand_more);
+    // From the last, so that those before it stay where they are
+    for (var i = closed.evaluate().length - 1; i >= 0; i--) {
+      await tester.ensureVisible(closed.at(i));
+      await tester.tap(closed.at(i));
+      await tester.pumpAndSettle();
+    }
+  }
+
   /// Opens the editor on [initial] and returns once it is shown. Saving or
   /// backing out lands the result in [results].
   Future<void> open(
@@ -21,6 +32,7 @@ void main() {
     List<String> initial, {
     bool supportsCron = true,
     QuietHours? sleep,
+    bool opened = true,
   }) async {
     // The 140px dropdowns fit "minutes" in the platform font, not in the
     // test font's square glyphs.
@@ -36,6 +48,7 @@ void main() {
       ),
       results,
     );
+    if (opened) await openAll(tester);
   }
 
   Future<void> save(WidgetTester tester) async {
@@ -186,7 +199,7 @@ void main() {
   });
 
   testWidgets('more than seven rules cannot be saved', (tester) async {
-    await open(tester, [for (var h = 0; h < 8; h++) '$h $h *']);
+    await open(tester, [for (var h = 0; h < 8; h++) '$h $h *'], opened: false);
     await tester.scrollUntilVisible(find.textContaining('This uses 8'), 300);
     expect(saveEnabled(tester), isFalse);
     final add = tester.widget<OutlinedButton>(
@@ -313,14 +326,6 @@ void main() {
     List<Map<String, dynamic>> saved() =>
         (out.single as List).cast<Map<String, dynamic>>();
 
-    // Several schedules start as their summaries; opens each
-    Future<void> openAll(WidgetTester tester) async {
-      while (find.byIcon(Icons.expand_more).evaluate().isNotEmpty) {
-        await tester.tap(find.byIcon(Icons.expand_more).first);
-        await tester.pumpAndSettle();
-      }
-    }
-
     const manage = "Let this server manage the frame's settings";
     Map<String, dynamic> storage(String id, String cron) => {
       'id': id,
@@ -444,12 +449,14 @@ void main() {
       expect(saved()[1], containsPair('url', 'http://ha.local/dash.png'));
     });
 
-    testWidgets('a lone schedule and a new one open', (tester) async {
+    testWidgets('a lone schedule starts closed, a new one open', (
+      tester,
+    ) async {
       await openSchedules(tester, [url('00000001', '0 8 *', 'http://a/')]);
-      expect(find.text('Image URL'), findsOneWidget);
+      expect(find.text('Image URL'), findsNothing);
       await tester.tap(find.text('Add another schedule'));
       await tester.pumpAndSettle();
-      expect(find.text('Image URL'), findsNWidgets(2));
+      expect(find.text('Image URL'), findsOneWidget);
     });
 
     testWidgets("a closed schedule says what keeps it from saving", (
@@ -468,6 +475,7 @@ void main() {
 
     testWidgets('a URL schedule needs a valid URL', (tester) async {
       await openSchedules(tester, [url('00000001', '0 8 *', 'http://a/')]);
+      await openAll(tester);
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Image URL'),
         'ftp://a',
@@ -545,6 +553,7 @@ void main() {
           'cron': ['0 7 *', '30 12 *'],
         },
       ]);
+      await openAll(tester);
       await tester.tap(find.text('Advanced (cron)'));
       await tester.pumpAndSettle();
       expect(find.text('Schedule 2'), findsNothing);

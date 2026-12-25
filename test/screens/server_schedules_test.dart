@@ -301,6 +301,7 @@ void main() {
       ..frameUrls = []
       ..frameBase = 'https://frames.example/';
     await open(tester);
+    await tap(tester, find.text('Schedule 1'));
     await pick(tester, 'Source', 'Server');
     await tap(tester, find.text('Save'));
     expect(writes().first, 'POST /api/auth/tokens');
@@ -381,6 +382,7 @@ void main() {
       ..frameUrls = []
       ..failing.add('POST /api/auth/tokens');
     await open(tester);
+    await tap(tester, find.text('Schedule 1'));
     await pick(tester, 'Source', 'Server');
     final before = frame.patches.length;
     await tap(tester, find.text('Save'));

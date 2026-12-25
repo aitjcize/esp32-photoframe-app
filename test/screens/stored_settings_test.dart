@@ -322,6 +322,8 @@ void main() {
     await openSettingsPage(tester, 'Rotation');
     await tester.tap(find.text('Rotation schedule'));
     await wait(tester);
+    await tester.tap(find.text('Schedule 1'));
+    await wait(tester);
     await tester.tap(find.text('Gallery').last);
     await wait(tester);
     await tester.tap(find.text('Immich · Home').last);
@@ -354,6 +356,8 @@ void main() {
     expect(find.text('Sleep schedule'), findsWidgets);
     await tester.tap(find.text('Rotation schedule'));
     await wait(tester);
+    await tester.tap(find.text('Schedule 1'));
+    await wait(tester);
     await tester.tap(find.text('Save'));
     await wait(tester, 2);
     expect(saved().single['rotate_interval'], 3600);
@@ -377,6 +381,8 @@ void main() {
     expect(provider.stored, isNotNull);
     await openSettingsPage(tester, 'Rotation');
     await tester.tap(find.text('Rotation schedule'));
+    await wait(tester);
+    await tester.tap(find.text('Schedule 1'));
     await wait(tester);
     expect(find.text('Gallery'), findsWidgets);
     expect(find.textContaining('add this frame to it'), findsNothing);
@@ -417,6 +423,8 @@ void main() {
     await openSettings(tester);
     await openSettingsPage(tester, 'Rotation');
     await tester.tap(find.text('Rotation schedule'));
+    await wait(tester);
+    await tester.tap(find.text('Schedule 1'));
     await wait(tester);
     await tester.tap(find.text('Gallery').last);
     await wait(tester);

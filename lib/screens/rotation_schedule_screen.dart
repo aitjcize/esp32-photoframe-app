@@ -44,7 +44,7 @@ class RotationScheduleScreen extends StatefulWidget {
 
 class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   late List<ScheduleCard> _cards;
-  // The frame's schedules shown open; the rest show a one-line summary
+  // The schedules shown open; the rest show a one-line summary
   final Set<ScheduleCard> _open = Set.identity();
   ServerSchedules? _server;
   bool _loadingServer = false;
@@ -57,8 +57,6 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     super.initState();
     if (widget.schedules != null) {
       _cards = cardsFromSchedules(widget.schedules!);
-      // A lone schedule opens; several start as their summaries
-      if (_cards.length == 1) _open.add(_cards.single);
     } else if (widget.supportsCron) {
       _cards = cardsFromCron(widget.initial);
     } else {
@@ -67,6 +65,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
       // the user never builds something the device can't run.
       final seconds = cronToInterval(widget.initial) ?? 3600;
       _cards = [_intervalCard(seconds)];
+      _open.add(_cards.single);
     }
     if (_withSettings && widget.loadServer != null) _loadServer();
   }
@@ -104,6 +103,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   }
 
   String _describe(ScheduleCard card) => switch (card.pick) {
+    _ when !_withSettings => describeCard(card),
     final pick? => '${describeCard(card)} \u2022 ${_server!.labelOf(pick)}',
     null => describeSchedule(card),
   };
@@ -349,6 +349,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   // What keeps a schedule from being saved, for its collapsed summary
   String? _problem(ScheduleCard card) {
     if (!compileCard(card).every(isValidCron)) return 'Invalid cron rule';
+    if (!_withSettings) return null;
     if (card.source == 'url' && !scheduleUrlValid(card.url)) {
       return 'Needs an http:// or https:// image URL';
     }
@@ -370,7 +371,6 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
             }),
           )
         : null;
-    if (!_withSettings) return _buildPlainCard(idx, card, remove);
     final problem = _problem(card);
     final theme = Theme.of(context);
     final open = _open.contains(card);
@@ -417,39 +417,9 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     );
   }
 
-  // A schedule of firmware without rotate_schedules: its rules only, shown
-  // whole
-  Widget _buildPlainCard(int idx, ScheduleCard card, Widget? remove) {
-    return Card(
-      key: ObjectKey(card),
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  'Schedule ${idx + 1}',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                const Spacer(),
-                ?remove,
-              ],
-            ),
-            ..._cardBody(idx, card),
-          ],
-        ),
-      ),
-    );
-  }
-
   List<Widget> _cardBody(int idx, ScheduleCard card) {
     return [
       if (card.raw != null) _buildRaw(card) else _buildBuilder(card),
-      const SizedBox(height: 8),
-      Text(describeCard(card), style: Theme.of(context).textTheme.bodySmall),
       // Raw cron editing is meaningless on pre-cron firmware.
       if (widget.supportsCron)
         Align(
@@ -475,15 +445,18 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
                 // several rules; split the extras into their own advanced
                 // cards so none are lost.
                 if (rules.length > 1) {
-                  _cards.insertAll(
-                    idx + 1,
-                    rules.skip(1).map((r) => ScheduleCard(raw: r)),
-                  );
+                  final more = [
+                    for (final r in rules.skip(1)) ScheduleCard(raw: r),
+                  ];
+                  _cards.insertAll(idx + 1, more);
+                  _open.addAll(more);
                 }
               } else {
                 // Re-derive the builder state from the edited expression
                 // when possible; unmappable ones stay in advanced mode.
-                _cards[idx] = cardFromCron(card.raw!);
+                final next = cardFromCron(card.raw!);
+                _cards[idx] = next;
+                if (_open.remove(card)) _open.add(next);
               }
             }),
             child: Text(card.raw != null ? 'Use builder' : 'Advanced (cron)'),
