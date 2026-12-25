@@ -1,39 +1,21 @@
 import '../models/server.dart';
 import 'cron.dart';
 import 'server_client.dart';
-
-const _builtIn = {
-  'gallery': 'Gallery',
-  'url_proxy': 'URL Proxy',
-  'ai_generation': 'AI Generation',
-  'fractal': 'Fractal',
-  'dla': 'DLA',
-};
-
-const _providers = {
-  'immich': 'Immich',
-  'nextcloud_memories': 'Nextcloud Memories',
-  'synology_photos': 'Synology Photos',
-  'google_photos': 'Google Photos',
-  'unsplash': 'Unsplash',
-  'pexels': 'Pexels',
-};
+import 'server_sources.dart';
 
 /// What the PhotoFrame server can show in a frame's schedules, and what it
 /// shows in them now.
-class ServerSchedules {
+class ServerSchedules extends ServerSources {
   ServerSchedules._({
     required this.frame,
     required this.imageUrl,
     required Set<String> urls,
-    required List<ServerConnection> connections,
-    required List<ServerAlbum> albums,
+    required super.connections,
+    required super.albums,
     required Map<String, ServerPick> picks,
     required Map<String, String> before,
     required String token,
   }) : _urls = urls,
-       _connections = connections,
-       _albums = albums,
        _picks = picks,
        _before = before,
        _token = token;
@@ -43,8 +25,6 @@ class ServerSchedules {
   /// Where a schedule fetches the server's photos
   final String imageUrl;
   final Set<String> _urls;
-  final List<ServerConnection> _connections;
-  final List<ServerAlbum> _albums;
 
   /// By schedule ID, as the server and the frame have them
   final Map<String, ServerPick> _picks;
@@ -73,13 +53,14 @@ class ServerSchedules {
       client.connections(),
       client.allAlbums(),
     );
+    final sources = ServerSources(connections: connections, albums: albums);
     final ids = {for (final s in schedules) s['id']};
     final picks = <String, ServerPick>{};
     for (final b in frame.bindings.where((b) => ids.contains(b.schedule))) {
       picks[b.schedule] = ServerPick(
-        _keyOf(b, connections),
+        sources.keyOf(b.source, b.connection),
         order: b.order,
-        albums: _providers.containsKey(b.source) || b.source == 'gallery'
+        albums: sources.hasPhotos(b.source)
             ? await client.scheduleAlbums(frame, b.schedule, b.source)
             : null,
       );
@@ -115,62 +96,16 @@ class ServerSchedules {
     return (await a, await b, await c, await d);
   }
 
-  static String _keyOf(ServerBinding b, List<ServerConnection> connections) {
-    if (!_providers.containsKey(b.source)) return b.source;
-    final id = b.connection;
-    // An account removed since counts as none
-    if (id != null && connections.any((c) => c.id == id)) return 'conn:$id';
-    final only = connections.where((c) => c.source == b.source);
-    return only.length == 1 ? 'conn:${only.single.id}' : 'any:${b.source}';
-  }
-
-  int? _connectionOf(String key) =>
-      key.startsWith('conn:') ? int.tryParse(key.substring(5)) : null;
-
-  String _sourceOf(String key) {
-    if (key.startsWith('any:')) return key.substring(4);
-    final id = _connectionOf(key);
-    if (id == null) return key;
-    return _connections.where((c) => c.id == id).firstOrNull?.source ?? '';
-  }
-
-  /// The sources to choose from, by [ServerPick.source], for a schedule that
-  /// has [current].
-  Map<String, String> sources(String current) => {
-    if (current.isEmpty) '': "The frame's usual photos",
-    ..._builtIn,
-    for (final MapEntry(key: source, value: label) in _providers.entries) ...{
-      for (final c in _connections.where((c) => c.source == source))
-        'conn:${c.id}': c.name.isEmpty || c.name == label
-            ? label
-            : '$label · ${c.name}',
-      if (_connections.where((c) => c.source == source).length > 1 ||
-          current == 'any:$source')
-        'any:$source': 'All of $label',
-    },
-    // From a newer server
-    if (!_known(current)) current: current,
-  };
-
-  bool _known(String key) =>
-      key.isEmpty ||
-      _builtIn.containsKey(key) ||
-      _providers.containsKey(_sourceOf(key));
-
-  String labelOf(ServerPick pick) =>
-      'Server: ${sources(pick.source)[pick.source]}';
+  String labelOf(ServerPick pick) => 'Server: ${nameOf(pick.source)}';
 
   /// Whether [pick]'s source has photos to put in an order, and albums.
-  bool ordered(ServerPick pick) {
-    final source = _sourceOf(pick.source);
-    return source == 'gallery' || _providers.containsKey(source);
-  }
+  bool ordered(ServerPick pick) => hasPhotos(pick.source);
 
   /// The albums [pick] can choose from, those it has included.
   List<ServerAlbum> albumsFor(ServerPick pick) {
-    final source = _sourceOf(pick.source), account = _connectionOf(pick.source);
+    final source = sourceOf(pick.source), account = connectionOf(pick.source);
     return [
-      for (final a in _albums)
+      for (final a in albums)
         if (a.source == source &&
             (account == null || a.connectionId == account) &&
             (a.isGallery || a.synced || pick.albums.contains(a.id)))
@@ -191,18 +126,11 @@ class ServerSchedules {
 
   void setSource(ServerPick pick, String source) {
     // Another kind of source has none of these albums
-    if (_sourceOf(source) != _sourceOf(pick.source)) pick.albums = [];
+    if (sourceOf(source) != sourceOf(pick.source)) pick.albums = [];
     pick.source = source;
   }
 
-  bool isServerUrl(String url) {
-    final u = url.trim();
-    if (_urls.contains(u)) return true;
-    final rest = u.length > imageUrl.length && u.startsWith('$imageUrl/')
-        ? u.substring(imageUrl.length + 1)
-        : null;
-    return u == imageUrl || (rest != null && !rest.contains(RegExp(r'[/?#]')));
-  }
+  bool isServerUrl(String url) => isServerImageUrl(url, imageUrl, _urls);
 
   /// Notes which of [cards] show the server's photos.
   void adopt(List<ScheduleCard> cards) {
@@ -260,13 +188,13 @@ class ServerSchedules {
     if (changed.isEmpty) return;
     await client.readFrame(frame);
     for (final (card, pick) in changed) {
-      final source = _sourceOf(pick.source);
+      final source = sourceOf(pick.source);
       await client.bindSchedule(
         frame,
         ServerBinding(
           schedule: card.id,
           source: source,
-          connection: _connectionOf(pick.source),
+          connection: connectionOf(pick.source),
           order: pick.order,
         ),
       );

@@ -137,11 +137,6 @@ class ServerClient {
   Future<void> wake(ServerFrame frame) =>
       _authed('POST', 'devices/${frame.id}/wake', timeout: _wakeTimeout);
 
-  /// The albums worth showing: the gallery's, and the synced ones with photos.
-  Future<List<ServerAlbum>> albums() async => (await allAlbums())
-      .where((a) => a.isGallery || (a.synced && a.count > 0))
-      .toList();
-
   Future<List<ServerAlbum>> allAlbums() async {
     final json = await _authed('GET', 'albums');
     return [
@@ -150,9 +145,12 @@ class ServerClient {
     ];
   }
 
-  /// [limit] photos from [offset] on, newest first, of [album] or of all.
+  /// [limit] photos from [offset] on, newest first: of [album], of a [source]
+  /// or its account [connection], or all.
   Future<({List<ServerPhoto> photos, int total})> photos({
     int? album,
+    String source = '',
+    int? connection,
     int offset = 0,
     int limit = 60,
   }) async {
@@ -164,6 +162,8 @@ class ServerClient {
                 'limit': '$limit',
                 'offset': '$offset',
                 if (album != null) 'album': '$album',
+                if (source.isNotEmpty) 'source': source,
+                if (connection != null) 'connection_id': '$connection',
               },
             )
             as Map<String, dynamic>;
@@ -230,12 +230,62 @@ class ServerClient {
   }
 
   /// The URLs with which [frame] is known to fetch from this server.
-  Future<Set<String>> frameUrls(ServerFrame frame) async {
+  Future<Set<String>> frameUrls(ServerFrame frame) async =>
+      (await frameConfig(frame)).urls;
+
+  /// Where [frame] gets its pictures, as the server last heard from it: its
+  /// schedules, or the one URL of firmware without them.
+  Future<
+    ({Set<String> urls, List<Map<String, dynamic>>? schedules, String imageUrl})
+  >
+  frameConfig(ServerFrame frame) async {
     final json =
         await _authed('GET', 'devices/${frame.id}/config')
             as Map<String, dynamic>;
-    return {for (final u in json['server_urls'] as List? ?? const []) '$u'};
+    final config = json['config'];
+    final schedules = config is Map ? config['rotate_schedules'] : null;
+    return (
+      urls: {for (final u in json['server_urls'] as List? ?? const []) '$u'},
+      schedules: schedules is List
+          ? [...schedules.whereType<Map<String, dynamic>>()]
+          : null,
+      imageUrl: config is Map && config['rotation_mode'] == 'url'
+          ? '${config['image_url'] ?? ''}'
+          : '',
+    );
   }
+
+  /// The services the server can make pictures with, those it has a key for:
+  /// 'openai' and 'google'.
+  Future<Set<String>> pictureMakers() async {
+    final json = await _authed('GET', 'settings') as Map<String, dynamic>;
+    return {
+      for (final maker in ['openai', 'google'])
+        if (json['has_${maker}_api_key'] == true) maker,
+    };
+  }
+
+  /// A new picture of what [prompt] says.
+  Future<Uint8List> makePicture({
+    required String maker,
+    required String model,
+    required String prompt,
+    required bool portrait,
+  }) async =>
+      (await _authed(
+            'POST',
+            'ai/generate',
+            body: {
+              'provider': maker,
+              'model': model,
+              'prompt': prompt,
+              'orientation': portrait ? 'portrait' : 'landscape',
+            },
+            // The service may take two minutes
+            timeout: const Duration(seconds: 150),
+            bytes: true,
+          ))!
+          as Uint8List;
 
   /// A new token with which [frame] fetches its pictures.
   Future<String> frameToken(ServerFrame frame) async => _tokenIn(

@@ -53,6 +53,13 @@ class FakeServer {
 
   /// The URLs it knows a frame fetches from it at
   List<String> frameUrls = [];
+
+  /// The settings it last had from a frame
+  Map<String, Object?>? frameConfig;
+
+  /// The services it has an API key for, and what it answers a picture with
+  Set<String> makers = {};
+  http.Response Function()? onMake;
   Map<String, List<int>> scheduleAlbums = {};
 
   /// Calls that fail, by their call
@@ -107,6 +114,7 @@ class FakeServer {
     }
     if (failing.contains(call)) return json({'error': 'it broke'}, 500);
     if (call == 'GET /api/devices') return json(frames);
+    if (call == 'POST /api/ai/generate' && onMake != null) return onMake!();
     if (url.path.endsWith('/picture')) {
       await picturesGate;
       return switch (pictures[int.parse(url.pathSegments[2])]) {
@@ -117,12 +125,27 @@ class FakeServer {
     if (call == 'GET /api/connections') return json(connections);
     if (call == 'GET /api/settings') {
       await settingsGate;
-      return json({'device_image_base_url': ?frameBase});
+      return json({
+        'device_image_base_url': ?frameBase,
+        for (final m in ['openai', 'google'])
+          'has_${m}_api_key': makers.contains(m),
+      });
     }
     if (call.startsWith('GET') && url.path.endsWith('/config')) {
-      return json({'server_urls': frameUrls});
+      return json({'server_urls': frameUrls, 'config': ?frameConfig});
     }
     if (call == 'POST /api/auth/tokens') return json({'token': 'new-token'});
+    if (request.method == 'PUT' && url.pathSegments.length == 5) {
+      final frame = frames.firstWhere(
+        (f) => '${f['id']}' == url.pathSegments[2],
+      );
+      final id = url.pathSegments[4];
+      frame['schedule_bindings'] = [
+        for (final b in frame['schedule_bindings'] as List? ?? const [])
+          if ((b as Map)['schedule_id'] != id) b,
+        {'schedule_id': id, ...jsonDecode(request.body) as Map},
+      ];
+    }
     if (url.path.contains('/schedules/')) {
       return json({'album_ids': scheduleAlbums[url.pathSegments[4]] ?? []});
     }
@@ -152,7 +175,11 @@ class FakeServer {
       final album = query['album'];
       final all = [
         for (final p in photos)
-          if (album == null || '${p['album']}' == album) p,
+          if ((album == null || '${p['album']}' == album) &&
+              (query['source'] ?? p['source']) == p['source'] &&
+              (query['connection_id'] ?? '${p['connection_id']}') ==
+                  '${p['connection_id']}')
+            p,
       ];
       final page = all
           .skip(int.parse(query['offset'] ?? '0'))

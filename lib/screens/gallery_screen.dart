@@ -588,7 +588,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
             NowShowing(onNext: _nextPicture, busy: _updating),
             if (hasServer) _placeSwitch(onServer),
             if (onServer)
-              const Expanded(child: ServerGallery())
+              Expanded(
+                child: ServerGallery(forFrame: true, active: widget.active),
+              )
             else ...[
               _albumChips(albums),
               if (album != null) _albumLine(album),

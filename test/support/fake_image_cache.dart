@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 class FakeImageCache extends Fake implements BaseCacheManager {
   /// URL and headers of each load, in order.
   final List<(String, Map<String, String>?)> loads = [];
+  final List<String> removed = [];
 
   @override
   Stream<FileResponse> getFileStream(
@@ -21,5 +22,5 @@ class FakeImageCache extends Fake implements BaseCacheManager {
   }
 
   @override
-  Future<void> removeFile(String key) async {}
+  Future<void> removeFile(String key) async => removed.add(key);
 }

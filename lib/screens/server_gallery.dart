@@ -9,6 +9,7 @@ import '../models/server.dart';
 import '../providers/device_provider.dart';
 import '../providers/server_provider.dart';
 import '../services/server_client.dart';
+import '../services/server_sources.dart';
 import '../widgets/add_sheet.dart';
 import 'photo_view.dart';
 import 'server_screen.dart';
@@ -16,18 +17,35 @@ import 'server_screen.dart';
 enum _PhotoAction { show, move, delete }
 
 /// The photos on the PhotoFrame server: browse, upload, file in albums, and
-/// show one on the connected frame.
+/// show one on a frame. With [forFrame] it opens on the source the connected
+/// frame shows, and can have it show another.
 class ServerGallery extends StatefulWidget {
-  const ServerGallery({super.key});
+  const ServerGallery({super.key, this.forFrame = false, this.active = true});
+
+  final bool forFrame;
+
+  /// Whether it is on screen, rather than behind the frame's settings
+  final bool active;
 
   @override
   State<ServerGallery> createState() => _ServerGalleryState();
 }
 
-class _ServerGalleryState extends State<ServerGallery> {
-  List<ServerAlbum> _albums = const [];
+/// Not a source's key: the photos of every source
+const _everything = '';
 
-  /// Null shows every photo.
+class _ServerGalleryState extends State<ServerGallery> {
+  /// Null until the server has told
+  ServerSources? _sources;
+
+  /// Null if the server doesn't have the frame
+  FrameSources? _frame;
+  String _source = _everything;
+
+  /// Whether the user chose [_source], rather than the frame
+  bool _chosen = false;
+
+  /// Null shows every photo of the source.
   ServerAlbum? _album;
   List<ServerPhoto> _photos = const [];
   int _total = 0;
@@ -55,13 +73,53 @@ class _ServerGalleryState extends State<ServerGallery> {
     _address = address;
     // Nothing on its way for the last one counts
     _view++;
+    _sources = null;
+    _frame = null;
+    _source = _everything;
+    _chosen = false;
     _album = null;
-    _albums = const [];
     _photos = const [];
     if (address != null) unawaited(_load());
   }
 
-  Future<void> _load() async {
+  @override
+  void didUpdateWidget(ServerGallery oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The settings can change what the frame shows
+    if (widget.active && !oldWidget.active && _address != null) _load();
+  }
+
+  Future<(ServerSources, FrameSources?)> _survey(
+    ServerClient client, {
+    required String frameId,
+    required String host,
+    List<Map<String, dynamic>>? schedules,
+  }) async {
+    final accounts = client.connections(), albums = client.allAlbums();
+    final frames = widget.forFrame
+        ? client.frames()
+        : Future.value(const <ServerFrame>[]);
+    await Future.wait<Object?>([accounts, albums, frames]);
+    final sources = ServerSources(
+      connections: await accounts,
+      albums: await albums,
+    );
+    return (
+      sources,
+      await FrameSources.load(
+        client,
+        sources,
+        frames: await frames,
+        frameId: frameId,
+        host: host,
+        own: schedules,
+      ),
+    );
+  }
+
+  /// Loads the photos shown, and before them, unless [again] is false, what
+  /// there is to choose from.
+  Future<void> _load({bool again = true}) async {
     final view = ++_view;
     final server = context.read<ServerProvider>();
     // It ends this view's earlier pages too
@@ -69,37 +127,90 @@ class _ServerGalleryState extends State<ServerGallery> {
     _loading = _photos.isEmpty;
     _error = null;
     try {
-      final (albums, page) = await (
-        server.use((c) => c.albums()),
-        server.use((c) => c.photos(album: _album?.id)),
-      ).wait;
-      if (!mounted || view != _view) return;
-      final album = albums.where((a) => a.id == _album?.id).firstOrNull;
-      if (album == null && _album != null) {
-        // Gone, so these weren't all the photos
-        _album = null;
-        _photos = const [];
-        return setState(() {
-          _load();
-        });
+      if (again || _sources == null) {
+        final frames = context.read<DeviceProvider>();
+        final device = frames.device;
+        final (sources, frame) = await server.use(
+          (c) => _survey(
+            c,
+            frameId: frames.systemInfo?.deviceId ?? device?.id ?? '',
+            host: device?.host ?? '',
+            schedules: frames.config?.rotateSchedules,
+          ),
+        );
+        if (!mounted || view != _view) return;
+        _adopt(sources, frame);
       }
+      final page = _browsable
+          ? await server.use((c) => _page(c, 0))
+          : (photos: const <ServerPhoto>[], total: 0);
+      if (!mounted || view != _view) return;
       setState(() {
-        _albums = albums;
-        _album = album;
         _photos = page.photos;
         _offset = page.photos.length;
         _total = page.total;
         _loading = false;
       });
-    } on ParallelWaitError catch (e) {
+    } catch (e) {
       if (!mounted || view != _view) return;
-      final (albums, photos) = e.errors as (AsyncError?, AsyncError?);
       setState(() {
         _loading = false;
-        _error = _reason((albums ?? photos)!.error);
+        _error = _reason(e);
       });
     }
   }
+
+  void _adopt(ServerSources sources, FrameSources? frame) => setState(() {
+    final source = _source, album = _album;
+    _sources = sources;
+    _frame = frame;
+    if (!_chosen || !_choices(sources).containsKey(source)) {
+      _chosen = false;
+      _source = widget.forFrame
+          ? frame?.keys.where((k) => k.isNotEmpty).firstOrNull ??
+                ServerSources.gallery
+          : _everything;
+    }
+    _album = _source == source
+        ? sources.albumsOf(source).where((a) => a.id == album?.id).firstOrNull
+        : null;
+    // These were of what is gone
+    if (_source != source || _album?.id != album?.id) {
+      _photos = const [];
+      _loading = true;
+    }
+  });
+
+  /// What can be looked at, by key: with photos first.
+  Map<String, String> _choices(ServerSources sources) {
+    final all = sources.sources(_everything)..remove(_everything);
+    return {
+      if (!widget.forFrame) _everything: 'All photos',
+      for (final MapEntry(:key, :value) in all.entries)
+        if (sources.hasPhotos(key)) key: value,
+      // Only for the frame to show
+      if (widget.forFrame)
+        for (final MapEntry(:key, :value) in all.entries)
+          if (!sources.hasPhotos(key)) key: value,
+      // Of an account since removed
+      if (widget.forFrame && _frame != null)
+        for (final key in _frame!.keys)
+          if (key.isNotEmpty && !all.containsKey(key)) key: sources.nameOf(key),
+    };
+  }
+
+  bool get _browsable =>
+      _source == _everything || (_sources?.hasPhotos(_source) ?? true);
+
+  Future<({List<ServerPhoto> photos, int total})> _page(
+    ServerClient client,
+    int offset,
+  ) => client.photos(
+    album: _album?.id,
+    source: _source == _everything ? '' : _sources!.sourceOf(_source),
+    connection: _sources!.connectionOf(_source),
+    offset: offset,
+  );
 
   Future<void> _loadMore() async {
     if (_loadingMore || _loading || _offset >= _total) return;
@@ -107,7 +218,7 @@ class _ServerGalleryState extends State<ServerGallery> {
     final view = _view, shown = _photos.length;
     try {
       final page = await context.read<ServerProvider>().use(
-        (c) => c.photos(album: _album?.id, offset: _offset),
+        (c) => _page(c, _offset),
       );
       if (!mounted || view != _view) return;
       setState(() {
@@ -144,9 +255,107 @@ class _ServerGalleryState extends State<ServerGallery> {
     setState(() {
       _album = album;
       _photos = const [];
-      _load();
+      _load(again: false);
     });
   }
+
+  void _look(String source) {
+    if (source == _source) return;
+    setState(() {
+      _source = source;
+      _chosen = true;
+      _album = null;
+      _photos = const [];
+      _load(again: false);
+    });
+  }
+
+  Future<T?> _choose<T>(String title, List<Widget> Function(BuildContext) of) =>
+      showModalBottomSheet<T>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (context) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                title: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              ...of(context),
+            ],
+          ),
+        ),
+      );
+
+  Future<void> _chooseSource() async {
+    final choices = _choices(_sources!), shown = _frame?.keys ?? const {};
+    final source = await _choose<String>(
+      'Photos from',
+      (context) => [
+        for (final MapEntry(:key, value: name) in choices.entries)
+          ListTile(
+            title: Text(name),
+            subtitle: shown.contains(key)
+                ? const Text('Shown by this frame')
+                : null,
+            selected: key == _source,
+            trailing: key == _source ? const Icon(Icons.check) : null,
+            onTap: () => Navigator.pop(context, key),
+          ),
+      ],
+    );
+    if (source != null && mounted) _look(source);
+  }
+
+  /// Has the frame show the source looked at, in one schedule or in all.
+  Future<void> _use() async {
+    final frame = _frame!, sources = _sources!, source = _source;
+    final name = sources.nameOf(source);
+    final all = {for (final s in frame.schedules) s.id};
+    var ids = all;
+    if (all.length > 1) {
+      final some = await _choose<Set<String>>(
+        'Show $name',
+        (context) => [
+          ListTile(
+            title: const Text('In every schedule'),
+            onTap: () => Navigator.pop(context, all),
+          ),
+          for (final s in frame.schedules)
+            ListTile(
+              title: Text(s.when),
+              subtitle: Text('Now ${sources.nameOf(s.key)}'),
+              enabled: s.key != source,
+              onTap: () => Navigator.pop(context, {s.id}),
+            ),
+        ],
+      );
+      if (some == null || !mounted) return;
+      ids = some;
+    }
+    setState(() => _binding = true);
+    String said;
+    try {
+      await context.read<ServerProvider>().use(
+        at: _address,
+        (c) => frame.use(c, sources, source, ids),
+      );
+      said = 'The frame shows $name from its next picture on';
+    } catch (e) {
+      said = 'Not changed: ${_reason(e)}';
+    }
+    if (!mounted) return;
+    setState(() => _binding = false);
+    _say(said);
+    // Some may have changed before one failed
+    await _load();
+  }
+
+  bool _binding = false;
 
   Future<void> _upload() async {
     final source = await showAddSheet(context, several: true);
@@ -222,14 +431,20 @@ class _ServerGalleryState extends State<ServerGallery> {
       final album = await context.read<ServerProvider>().use(
         (c) => c.createAlbum(given.trim()),
       );
-      if (mounted) _select(album);
+      if (!mounted) return;
+      setState(() {
+        _source = ServerSources.gallery;
+        _chosen = true;
+        _album = album;
+        _photos = const [];
+        _load();
+      });
     } on ServerException catch (e) {
       _say('Could not create the album: ${e.message}');
     }
   }
 
   Future<void> _open(ServerPhoto photo) async {
-    final frame = context.read<DeviceProvider>().device;
     final client = context.read<ServerProvider>().client;
     if (client == null) return;
     final action = await Navigator.push<_PhotoAction>(
@@ -242,7 +457,7 @@ class _ServerGalleryState extends State<ServerGallery> {
             headers: client.imageHeaders,
           ),
           caption: photo.caption,
-          show: frame == null ? null : _PhotoAction.show,
+          show: _PhotoAction.show,
           actions: [
             if (photo.isGallery) ...[
               (
@@ -263,7 +478,7 @@ class _ServerGalleryState extends State<ServerGallery> {
     if (!mounted) return;
     switch (action) {
       case _PhotoAction.show:
-        await _show(photo);
+        await (widget.forFrame ? _show(photo) : _showOnOne(photo));
       case _PhotoAction.move:
         await _move(photo);
       case _PhotoAction.delete:
@@ -335,6 +550,58 @@ class _ServerGalleryState extends State<ServerGallery> {
     messenger.showSnackBar(SnackBar(content: Text(said), action: action));
   }
 
+  /// Shows [photo] on one of the server's frames.
+  Future<void> _showOnOne(ServerPhoto photo) async {
+    final server = context.read<ServerProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final frames = await server.frames();
+      if (!mounted) return;
+      if (frames.isEmpty) {
+        return _say(
+          'Your server has no frames yet. Add one with the server button.',
+        );
+      }
+      final frame = frames.length == 1
+          ? frames.single
+          : await _choose<ServerFrame>(
+              'Show it on',
+              (context) => [
+                for (final frame in frames)
+                  ListTile(
+                    title: Text(frame.name.isEmpty ? frame.host : frame.name),
+                    onTap: () => Navigator.pop(context, frame),
+                  ),
+              ],
+            );
+      if (frame == null || !mounted) return;
+      final name = frame.name.isEmpty ? frame.host : frame.name;
+      messenger
+        ..clearSnackBars()
+        ..removeCurrentSnackBar();
+      final progress = messenger.showSnackBar(
+        SnackBar(
+          content: Text('Updating $name…'),
+          duration: const Duration(minutes: 4),
+        ),
+      );
+      var busy = true;
+      unawaited(progress.closed.then((_) => busy = false));
+      String said;
+      try {
+        await server.use(at: _address, (c) => c.show(frame, photo.id));
+        said = '$name shows the new picture';
+      } catch (e) {
+        said = 'Failed: ${_reason(e)}';
+      }
+      if (!messenger.mounted) return;
+      if (busy) progress.close();
+      messenger.showSnackBar(SnackBar(content: Text(said)));
+    } catch (e) {
+      _say(_reason(e));
+    }
+  }
+
   static Route<void> _serverRoute() =>
       MaterialPageRoute(builder: (_) => const ServerScreen());
 
@@ -353,7 +620,7 @@ class _ServerGalleryState extends State<ServerGallery> {
               title: const Text('No album'),
               onTap: () => Navigator.pop(context, (id: null)),
             ),
-            for (final album in _albums.where((a) => a.isGallery))
+            for (final album in _sources!.albums.where((a) => a.isGallery))
               ListTile(
                 leading: const Icon(Icons.photo_album_outlined),
                 title: Text(album.name),
@@ -406,8 +673,9 @@ class _ServerGalleryState extends State<ServerGallery> {
   static String _tag(ServerPhoto photo) => 'server-photo:${photo.id}';
 
   Widget _thumbnail(ServerPhoto photo) {
+    final scheme = Theme.of(context).colorScheme;
     final blank = ColoredBox(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      color: scheme.surfaceContainerHighest,
       child: const SizedBox.expand(),
     );
     // Signed out while it is on its way off screen
@@ -419,7 +687,13 @@ class _ServerGalleryState extends State<ServerGallery> {
       httpHeaders: client.imageHeaders,
       fit: BoxFit.cover,
       placeholder: (_, _) => blank,
-      errorWidget: (_, _, _) => const Icon(Icons.broken_image),
+      errorWidget: (_, _, _) => ColoredBox(
+        color: scheme.surfaceContainerHighest,
+        child: Icon(Icons.image_not_supported_outlined, color: scheme.outline),
+      ),
+      // What it couldn't show would be kept, and shown as broken again
+      errorListener: (_) =>
+          unawaited(CachedNetworkImage.evictFromCache(url).then((_) {})),
     );
   }
 
@@ -441,59 +715,155 @@ class _ServerGalleryState extends State<ServerGallery> {
       children: [
         Column(
           children: [
-            SizedBox(
-              height: 52,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: [
-                  _chip('All photos', null),
-                  for (final album in _albums)
-                    _chip(
-                      album.isGallery || album.connection.isEmpty
-                          ? album.name
-                          : '${album.name} · ${album.connection}',
-                      album,
-                    ),
-                  ActionChip(
-                    avatar: const Icon(Icons.add),
-                    label: const Text('New album'),
-                    onPressed: _createAlbum,
-                  ),
-                ],
-              ),
-            ),
+            if (_sources case final sources?) ...[
+              if (widget.forFrame)
+                _sourceBar(sources)
+              else
+                _sourceChips(sources),
+              if (_source != _everything && _browsable) _albumChips(sources),
+            ],
             Expanded(child: _grid(context)),
           ],
         ),
-        Positioned(
-          right: 16,
-          bottom: 16,
-          child: _busy != null
-              ? Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(_busy!),
+        // Elsewhere photos come from the source itself
+        if (_source == _everything || _source == ServerSources.gallery)
+          Positioned(
+            right: 16,
+            bottom: 16,
+            child: _busy != null
+                ? Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(_busy!),
+                    ),
+                  )
+                : FloatingActionButton.extended(
+                    heroTag: 'server-upload',
+                    onPressed: _upload,
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add photos'),
                   ),
-                )
-              : FloatingActionButton.extended(
-                  heroTag: 'server-upload',
-                  onPressed: _upload,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add photos'),
-                ),
-        ),
+          ),
       ],
     );
   }
 
-  Widget _chip(String label, ServerAlbum? album) => Padding(
-    padding: const EdgeInsets.only(right: 8),
-    child: ChoiceChip(
-      label: Text(label),
-      selected: album?.id == _album?.id,
-      onSelected: (_) => _select(album),
+  /// The source looked at, and what it is to the frame.
+  Widget _sourceBar(ServerSources sources) {
+    final theme = Theme.of(context), frame = _frame;
+    final others = {...?frame?.keys}..remove(_source);
+    final used = frame?.keys.contains(_source) ?? false;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: _chooseSource,
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            sources.nameOf(_source),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                        ),
+                        const Icon(
+                          Icons.expand_more,
+                          size: 20,
+                          semanticLabel: 'Choose another source',
+                        ),
+                      ],
+                    ),
+                    Text(
+                      frame == null
+                          ? 'This frame is not on your server yet'
+                          : frame.schedules.isEmpty
+                          ? 'This frame shows nothing from your server. '
+                                'Choose it in Settings, Rotation schedule.'
+                          : used && others.isEmpty
+                          ? 'Shown by this frame'
+                          : used
+                          ? 'Shown by some of its schedules'
+                          : 'This frame shows '
+                                '${others.map(sources.nameOf).join(', ')}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (frame != null && frame.canChange && (!used || others.isNotEmpty))
+            FilledButton.tonal(
+              onPressed: _binding ? null : _use,
+              child: const Text('Use for frame'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chips(List<Widget> children) => SizedBox(
+    height: 52,
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      children: [
+        for (final child in children)
+          Padding(padding: const EdgeInsets.only(right: 8), child: child),
+      ],
     ),
+  );
+
+  Widget _sourceChips(ServerSources sources) => _chips([
+    for (final MapEntry(:key, value: name) in _choices(sources).entries)
+      ChoiceChip(
+        label: Text(name),
+        selected: key == _source,
+        onSelected: (_) => _look(key),
+      ),
+  ]);
+
+  Widget _albumChips(ServerSources sources) {
+    final several = _source.startsWith('any:');
+    final gallery = _source == ServerSources.gallery;
+    final albums = sources.albumsOf(_source);
+    if (albums.isEmpty && !gallery) return const SizedBox.shrink();
+    return _chips([
+      _albumChip('All albums', null),
+      for (final album in albums)
+        _albumChip(
+          several && album.connection.isNotEmpty
+              ? '${album.name} · ${album.connection}'
+              : album.name,
+          album,
+        ),
+      if (gallery)
+        ActionChip(
+          avatar: const Icon(Icons.add),
+          label: const Text('New album'),
+          onPressed: _createAlbum,
+        ),
+    ]);
+  }
+
+  Widget _albumChip(String label, ServerAlbum? album) => ChoiceChip(
+    label: Text(label),
+    selected: album?.id == _album?.id,
+    onSelected: (_) => _select(album),
   );
 
   Widget _grid(BuildContext context) {
@@ -513,6 +883,21 @@ class _ServerGalleryState extends State<ServerGallery> {
                 child: const Text('Try again'),
               ),
             ],
+          ),
+        ),
+      );
+    }
+    if (!_browsable) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Text(
+            'There is nothing to browse here: the server gets or makes a '
+            'picture each time a frame asks for one.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
       );

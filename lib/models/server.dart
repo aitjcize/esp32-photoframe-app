@@ -7,6 +7,8 @@ class ServerFrame {
     this.frameId = '',
     this.canWake = false,
     this.source = '',
+    this.connection,
+    this.order = 'random',
     this.bindings = const [],
     this.pictureAt,
   });
@@ -26,6 +28,10 @@ class ServerFrame {
   /// The photo source of its schedules without one of their own
   final String source;
 
+  /// Null: every account of [source]
+  final int? connection;
+  final String order;
+
   /// The schedules with their own photo source on this server
   final List<ServerBinding> bindings;
 
@@ -40,6 +46,11 @@ class ServerFrame {
     frameId: json['frame_id'] as String? ?? '',
     canWake: json['bt_wake_ready'] == true,
     source: json['source'] as String? ?? '',
+    connection: (json['image_connection_id'] as num?)?.toInt(),
+    order: switch (json['rotation_order']) {
+      final String order when order.isNotEmpty => order,
+      _ => 'random',
+    },
     bindings: [
       for (final b in json['schedule_bindings'] as List? ?? const [])
         ServerBinding.fromJson(b as Map<String, dynamic>),

@@ -7,6 +7,7 @@ import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/gallery_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
+import 'package:esp32_photoframe_app/services/server_sources.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
@@ -37,6 +38,7 @@ void main() {
           'name': 'Family',
           'source': 'immich',
           'connection_name': 'Home',
+          'connection_id': 3,
           'sync_enabled': true,
           'asset_count': 1,
         },
@@ -44,7 +46,8 @@ void main() {
       ]
       ..photos = [
         {'id': 11, 'source': 'gallery', 'album': 1, 'caption': 'Kyoto'},
-        {'id': 12, 'source': 'immich', 'album': 2},
+        {'id': 12, 'source': 'immich', 'album': 2, 'connection_id': 3},
+        {'id': 13, 'source': 'gallery', 'album': 9},
       ];
   });
 
@@ -108,14 +111,238 @@ void main() {
   testWidgets('shows the photos, signed in, and each album', (tester) async {
     await openServer(tester);
     expect(photo(11), findsOneWidget);
-    expect(photo(12), findsOneWidget);
+    expect(photo(13), findsOneWidget);
     final (url, headers) = imageLoads.loads.first;
     expect(url, 'http://nas.local:9607/api/gallery/thumbnail/11');
     expect(headers!['authorization'], 'Bearer ${server.tokens.last}');
-    expect(find.text('Unsynced'), findsNothing);
-    await tap(tester, find.text('Family · Home'));
-    expect(photo(11), findsNothing);
-    expect(photo(12), findsOneWidget);
+    await tap(tester, find.text('Trips'));
+    expect(photo(11), findsOneWidget);
+    expect(photo(13), findsNothing);
+  });
+
+  group('of the source the frame shows', () {
+    const url = 'http://nas.local:9607/image';
+    Map<String, Object?> schedule(String id, String cron, [String at = url]) =>
+        {
+          'id': id,
+          'cron': [cron],
+          'source': 'url',
+          'url': at,
+        };
+
+    setUp(() {
+      server
+        ..frames = [
+          {
+            'id': 4,
+            'name': 'Living room',
+            'host': 'frame',
+            'source': 'gallery',
+            'schedule_bindings': [
+              {
+                'schedule_id': '00000001',
+                'source': 'immich',
+                'image_connection_id': 3,
+                'rotation_order': 'newest_first',
+              },
+            ],
+          },
+        ]
+        ..connections = [
+          {'id': 3, 'source': 'immich', 'name': 'Home'},
+          {'id': 5, 'source': 'synology_photos', 'name': 'NAS'},
+          {'id': 9, 'source': 'google_calendar', 'name': 'Work'},
+        ]
+        ..frameConfig = {
+          'rotate_schedules': [schedule('00000001', '0 8 *')],
+        };
+    });
+
+    testWidgets('only, with its own albums', (tester) async {
+      await openServer(tester);
+      expect(find.text('Immich · Home'), findsOneWidget);
+      expect(find.text('Shown by this frame'), findsOneWidget);
+      expect(photo(12), findsOneWidget);
+      expect(photo(11), findsNothing);
+      expect(find.text('Family'), findsOneWidget);
+      expect(find.text('Trips'), findsNothing);
+      expect(find.text('Unsynced'), findsNothing);
+      // Photos come from Immich itself, and it shows this already
+      expect(find.text('Add photos'), findsNothing);
+      expect(find.text('New album'), findsNothing);
+      expect(find.text('Use for frame'), findsNothing);
+    });
+
+    testWidgets('until it is given another one', (tester) async {
+      await openServer(tester);
+      await tap(tester, find.text('Immich · Home'));
+      expect(find.text('Synology Photos · NAS'), findsOneWidget);
+      await tap(tester, find.widgetWithText(ListTile, 'Gallery'));
+      // Looking changes nothing
+      expect(server.calls.where((c) => c.startsWith('PUT')), isEmpty);
+      expect(photo(11), findsOneWidget);
+      expect(photo(12), findsNothing);
+      expect(find.text('This frame shows Immich · Home'), findsOneWidget);
+
+      await tap(tester, find.text('Use for frame'));
+      expect(server.calls, contains('PUT /api/devices/4/schedules/00000001'));
+      expect(
+        server.bodies,
+        contains(
+          equals({
+            'source': 'gallery',
+            'image_connection_id': null,
+            'rotation_order': 'newest_first',
+          }),
+        ),
+      );
+      expect(find.text('Shown by this frame'), findsOneWidget);
+      expect(find.textContaining('from its next picture on'), findsOneWidget);
+      expect(find.text('Use for frame'), findsNothing);
+    });
+
+    testWidgets('and in one of its schedules only', (tester) async {
+      server.frameConfig = {
+        'rotate_schedules': [
+          schedule('00000001', '0 8 *'),
+          schedule('00000002', '0 20 *'),
+          schedule('00000003', '0 21 *', 'http://elsewhere/image'),
+        ],
+      };
+      await openServer(tester);
+      expect(find.text('Shown by some of its schedules'), findsOneWidget);
+      await tap(tester, find.text('Immich · Home'));
+      await tap(tester, find.text('Synology Photos · NAS'));
+      await tap(tester, find.text('Use for frame'));
+      expect(find.textContaining('9:00 PM'), findsNothing);
+      await tap(tester, find.text('Rotate at 8:00 PM, every day'));
+      expect(server.calls.where((c) => c.startsWith('PUT')), [
+        'PUT /api/devices/4/schedules/00000002',
+      ]);
+      expect(
+        server.bodies,
+        contains(
+          equals({
+            'source': 'synology_photos',
+            'image_connection_id': 5,
+            'rotation_order': 'random',
+          }),
+        ),
+      );
+      expect(find.text('Shown by some of its schedules'), findsOneWidget);
+    });
+
+    testWidgets('and says why it stays when the server refuses', (
+      tester,
+    ) async {
+      server.failing.add('PUT /api/devices/4/schedules/00000001');
+      await openServer(tester);
+      await tap(tester, find.text('Immich · Home'));
+      await tap(tester, find.widgetWithText(ListTile, 'Gallery'));
+      await tap(tester, find.text('Use for frame'));
+      expect(find.text('Not changed: it broke'), findsOneWidget);
+      expect(find.text('This frame shows Immich · Home'), findsOneWidget);
+    });
+
+    testWidgets('even one without photos to browse', (tester) async {
+      await openServer(tester);
+      await tap(tester, find.text('Immich · Home'));
+      await tap(tester, find.text('Fractal'));
+      expect(find.textContaining('nothing to browse'), findsOneWidget);
+      await tap(tester, find.text('Use for frame'));
+      expect(find.text('Shown by this frame'), findsOneWidget);
+    });
+
+    testWidgets('and nothing is offered when it shows other pictures', (
+      tester,
+    ) async {
+      server.frameConfig = {
+        'rotate_schedules': [
+          schedule('00000001', '0 8 *', 'http://elsewhere/image'),
+        ],
+      };
+      await openServer(tester);
+      expect(find.textContaining('nothing from your server'), findsOneWidget);
+      expect(find.text('Use for frame'), findsNothing);
+      expect(photo(11), findsOneWidget);
+    });
+
+    testWidgets('and knows of a schedule added in the settings meanwhile', (
+      tester,
+    ) async {
+      final active = ValueNotifier(true);
+      final provider = ServerProvider(
+        client: server.client,
+        now: () => server.now,
+      );
+      await provider.connect('nas.local', 'admin', 'pw');
+      frame.config['rotate_schedules'] = [schedule('00000001', '0 8 *')];
+      frames = await connectedProvider(frame);
+      await pumpScreen(
+        tester,
+        frames,
+        ValueListenableBuilder(
+          valueListenable: active,
+          builder: (_, active, _) => GalleryScreen(active: active),
+        ),
+        server: provider,
+      );
+      await tap(tester, find.text('Server'));
+      expect(find.text('Shown by this frame'), findsOneWidget);
+
+      active.value = false;
+      await tester.pumpAndSettle();
+      await frames.updateConfig({
+        'rotate_schedules': [schedule('00000002', '0 20 *')],
+      });
+      active.value = true;
+      await tester.pumpAndSettle();
+      expect(find.text('This frame shows Immich · Home'), findsNothing);
+      await tap(tester, find.widgetWithIcon(InkWell, Icons.expand_more));
+      await tap(tester, find.text('Immich · Home'));
+      await tap(tester, find.text('Use for frame'));
+      // The server reads the schedule first, which it doesn't know yet
+      expect(server.calls.where((c) => !c.startsWith('GET')).skip(1), [
+        'POST /api/devices/4/refresh',
+        'PUT /api/devices/4/schedules/00000002',
+      ]);
+    });
+
+    testWidgets('and firmware without schedules is told by its URL', (
+      tester,
+    ) async {
+      server.frameConfig = {'rotation_mode': 'url', 'image_url': url};
+      await openServer(tester);
+      expect(find.text('Shown by this frame'), findsOneWidget);
+      await tap(tester, find.widgetWithIcon(InkWell, Icons.expand_more));
+      await tap(tester, find.text('Immich · Home'));
+      expect(find.text('This frame shows Gallery'), findsOneWidget);
+      expect(find.text('Use for frame'), findsNothing);
+    });
+  });
+
+  test('older firmware has its token in the URL', () {
+    const at = 'http://nas.local:9607/image';
+    for (final url in [at, '$at?token=abc.d-e', '$at/immich?token=abc']) {
+      expect(isServerImageUrl(url, at, {}), isTrue, reason: url);
+    }
+    for (final url in [
+      '$at?x=1',
+      '$at/a/b',
+      '${at}s',
+      'http://x/image?token=a',
+    ]) {
+      expect(isServerImageUrl(url, at, {}), isFalse, reason: url);
+    }
+  });
+
+  testWidgets('a photo that did not load is not kept', (tester) async {
+    await openServer(tester);
+    expect(find.byIcon(Icons.image_not_supported_outlined), findsWidgets);
+    expect(
+      imageLoads.removed,
+      contains('http://nas.local:9607/api/gallery/thumbnail/11'),
+    );
   });
 
   testWidgets('loads more on the way down, each photo once', (tester) async {
@@ -201,15 +428,15 @@ void main() {
   testWidgets('goes back to all photos when the album is gone', (tester) async {
     await openServer(tester);
     await tap(tester, find.text('Trips'));
-    expect(photo(12), findsNothing);
+    expect(photo(13), findsNothing);
     server.albums = [];
     server.photos = [
-      {'id': 12, 'source': 'immich'},
+      {'id': 13, 'source': 'gallery'},
     ];
     await tester.fling(photo(11), const Offset(0, 400), 1000);
     await tester.pumpAndSettle();
     expect(find.text('Trips'), findsNothing);
-    expect(photo(12), findsOneWidget);
+    expect(photo(13), findsOneWidget);
   });
 
   testWidgets('goes on past a page it has already', (tester) async {
@@ -286,11 +513,18 @@ void main() {
   });
 
   testWidgets('moves and deletes its own photos only', (tester) async {
+    server.connections = [
+      {'id': 3, 'source': 'immich', 'name': 'Home'},
+    ];
     await openServer(tester);
+    await tap(tester, find.text('Gallery').last);
+    await tap(tester, find.text('Immich · Home'));
     await tap(tester, photo(12));
     expect(find.byTooltip('Delete from the server'), findsNothing);
     await tap(tester, find.byType(CloseButton));
 
+    await tap(tester, find.text('Immich · Home'));
+    await tap(tester, find.widgetWithText(ListTile, 'Gallery'));
     await tap(tester, photo(11));
     await tap(tester, find.byTooltip('Move to an album'));
     await tap(tester, find.widgetWithText(ListTile, 'Trips'));
