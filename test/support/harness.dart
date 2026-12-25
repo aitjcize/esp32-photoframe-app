@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
+import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/bluetooth_wake_dialog.dart';
 import 'package:esp32_photoframe_app/services/api_client.dart';
 import 'package:esp32_photoframe_app/services/hotspot_wifi.dart';
@@ -108,6 +109,7 @@ Future<void> pumpScreen(
   DeviceProvider provider,
   Widget screen, {
   Size size = const Size(420, 900),
+  ServerProvider? server,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -129,8 +131,12 @@ Future<void> pumpScreen(
   );
   provider.wakePrompt = wakePromptOn(router.routerDelegate.navigatorKey);
   await tester.pumpWidget(
-    ChangeNotifierProvider<DeviceProvider>(
-      create: (_) => provider,
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<DeviceProvider>(create: (_) => provider),
+        if (server != null)
+          ChangeNotifierProvider<ServerProvider>(create: (_) => server),
+      ],
       child: MaterialApp.router(routerConfig: router),
     ),
   );

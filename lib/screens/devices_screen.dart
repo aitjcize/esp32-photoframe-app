@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/bluetooth_wake.dart';
 import '../models/device.dart';
 import '../providers/device_provider.dart';
+import '../providers/server_provider.dart';
 import '../services/api_client.dart';
 import '../services/bluetooth_wake.dart';
 import '../services/device_discovery.dart';
@@ -17,6 +18,7 @@ import 'busy_card.dart';
 import 'bluetooth_wake_dialog.dart';
 import 'hotspot_join_dialog.dart';
 import 'provisioning_screen.dart';
+import 'server_screen.dart';
 import 'wifi_qr_scan_screen.dart';
 
 class DevicesScreen extends StatefulWidget {
@@ -218,7 +220,7 @@ class _DevicesScreenState extends State<DevicesScreen>
     // Another setup may have replaced it
     if (!mounted || setup != _setups) return;
     setState(() => _starting = null);
-    if (frame != null) return;
+    if (frame != null) return _askAboutServer();
     // It may have come up under another address
     _searchAgain();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -227,6 +229,26 @@ class _DevicesScreenState extends State<DevicesScreen>
       ),
     );
   }
+
+  /// Asks once, after a frame was set up, if there is a PhotoFrame server.
+  Future<void> _askAboutServer() async {
+    final server = context.read<ServerProvider?>();
+    if (server == null || !await server.shouldAsk()) return;
+    // Next time, if something else is open by now
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+    await server.asked();
+    if (!mounted) return;
+    final connect = await showDialog<bool>(
+      context: context,
+      builder: (_) => const ServerQuestionDialog(),
+    );
+    if (connect == true && mounted) await _openServer();
+  }
+
+  Future<void> _openServer() => Navigator.push(
+    context,
+    MaterialPageRoute<void>(builder: (_) => const ServerScreen()),
+  );
 
   Future<void> _loadSavedDevices() async {
     final devices = await SavedDevices.load();
@@ -249,6 +271,9 @@ class _DevicesScreenState extends State<DevicesScreen>
     if (target != null) {
       if (!await _endLooking() || !mounted) return;
       final provider = context.read<DeviceProvider>();
+      final server = context.read<ServerProvider?>();
+      await server?.ready;
+      if (!mounted) return;
       var closed = false;
       final awake = await showDialog<bool>(
         context: context,
@@ -256,6 +281,7 @@ class _DevicesScreenState extends State<DevicesScreen>
         builder: (_) => BluetoothWakeDialog(
           device: device,
           target: target,
+          wakeByServer: serverWakeFor(server, device, target),
           isReachable: () => _discovery.isReachable(device),
           onWoken: (id) async {
             // The configured address needs no remembering
@@ -407,6 +433,7 @@ class _DevicesScreenState extends State<DevicesScreen>
           name: sysInfo.deviceName.isNotEmpty
               ? sysInfo.deviceName
               : connected.name,
+          id: sysInfo.deviceId.isEmpty ? null : sysInfo.deviceId,
         ),
       );
       if (!mounted) return;
@@ -605,6 +632,15 @@ class _DevicesScreenState extends State<DevicesScreen>
       appBar: AppBar(
         title: const Text('ESP32 PhotoFrame'),
         actions: [
+          if (context.watch<ServerProvider?>() case final server?)
+            IconButton(
+              icon: Badge(
+                isLabelVisible: server.needsSignIn,
+                child: const Icon(Icons.dns_outlined),
+              ),
+              tooltip: 'PhotoFrame server',
+              onPressed: _openServer,
+            ),
           IconButton(
             icon: const Icon(Icons.add_circle_outline),
             tooltip: 'Set up new device',

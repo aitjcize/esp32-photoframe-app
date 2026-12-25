@@ -25,7 +25,7 @@ class Device {
   final String hotspotSsid;
   final String hotspotPassword;
 
-  /// The frame's ID when it announced one: only of a discovered frame.
+  /// The frame's own ID, once it has announced or reported it.
   final String id;
 
   const Device({
@@ -63,6 +63,7 @@ class Device {
     String? password,
     String? hotspotSsid,
     String? hotspotPassword,
+    String? id,
   }) => Device(
     name: name ?? this.name,
     host: host,
@@ -70,7 +71,7 @@ class Device {
     password: password ?? this.password,
     hotspotSsid: hotspotSsid ?? this.hotspotSsid,
     hotspotPassword: hotspotPassword ?? this.hotspotPassword,
-    id: id,
+    id: id ?? this.id,
   );
 
   Map<String, dynamic> toJson() => {
@@ -82,6 +83,7 @@ class Device {
     if (password.isNotEmpty) 'password': password,
     if (hotspotSsid.isNotEmpty) 'hotspot_ssid': hotspotSsid,
     if (hotspotPassword.isNotEmpty) 'hotspot_password': hotspotPassword,
+    if (id.isNotEmpty) 'id': id,
   };
 
   factory Device.fromJson(Map<String, dynamic> json) => Device(
@@ -91,6 +93,7 @@ class Device {
     password: json['password'] as String? ?? '',
     hotspotSsid: json['hotspot_ssid'] as String? ?? '',
     hotspotPassword: json['hotspot_password'] as String? ?? '',
+    id: json['id'] as String? ?? '',
   );
 
   @override

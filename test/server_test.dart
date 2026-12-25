@@ -1,0 +1,482 @@
+import 'dart:async';
+
+import 'package:esp32_photoframe_app/models/bluetooth_wake.dart';
+import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/models/server.dart';
+import 'package:esp32_photoframe_app/providers/server_provider.dart';
+import 'package:esp32_photoframe_app/screens/bluetooth_wake_dialog.dart';
+import 'package:esp32_photoframe_app/screens/server_screen.dart';
+import 'package:esp32_photoframe_app/services/saved_devices.dart';
+import 'package:esp32_photoframe_app/services/server_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:universal_ble/universal_ble.dart';
+
+import 'support/fake_ble.dart';
+import 'support/fake_frame.dart';
+import 'support/fake_server.dart';
+import 'support/harness.dart';
+
+const _mac = 'AA:BB:CC:DD:EE:FF';
+const _hall = Device(name: 'Hall', host: 'hall.local', id: 'aabbccd1a2b3');
+
+void main() {
+  late FakeServer server;
+
+  setUp(() {
+    resetStorage();
+    server = FakeServer();
+  });
+
+  ServerProvider create() =>
+      ServerProvider(client: server.client, now: () => server.now);
+
+  Future<ServerProvider> connected() async {
+    final provider = create();
+    await provider.connect('nas.local', 'admin', 'pw');
+    server.calls.clear();
+    return provider;
+  }
+
+  Matcher fails(String message) => throwsA(
+    isA<ServerException>().having((e) => e.message, 'message', message),
+  );
+
+  test('addresses as people type them', () {
+    String? parsed(String typed) => parseServerAddress(typed)?.toString();
+    expect(parsed(' homeassistant.local '), 'http://homeassistant.local:9607');
+    expect(parsed('192.168.0.2:9608'), 'http://192.168.0.2:9608');
+    expect(parsed('http://nas.local/'), 'http://nas.local');
+    expect(parsed('https://frames.example/pf/'), 'https://frames.example/pf');
+    for (final bad in [
+      '',
+      'http://',
+      'ftp://nas',
+      'my nas',
+      'http://a:b@nas',
+    ]) {
+      expect(parsed(bad), isNull, reason: bad);
+    }
+  });
+
+  test('frames are matched by ID, and by address only without one', () {
+    const a = ServerFrame(id: 1, name: 'A', host: '10.0.0.1', frameId: 'a');
+    const old = ServerFrame(id: 2, name: 'Old', host: 'Hall.local:80');
+    int? match(List<ServerFrame> frames, String id, String host) =>
+        matchServerFrame(frames, frameId: id, host: host)?.id;
+    expect(match([old, a], 'a', 'hall.local'), 1);
+    expect(match([old, a], 'b', 'hall.local'), 2);
+    expect(match([a], '', '10.0.0.1'), 1);
+    // Another frame has the address now
+    expect(match([a], 'b', '10.0.0.1'), isNull);
+    expect(match([old, old], '', 'hall.local'), isNull);
+    expect(
+      match([const ServerFrame(id: 3, name: '', host: '')], '', ''),
+      isNull,
+    );
+  });
+
+  test('signing in is remembered, the token in secure storage only', () async {
+    final provider = await connected();
+    expect(provider.isConnected, isTrue);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('server_address'), 'http://nas.local:9607');
+    for (final key in prefs.getKeys()) {
+      expect('${prefs.get(key)}', isNot(contains(server.tokens.single)));
+    }
+    final next = create();
+    await next.ready;
+    expect((next.isConnected, next.username), (true, 'admin'));
+    expect(await next.frames(), isEmpty);
+  });
+
+  test('a failed sign-in says why and keeps nothing', () async {
+    final provider = create();
+    await expectLater(
+      provider.connect('nas.local', 'admin', 'no'),
+      fails('Wrong username or password.'),
+    );
+    await expectLater(
+      provider.connect('nope.local', 'admin', 'pw'),
+      fails('Your PhotoFrame server at nope.local:9607 did not answer.'),
+    );
+    server.initialized = false;
+    await expectLater(
+      provider.connect('nas.local', 'admin', 'pw'),
+      throwsA(
+        isA<ServerException>().having(
+          (e) => e.message,
+          'message',
+          contains('no account yet'),
+        ),
+      ),
+    );
+    expect(provider.address, isNull);
+    expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
+  });
+
+  test('a login is refreshed once a day, and saved', () async {
+    final provider = await connected();
+    await provider.frames();
+    expect(server.calls, ['GET /api/devices']);
+
+    server.now = server.now.add(const Duration(days: 2));
+    server.calls.clear();
+    await Future.wait([provider.frames(), provider.frames()]);
+    expect(server.calls.where((c) => c.endsWith('refresh')), hasLength(1));
+    expect(
+      await const FlutterSecureStorage().read(key: 'server_token'),
+      server.tokens.last,
+    );
+  });
+
+  test('a server that cannot refresh still works', () async {
+    final provider = await connected();
+    server.refreshes = false;
+    server.now = server.now.add(const Duration(days: 2));
+    expect(await provider.frames(), isEmpty);
+    expect(provider.isConnected, isTrue);
+  });
+
+  test('an ended login asks to sign in again, at the same address', () async {
+    final provider = await connected();
+    server.tokens.clear();
+    await expectLater(
+      provider.frames(),
+      throwsA(isA<ServerSignedOutException>()),
+    );
+    expect((provider.isConnected, provider.needsSignIn), (false, true));
+    expect(provider.address.toString(), 'http://nas.local:9607');
+    // Nothing more is sent with it
+    server.calls.clear();
+    await expectLater(provider.frames(), throwsA(isA<ServerException>()));
+    expect(server.calls, isEmpty);
+  });
+
+  test('an ended login is still ended after a restart', () async {
+    final provider = await connected();
+    server.tokens.clear();
+    await expectLater(provider.frames(), throwsA(anything));
+    final next = create();
+    await next.ready;
+    expect(next.needsSignIn, isTrue);
+  });
+
+  test('a sign-in finishing after the server was forgotten changes '
+      'nothing', () async {
+    final provider = create();
+    final gate = Completer<void>();
+    server.loginGate = gate.future;
+    final late = provider.connect('nas.local', 'admin', 'pw');
+    await provider.disconnect();
+    gate.complete();
+    await late;
+    expect(provider.address, isNull);
+    final next = create();
+    await next.ready;
+    expect(next.address, isNull);
+  });
+
+  test('signing out does not extend the login first', () async {
+    final provider = await connected();
+    server.now = server.now.add(const Duration(days: 2));
+    await provider.disconnect();
+    expect(server.calls, ['DELETE /api/auth/sessions/7']);
+  });
+
+  test('a server that is down does not end the login', () async {
+    final provider = await connected();
+    server.up = false;
+    await expectLater(provider.frames(), throwsA(isA<ServerException>()));
+    expect(provider.isConnected, isTrue);
+  });
+
+  test('signing out forgets the server and ends the session there', () async {
+    final provider = await connected();
+    await provider.disconnect();
+    expect(server.calls, ['DELETE /api/auth/sessions/7']);
+    expect(provider.address, isNull);
+    expect(
+      await const FlutterSecureStorage().read(key: 'server_token'),
+      isNull,
+    );
+    final next = create();
+    await next.ready;
+    expect(next.address, isNull);
+  });
+
+  group('waking a frame', () {
+    late FakeBle ble;
+    var awake = false;
+    var picked = <String>[];
+
+    setUp(() {
+      awake = false;
+      picked = [];
+      ble = FakeBle()..onPress = (_) => awake = true;
+      UniversalBle.setInstance(ble);
+      server.frames = [
+        {
+          'id': 4,
+          'name': 'Hall',
+          'host': '10.0.0.9',
+          'frame_id': _hall.id,
+          'bt_wake_ready': true,
+        },
+      ];
+      server.onWake = () => awake = true;
+    });
+
+    Future<List<bool?>> open(
+      WidgetTester tester, {
+      String mac = _mac,
+      WakeMode mode = WakeMode.pulse,
+      ServerProvider? by,
+    }) async {
+      final results = <bool?>[];
+      final target = (
+        frameId: _hall.id,
+        mac: mac,
+        localId: '',
+        mode: mode,
+        name: '',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => results.add(
+                await showDialog<bool>(
+                  context: context,
+                  builder: (_) => BluetoothWakeDialog(
+                    device: _hall,
+                    target: target,
+                    isReachable: () async => awake,
+                    onWoken: (id) async => picked.add(id),
+                    wakeByServer: serverWakeFor(by, _hall, target),
+                  ),
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      return results;
+    }
+
+    final wakes = contains('POST /api/devices/4/wake');
+
+    testWidgets('uses the phone first, and leaves the server out', (
+      tester,
+    ) async {
+      final provider = await connected();
+      expect(await open(tester, by: provider), [true]);
+      expect(server.calls, isEmpty);
+      expect(picked, [_mac]);
+    });
+
+    testWidgets('asks the server when out of range', (tester) async {
+      final provider = await connected();
+      ble.gone = {_mac};
+      expect(await open(tester, by: provider), [true]);
+      expect(server.calls, wakes);
+      // The phone's radio ID proved nothing
+      expect(picked, isEmpty);
+    });
+
+    testWidgets('asks the server with Bluetooth off or refused', (
+      tester,
+    ) async {
+      final provider = await connected();
+      ble.on = false;
+      expect(await open(tester, by: provider), [true]);
+      expect(server.calls, wakes);
+    });
+
+    testWidgets('asks the server when this phone has no radio to try', (
+      tester,
+    ) async {
+      final provider = await connected();
+      expect(await open(tester, mac: '', by: provider), [true]);
+      expect(server.calls, wakes);
+      expect(ble.calls, isEmpty);
+    });
+
+    testWidgets('never asks it after the phone has signalled the frame', (
+      tester,
+    ) async {
+      final provider = await connected();
+      ble.onPress = null;
+      ble.losePress = true;
+      ble.releaseErrors = 2;
+      expect(await open(tester, by: provider), isEmpty);
+      expect(ble.calls, contains('withResponse 1'));
+      expect(server.calls, isEmpty, reason: 'a second press is a power off');
+    });
+
+    // Connecting is the signal there, and may have been made for a moment
+    testWidgets('gives a frame woken by its link time to start before '
+        'asking', (tester) async {
+      final provider = await connected();
+      ble.gone = {_mac};
+      final results = await open(tester, mode: WakeMode.link, by: provider);
+      expect(find.text('Checking if it is starting…'), findsOneWidget);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(server.calls, isEmpty);
+      awake = true;
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(results, [true]);
+      expect(server.calls, isEmpty);
+    });
+
+    testWidgets('asks for a frame its link did not reach', (tester) async {
+      final provider = await connected();
+      ble.gone = {_mac};
+      final results = await open(tester, mode: WakeMode.link, by: provider);
+      for (var i = 0; i < 25; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(server.calls, wakes);
+      expect(results, [true]);
+    });
+
+    testWidgets('has a radio picked when the server cannot wake it', (
+      tester,
+    ) async {
+      final provider = await connected();
+      server.frames = [];
+      await open(tester, mac: '', by: provider);
+      expect(find.text('Scan nearby'), findsOneWidget);
+      final wake = tester.widget<FilledButton>(find.byType(FilledButton));
+      expect(wake.onPressed, isNull);
+    });
+
+    testWidgets('says why neither could', (tester) async {
+      final provider = await connected();
+      ble.on = false;
+      server.wakeError = (504, 'the radio was not found');
+      await open(tester, by: provider);
+      expect(
+        find.text(
+          'Turn on Bluetooth and try again.\n\nYour PhotoFrame server could '
+          'not wake it either: the radio was not found',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Try again'), findsOneWidget);
+    });
+
+    testWidgets('is as before for a frame the server cannot wake', (
+      tester,
+    ) async {
+      final provider = await connected();
+      server.frames.single['bt_wake_ready'] = false;
+      ble.on = false;
+      await open(tester, by: provider);
+      expect(find.text('Turn on Bluetooth and try again.'), findsOneWidget);
+      expect(server.calls, isNot(wakes));
+    });
+
+    test(
+      'is not offered for a frame in hotspot mode or without a server',
+      () async {
+        final provider = await connected();
+        const target = (
+          frameId: '',
+          mac: _mac,
+          localId: '',
+          mode: WakeMode.pulse,
+          name: '',
+        );
+        const hotspot = Device(name: 'H', host: kHotspotHost);
+        expect(serverWakeFor(provider, hotspot, target), isNull);
+        expect(serverWakeFor(null, _hall, target), isNull);
+        expect(serverWakeFor(create(), _hall, target), isNull);
+      },
+    );
+  });
+
+  group('the server screen', () {
+    Future<ServerProvider> show(
+      WidgetTester tester,
+      ServerProvider provider,
+    ) async {
+      await pumpScreen(
+        tester,
+        providerFor(FakeFrame()),
+        const ServerScreen(),
+        server: provider,
+      );
+      await tester.pumpAndSettle();
+      return provider;
+    }
+
+    testWidgets('signs in, and shows which frames the server knows', (
+      tester,
+    ) async {
+      await SavedDevices.save([
+        _hall.copyWith(password: 'secret'),
+        const Device(name: 'Study', host: 'study.local'),
+        const Device(name: 'Garden', host: kHotspotHost),
+      ]);
+      server.frames = [
+        {'id': 1, 'name': 'Study', 'host': 'study.local'},
+      ];
+      await show(tester, create());
+      Finder field(String label) => find.widgetWithText(TextField, label);
+      await tester.enterText(field('Server address'), 'nas.local');
+      await tester.enterText(field('Username'), 'admin');
+      await tester.enterText(field('Password'), 'wrong');
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Wrong username or password.'), findsOneWidget);
+      await tester.enterText(field('Password'), 'pw');
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Signed in as admin'), findsOneWidget);
+      expect(find.text('On this server'), findsOneWidget);
+      expect(find.text('Not on this server'), findsOneWidget);
+      // Out of the server's reach
+      expect(find.text('Garden'), findsNothing);
+
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      final added = server.bodies.whereType<Map>().last;
+      expect(added, {'host': 'hall.local', 'http_password': 'secret'});
+    });
+
+    testWidgets('suggests the add-on when it answers', (tester) async {
+      server = FakeServer(host: 'homeassistant.local');
+      await show(tester, create());
+      expect(find.text('homeassistant.local:9607'), findsWidgets);
+      final address = tester.widget<TextField>(find.byType(TextField).first);
+      expect(address.controller!.text, 'homeassistant.local:9607');
+    });
+
+    testWidgets('asks to sign in again when the login has ended', (
+      tester,
+    ) async {
+      final provider = await connected();
+      server.tokens.clear();
+      await show(tester, provider);
+      expect(find.textContaining('login to the server has ended'), findsOne);
+      final address = tester.widget<TextField>(find.byType(TextField).first);
+      expect(address.controller!.text, 'http://nas.local:9607');
+      await tester.tap(find.text('Forget this server'));
+      await tester.pumpAndSettle();
+      expect(provider.address, isNull);
+    });
+  });
+}

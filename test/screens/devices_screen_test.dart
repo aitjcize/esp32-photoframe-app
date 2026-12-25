@@ -4,8 +4,10 @@ import 'dart:convert';
 import 'package:esp32_photoframe_app/models/bluetooth_wake.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
+import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/devices_screen.dart';
 import 'package:esp32_photoframe_app/screens/provisioning_screen.dart';
+import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/screens/wifi_qr_scan_screen.dart';
 import 'package:esp32_photoframe_app/services/hotspot_wifi.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
@@ -19,17 +21,20 @@ import 'package:universal_ble/universal_ble.dart';
 import '../support/fake_ble.dart';
 import '../support/fake_discovery.dart';
 import '../support/fake_frame.dart';
+import '../support/fake_server.dart';
 import '../support/harness.dart';
 
 void main() {
   late FakeFrame frame;
   late FakeDiscovery discovery;
   late DeviceProvider provider;
+  ServerProvider? server;
 
   const discovered = Device(name: 'Frame', host: 'frame');
 
   setUp(() {
     resetStorage();
+    server = null;
     frame = FakeFrame(deviceName: 'Living room');
     discovery = FakeDiscovery();
   });
@@ -49,6 +54,7 @@ void main() {
       tester,
       provider,
       DevicesScreen(createDiscovery: () => discovery),
+      server: server,
     );
     await tester.pumpAndSettle();
   }
@@ -567,11 +573,38 @@ void main() {
       // Under Devices, not the discovered ones
       expect(find.textContaining('hall.local'), findsOneWidget);
       expect(find.text('hall.local:80'), findsNothing);
-      expect((await SavedDevices.load()).single.name, 'Hall');
+      final kept = (await SavedDevices.load()).single;
+      expect((kept.name, kept.id), ('Hall', 'aabbccd1a2b3'));
       expect(
         await SavedDevices.hasWakeAssociation(hall, 'aabbccd1a2b3'),
         isTrue,
       );
+    });
+
+    testWidgets('leads to one question about a PhotoFrame server', (
+      tester,
+    ) async {
+      const question = 'Do you have a PhotoFrame server?';
+      server = ServerProvider(client: FakeServer().client);
+      await setUpFrame(tester, 'Hall');
+      expect(find.text(question), findsNothing);
+      discovery.frameUp.complete((device: hall, info: info));
+      await tester.pumpAndSettle();
+      expect(find.text(question), findsOneWidget);
+      expect(await server!.shouldAsk(), isFalse);
+      await tapAndSettle(tester, find.text('Connect'));
+      expect(find.byType(ServerScreen), findsOneWidget);
+    });
+
+    testWidgets('does not ask about a server it is connected to', (
+      tester,
+    ) async {
+      server = ServerProvider(client: FakeServer().client);
+      await server!.connect('nas.local', 'admin', 'pw');
+      await setUpFrame(tester, 'Hall');
+      discovery.frameUp.complete((device: hall, info: info));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
     });
 
     testWidgets('that was saved before keeps its password', (tester) async {

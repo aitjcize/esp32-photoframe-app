@@ -14,8 +14,13 @@ class WakeException implements Exception {
   String toString() => message;
 }
 
-/// Nothing was signalled: that ID is out of range, stale or another device's.
-class WrongRadioException extends WakeException {
+/// Nothing was signalled, so the frame can still be woken another way.
+class NotSignalledException extends WakeException {
+  const NotSignalledException(super.message);
+}
+
+/// That ID is out of range, stale or another device's.
+class WrongRadioException extends NotSignalledException {
   const WrongRadioException(super.message);
 }
 
@@ -33,7 +38,7 @@ class BluetoothWake {
         const Duration(seconds: 60),
       );
     } catch (_) {
-      throw const WakeException(
+      throw const NotSignalledException(
         'Allow Bluetooth access in system settings. Android 11 and earlier also require location access.',
       );
     }
@@ -41,10 +46,12 @@ class BluetoothWake {
       _timeout,
     );
     if (state == AvailabilityState.unauthorized) {
-      throw const WakeException('Allow Bluetooth access in system settings.');
+      throw const NotSignalledException(
+        'Allow Bluetooth access in system settings.',
+      );
     }
     if (state != AvailabilityState.poweredOn) {
-      throw const WakeException('Turn on Bluetooth and try again.');
+      throw const NotSignalledException('Turn on Bluetooth and try again.');
     }
   }
 

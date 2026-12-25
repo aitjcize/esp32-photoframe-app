@@ -1,0 +1,241 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/server.dart';
+import '../services/server_client.dart';
+
+/// The PhotoFrame server the app is signed in to, if any. The app does
+/// everything it can without one.
+class ServerProvider extends ChangeNotifier {
+  ServerProvider({http.Client? client, DateTime Function() now = DateTime.now})
+    : _http = client ?? http.Client(),
+      _now = now {
+    ready = _load();
+  }
+
+  static const _addressKey = 'server_address';
+  static const _usernameKey = 'server_username';
+  static const _askedKey = 'server_asked';
+  static const _tokenKey = 'server_token';
+  static const _secure = FlutterSecureStorage();
+
+  /// Where the Home Assistant add-on answers
+  static const usualAddress = 'homeassistant.local:9607';
+
+  final http.Client _http;
+  final DateTime Function() _now;
+
+  /// Done once the saved login is read.
+  late final Future<void> ready;
+
+  ServerClient? _client;
+  String _username = '';
+  bool _signedOut = false;
+  bool _disposed = false;
+
+  /// Counts connects and disconnects: a late sign-in must not undo a newer one
+  int _attempt = 0;
+  Future<void> _saving = Future.value();
+
+  Uri? get address => _client?.address;
+
+  String get username => _username;
+  bool get isConnected => _client != null && !_signedOut;
+
+  /// The login ended: the address is kept, for signing in again.
+  bool get needsSignIn => _client != null && _signedOut;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _http.close();
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  ServerClient _clientFor(Uri address, [String token = '']) {
+    late final ServerClient client;
+    return client = ServerClient(
+      address: address,
+      token: token,
+      client: _http,
+      now: _now,
+      onToken: (_) async {
+        if (identical(client, _client)) await _save();
+      },
+    );
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final address = Uri.tryParse(prefs.getString(_addressKey) ?? '');
+      if (address == null || address.host.isEmpty) return;
+      final token = await _secure.read(key: _tokenKey) ?? '';
+      // Connected while this was read
+      if (_client != null || _attempt > 0) return;
+      _username = prefs.getString(_usernameKey) ?? '';
+      _client = _clientFor(address, token);
+      _signedOut = token.isEmpty;
+      _changed();
+    } catch (e) {
+      debugPrint('Could not read the saved server: $e');
+    }
+  }
+
+  /// The address of the Home Assistant add-on, if it answers there.
+  Future<String?> find() async {
+    try {
+      final found = await _clientFor(
+        parseServerAddress(usualAddress)!,
+      ).status(timeout: const Duration(seconds: 4));
+      return found.found ? usualAddress : null;
+    } on ServerException {
+      return null;
+    }
+  }
+
+  /// Signs in to the server at [typed]. Throws a [ServerException] that says
+  /// what to do about it.
+  Future<void> connect(String typed, String username, String password) async {
+    final address = parseServerAddress(typed);
+    if (address == null) {
+      throw const ServerException('Enter an address such as $usualAddress.');
+    }
+    final attempt = ++_attempt;
+    final client = _clientFor(address);
+    final status = await client.status();
+    if (!status.found) {
+      throw const ServerException(
+        'There is no PhotoFrame server at this address.',
+      );
+    }
+    if (!status.initialized) {
+      throw ServerException(
+        'This server has no account yet. Open $address in a browser to create '
+        'one, then sign in here.',
+      );
+    }
+    try {
+      await client.login(username, password);
+    } on ServerException catch (e) {
+      if (e.status == 401) {
+        throw const ServerException('Wrong username or password.', status: 401);
+      }
+      rethrow;
+    }
+    // Another server was connected, or this one forgotten, meanwhile
+    if (attempt != _attempt) {
+      unawaited(client.signOut().catchError((Object _) {}));
+      return;
+    }
+    _client = client;
+    _username = username;
+    _signedOut = false;
+    _changed();
+    await _save();
+  }
+
+  /// Forgets the server here, and ends the login there if it answers.
+  Future<void> disconnect() async {
+    _attempt++;
+    final client = isConnected ? _client : null;
+    _client = null;
+    _username = '';
+    _signedOut = false;
+    _changed();
+    await _save();
+    try {
+      await client?.signOut();
+    } on ServerException catch (e) {
+      debugPrint('Signing out on the server: $e');
+    }
+  }
+
+  /// Writes the login as it is by its turn, so that overlapping changes end in
+  /// the last one. Failing only means signing in again after a restart.
+  Future<void> _save() => _saving = _saving.then((_) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final client = _client;
+      if (client == null) {
+        await prefs.remove(_addressKey);
+        await prefs.remove(_usernameKey);
+      } else {
+        await prefs.setString(_addressKey, '${client.address}');
+        await prefs.setString(_usernameKey, _username);
+      }
+      if (client == null || _signedOut) {
+        await _secure.delete(key: _tokenKey);
+      } else {
+        await _secure.write(key: _tokenKey, value: client.token);
+      }
+    } catch (e) {
+      debugPrint('Could not save the server login: $e');
+    }
+  });
+
+  Future<T> _use<T>(Future<T> Function(ServerClient) action) async {
+    await ready;
+    final client = _client;
+    if (client == null) {
+      throw const ServerException('Not connected to a PhotoFrame server.');
+    }
+    if (_signedOut) throw const ServerSignedOutException();
+    try {
+      return await action(client);
+    } on ServerSignedOutException {
+      if (identical(client, _client)) {
+        _signedOut = true;
+        _changed();
+        await _save();
+      }
+      rethrow;
+    }
+  }
+
+  Future<List<ServerFrame>> frames() => _use((client) => client.frames());
+
+  Future<ServerFrame> addFrame(String host, {String password = ''}) =>
+      _use((client) => client.addFrame(host, password: password));
+
+  /// Has the server wake the frame with [frameId], at [host]. False if it has
+  /// no part in it: no server, or one that doesn't know how to wake it.
+  Future<bool> wakeFrame({
+    required String frameId,
+    required String host,
+  }) async {
+    await ready;
+    if (_client == null) return false;
+    return _use((client) async {
+      final frame = matchServerFrame(
+        await client.frames(),
+        frameId: frameId,
+        host: host,
+      );
+      if (frame == null || !frame.canWake) return false;
+      await client.wake(frame);
+      return true;
+    });
+  }
+
+  /// Whether to ask, once, if there is a server.
+  Future<bool> shouldAsk() async {
+    await ready;
+    if (_client != null) return false;
+    final prefs = await SharedPreferences.getInstance();
+    return !(prefs.getBool(_askedKey) ?? false);
+  }
+
+  Future<void> asked() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_askedKey, true);
+  }
+}

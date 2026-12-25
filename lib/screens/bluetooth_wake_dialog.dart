@@ -2,12 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import '../models/bluetooth_wake.dart';
 import '../models/device.dart';
 import '../providers/device_provider.dart';
+import '../providers/server_provider.dart';
 import '../services/bluetooth_wake.dart';
+import '../services/server_client.dart';
 import 'busy_card.dart';
 
 /// Wakes [device] over Bluetooth and waits until it answers over WiFi. Pops
@@ -22,10 +25,15 @@ class BluetoothWakeDialog extends StatefulWidget {
     required this.isReachable,
     required this.onWoken,
     this.connect,
+    this.wakeByServer,
   });
 
   final Device device;
   final WakeTarget target;
+
+  /// Has the PhotoFrame server wake the frame, when this phone couldn't signal
+  /// it. False if there is no server that can.
+  final Future<bool> Function()? wakeByServer;
 
   /// Whether the frame answers now, or null when this phone can't tell.
   final Future<bool?> Function() isReachable;
@@ -39,6 +47,9 @@ class BluetoothWakeDialog extends StatefulWidget {
 
   /// A cold boot, WiFi and a DHCP lease.
   static const patience = Duration(seconds: 45);
+
+  /// For a frame to show that a failed connection woke it.
+  static const startTime = Duration(seconds: 20);
 
   /// How long to give a frame this phone can't check on.
   static const blindWait = Duration(seconds: 10);
@@ -56,6 +67,10 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
   String? _busy = _waking;
   // Signalled: if it doesn't answer, connect again before another signal
   bool _woken = false;
+  // The server signalled it, not this phone
+  bool _byServer = false;
+  // The server can't wake it either: a radio must be picked
+  bool _pickOnly = false;
   // Bluetooth is in use: leaving now could keep the wake signal on
   bool _radio = false;
   final _closed = Completer<void>();
@@ -90,7 +105,7 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
     _woken = false;
     if (awake == true || (awake == null && woken)) return _finish();
     setState(() => _busy = null);
-    if (_id.isNotEmpty || _named) await _wake();
+    if (_id.isNotEmpty || _named || widget.wakeByServer != null) await _wake();
   }
 
   // The wake signal is a button press: an awake frame must not get another
@@ -151,6 +166,32 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
         _found = devices;
       });
 
+  /// After this phone failed with [reason], before signalling anything: an
+  /// awake frame would take a second signal as its button and go to sleep.
+  Future<void> _askServer(NotSignalledException? reason) async {
+    final ask = widget.wakeByServer;
+    if (!_open) return;
+    var sent = false;
+    if (ask != null) {
+      setState(() {
+        _busy = 'Asking your PhotoFrame server to wake it…';
+        _radio = false;
+      });
+      try {
+        sent = await ask();
+      } on ServerException catch (e) {
+        if (reason == null) throw WakeException(e.message);
+        throw WakeException(
+          '${reason.message}\n\nYour PhotoFrame server could not wake it '
+          'either: ${e.message}',
+        );
+      }
+    }
+    _byServer = sent;
+    _pickOnly = !sent && reason == null;
+    if (!sent && reason != null) throw reason;
+  }
+
   static const _notFound =
       'Could not reach the frame. Move closer and try again.';
 
@@ -164,7 +205,7 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
       cancelled: _closed.future,
     );
     if (!_open) return false;
-    if (id == null) throw const WakeException(_notFound);
+    if (id == null) throw const NotSignalledException(_notFound);
     setState(() {
       _id = id;
       _radio = true;
@@ -172,27 +213,57 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
     return true;
   }
 
+  /// A connection that failed may have been made for a moment, which is the
+  /// whole signal in link mode. Whether the frame starts after all.
+  Future<bool> _wokenAnyway(NotSignalledException e) async {
+    if (e is! WrongRadioException ||
+        widget.target.mode != WakeMode.link ||
+        widget.wakeByServer == null ||
+        !_open) {
+      return false;
+    }
+    setState(() {
+      _busy = 'Checking if it is starting…';
+      _radio = false;
+    });
+    return _online(BluetoothWakeDialog.startTime);
+  }
+
+  /// Signals the frame's radio from this phone.
+  Future<void> _signal() async {
+    if (_id.isNotEmpty) {
+      try {
+        return await BluetoothWake.wake(_id, mode: widget.target.mode);
+      } on WrongRadioException {
+        if (!_named) rethrow;
+      }
+    }
+    if (!await _find()) return;
+    try {
+      await BluetoothWake.wake(_id, mode: widget.target.mode);
+    } on WrongRadioException {
+      throw const WrongRadioException(_notFound);
+    }
+  }
+
   Future<void> _wake() async {
     _woken = false;
+    _byServer = false;
+    // Without a radio picked, only the server can tell which one it is
+    final known = _id.isNotEmpty || _named;
     await _use(_waking, () async {
-      if (_id.isNotEmpty) {
-        try {
-          return await BluetoothWake.wake(_id, mode: widget.target.mode);
-        } on WrongRadioException {
-          if (!_named) rethrow;
-        }
-      }
-      if (!await _find()) return;
+      if (!known) return _askServer(null);
       try {
-        await BluetoothWake.wake(_id, mode: widget.target.mode);
-      } on WrongRadioException {
-        throw const WakeException(_notFound);
+        await _signal();
+      } on NotSignalledException catch (e) {
+        if (await _wokenAnyway(e)) return;
+        await _askServer(e);
       }
     });
-    if (!_open || _error != null) return;
+    if (!_open || _error != null || (!known && !_byServer)) return;
     _woken = true;
     setState(() => _busy = 'Waiting for it to start…');
-    await widget.onWoken(_id);
+    if (!_byServer) await widget.onWoken(_id);
     if (await _online()) {
       if (_open) await _finish();
       return;
@@ -201,15 +272,16 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
     setState(() {
       _busy = null;
       // Look for it again, in case the remembered one isn't it
-      if (_named && !_useMac) _id = '';
+      if (_named && !_useMac && !_byServer) _id = '';
       _error =
           'The frame did not come online. '
-          'Check that ${_named ? '' : 'you picked its own radio and that '}'
+          'Check that '
+          '${_named || _byServer ? '' : 'you picked its own radio and that '}'
           'this phone is on the same network.';
     });
   }
 
-  Future<bool> _online() async {
+  Future<bool> _online([Duration? patience]) async {
     final waited = Stopwatch()..start();
     var elapsed = Duration.zero;
     const step = Duration(seconds: 1);
@@ -218,7 +290,7 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
       if (reachable == true) return true;
       final limit = reachable == null
           ? BluetoothWakeDialog.blindWait
-          : BluetoothWakeDialog.patience;
+          : patience ?? BluetoothWakeDialog.patience;
       // Checks can take seconds of their own
       final spent = waited.elapsed > elapsed ? waited.elapsed : elapsed;
       if (spent >= limit) return reachable == null;
@@ -304,7 +376,11 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
         actions: [
           cancel,
           FilledButton(
-            onPressed: (_id.isEmpty && !_named) || _found.isNotEmpty
+            onPressed:
+                (_id.isEmpty &&
+                        !_named &&
+                        (widget.wakeByServer == null || _pickOnly)) ||
+                    _found.isNotEmpty
                 ? null
                 : _error == null
                 ? _wake
@@ -317,6 +393,16 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
   }
 }
 
+/// How [server] wakes [device], or null when the app has none. A frame in
+/// hotspot mode is on no network where the server could wake it for this phone.
+Future<bool> Function()? serverWakeFor(
+  ServerProvider? server,
+  Device device,
+  WakeTarget target,
+) => server == null || server.address == null || device.isHotspot
+    ? null
+    : () => server.wakeFrame(frameId: target.frameId, host: device.host);
+
 /// Wakes the connected frame from any screen, over the navigator of [key].
 WakePrompt wakePromptOn(GlobalKey<NavigatorState> key) =>
     ({
@@ -327,6 +413,9 @@ WakePrompt wakePromptOn(GlobalKey<NavigatorState> key) =>
     }) async {
       final context = key.currentContext;
       if (context == null) return false;
+      final server = context.read<ServerProvider?>();
+      await server?.ready;
+      if (!context.mounted) return false;
       final woken = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -335,6 +424,7 @@ WakePrompt wakePromptOn(GlobalKey<NavigatorState> key) =>
           target: target,
           isReachable: isReachable,
           onWoken: onWoken,
+          wakeByServer: serverWakeFor(server, device, target),
         ),
       );
       return woken ?? false;

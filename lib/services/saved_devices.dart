@@ -121,9 +121,10 @@ class SavedDevices {
   /// Saves a frame that was just set up, and how to wake it. One saved before
   /// keeps its password.
   static Future<void> addSetUp(Device device, SystemInfo info) async {
-    final named = info.deviceName.isEmpty
-        ? device
-        : device.copyWith(name: info.deviceName);
+    final named = device.copyWith(
+      name: info.deviceName.isEmpty ? null : info.deviceName,
+      id: info.deviceId.isEmpty ? null : info.deviceId,
+    );
     await _change((devices) {
       final old = devices.where((d) => d == device).firstOrNull;
       _put(devices, named.copyWith(password: old?.password ?? ''));
