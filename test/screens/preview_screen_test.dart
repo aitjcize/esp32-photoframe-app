@@ -127,6 +127,37 @@ void main() {
     expect(bg.selected, {'white'});
   });
 
+  testWidgets('a setting changed while it looks for faces is of the new '
+      'layout too', (tester) async {
+    await open(
+      tester,
+      bytes: File('test/fixtures/portrait.jpg').readAsBytesSync(),
+      settings: {...frame.processingSettings, 'scaleMode': 'fit'},
+    );
+    // Whether the panel is empty at the left, as an upright photo leaves it
+    bool letterboxed() {
+      final shown = tester.widget<Image>(dithered()).image as MemoryImage;
+      final picture = img.decodePng(shown.bytes)!;
+      final first = picture.getPixel(0, 0);
+      return Iterable.generate(
+        24,
+        (y) => picture.getPixel(0, y),
+      ).every((p) => p.r == first.r && p.g == first.g && p.b == first.b);
+    }
+
+    expect(letterboxed(), isTrue);
+    await tester.tap(find.text('Cover'));
+    await tester.tap(find.widgetWithText(FilterChip, 'Vivid'));
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(letterboxed(), isFalse);
+  });
+
   testWidgets('settings that match no preset are Custom', (tester) async {
     await open(
       tester,
@@ -341,6 +372,34 @@ void main() {
         expect(await red(tester), side);
       });
     }
+
+    testWidgets('a mirrored photo is cropped to its face too', (tester) async {
+      // The person at the far left, on white
+      final wide = img.Image(width: 1400, height: 430)
+        ..clear(img.ColorRgb8(255, 255, 255));
+      img.compositeImage(
+        wide,
+        img.decodeJpg(File('test/fixtures/portrait.jpg').readAsBytesSync())!,
+      );
+      await open(tester, bytes: img.encodePng(wide));
+      Future<double> filled() async {
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+        }
+        final shown = tester.widget<Image>(dithered()).image as MemoryImage;
+        final picture = img.decodePng(shown.bytes)!;
+        final all = [for (final p in picture) (p.r, p.g, p.b)];
+        final white = all.reduce((a, b) => a.$1 + a.$2 > b.$1 + b.$2 ? a : b);
+        return all.where((c) => c != white).length / all.length;
+      }
+
+      expect(await filled(), greaterThan(0.2));
+      await tester.tap(find.byTooltip('Mirror'));
+      expect(await filled(), greaterThan(0.2));
+    });
 
     testWidgets('what is dragged is turned the same way', (tester) async {
       await open(tester);

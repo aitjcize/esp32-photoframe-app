@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/server.dart';
 import '../services/go_date.dart';
+import 'face_alignment.dart';
 
 /// A picture as the server lays it out for [frame] with [style], with made up
 /// weather and events. In the proportions of the server's renderer.go.
@@ -43,35 +44,55 @@ class StylePreview extends StatelessWidget {
   );
 
   Widget _photos() {
-    final one = photo == null
-        ? const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0xFFB9C7CF), Color(0xFF7E8F86)],
-              ),
+    final photo = this.photo;
+    if (photo == null) {
+      return _laidOut(
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFFB9C7CF), Color(0xFF7E8F86)],
             ),
-            child: SizedBox.expand(),
-          )
-        : Image(
-            image: photo!,
-            fit: BoxFit.cover,
-            width: double.infinity,
-            height: double.infinity,
-            errorBuilder: (_, _, _) =>
-                const ColoredBox(color: Color(0xFF9AA8A3)),
-          );
-    if (!style.collage) return one;
-    return Flex(
-      direction: frame.portrait ? Axis.vertical : Axis.horizontal,
-      spacing: 2,
-      children: [
-        Expanded(child: one),
-        Expanded(child: one),
-      ],
+          ),
+          child: SizedBox.expand(),
+        ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, box) {
+        var Size(:width, :height) = box.biggest;
+        if (style.collage) frame.portrait ? height /= 2 : width /= 2;
+        return FaceAlignment(
+          image: photo,
+          shape: width / height,
+          builder: (at) => _laidOut(
+            Image(
+              image: photo,
+              fit: BoxFit.cover,
+              alignment: at,
+              width: double.infinity,
+              height: double.infinity,
+              errorBuilder: (_, _, _) =>
+                  const ColoredBox(color: Color(0xFF9AA8A3)),
+            ),
+          ),
+        );
+      },
     );
   }
+
+  /// [one] photo, or it twice for two together.
+  Widget _laidOut(Widget one) => !style.collage
+      ? one
+      : Flex(
+          direction: frame.portrait ? Axis.vertical : Axis.horizontal,
+          spacing: 2,
+          children: [
+            Expanded(child: one),
+            Expanded(child: one),
+          ],
+        );
 
   List<(String, String)> _events(int most) => const [
     ('10:00', 'Dentist'),

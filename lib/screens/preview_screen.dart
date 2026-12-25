@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../providers/device_provider.dart';
 import 'package:image/image.dart' as img;
 
+import '../services/epaper/face_crop.dart';
 import '../services/epaper/image_processor.dart' as epaper;
 import '../services/epaper/panel.dart';
 import '../services/epaper/presets.dart';
@@ -129,6 +130,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
   // Cached prepared (resized to display dims) image — reused across param changes
   epaper.PreparedImage? _prepared;
+  // While it is being made anew, which takes a moment to look for faces
+  bool _preparing = false;
 
   // State
   bool _initializing = true; // true until settings loaded and image decoded
@@ -262,7 +265,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
   void _mirror() {
     _mirrored = !_mirrored;
-    _decodedSource = img.flipHorizontal(_decodedSource!);
+    // A copy: it flips in place, and the faces found are kept with the picture
+    _decodedSource = img.flipHorizontal(_decodedSource!.clone());
     _panX = _displayDims.$1 - (_panX + _srcWidth * _zoom);
     _reorient();
   }
@@ -461,10 +465,14 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
     final generation = ++_processGeneration;
     setState(() => _processing = true);
+    _preparing = true;
 
     final (fw, fh) = _displayDims;
 
     try {
+      final cropAt = await cropFor(_scaleMode, _decodedSource!, fw, fh);
+      if (!mounted || generation != _processGeneration) return;
+
       // Resize/crop the cached decoded image (no JPEG decode, synchronous)
       final prepared = epaper.prepareFromImage(
         _decodedSource!,
@@ -475,17 +483,17 @@ class _PreviewScreenState extends State<PreviewScreen> {
         zoom: _zoom,
         panX: _panX,
         panY: _panY,
+        cropAt: cropAt,
         palette: _palette,
       );
-
-      if (!mounted || generation != _processGeneration) return;
-
       _prepared = prepared;
+      _preparing = false;
 
       // Process preview (preprocess + dither, synchronous)
       await _processPreviewWith(prepared, generation);
     } catch (e) {
       if (!mounted) return;
+      _preparing = false;
       setState(() {
         _processing = false;
         if (!_isTouching) _isDragging = false;
@@ -499,7 +507,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   /// Process preview only, reusing the cached prepared image.
   /// Called on processing parameter changes (exposure, saturation, etc.).
   Future<void> _processPreview() async {
-    if (_prepared == null) {
+    if (_prepared == null || _preparing) {
       // No cached image yet, do full prepare + process
       return _prepareAndProcess();
     }
@@ -861,6 +869,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                   _initCustomZoomPan();
                   _isDragging = true; // show live preview immediately
                   _processGeneration++; // invalidate any in-flight processing
+                  _preparing = _processing = false;
                 }
               });
               // For cover/fit, prepare + dither immediately. For custom, wait for finger lift.

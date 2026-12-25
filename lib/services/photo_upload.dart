@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'api_client.dart';
 import 'epaper/decode.dart';
+import 'epaper/face_crop.dart';
 import 'epaper/image_processor.dart';
 import 'epaper/panel.dart';
 import 'epaper/processing_settings.dart';
@@ -46,13 +47,15 @@ Future<MadePhoto> makePhoto(
   // As the editor does for firmware that has no setting for it
   final otherWay =
       (decoded.width > decoded.height) != (panel.width > panel.height);
+  final scaleMode = settings?['scaleMode'] == null && otherWay
+      ? ScaleMode.fit
+      : how.scaleMode;
   final prepared = prepareFromImage(
     decoded,
     displayWidth: panel.width,
     displayHeight: panel.height,
-    scaleMode: settings?['scaleMode'] == null && otherWay
-        ? ScaleMode.fit
-        : how.scaleMode,
+    scaleMode: scaleMode,
+    cropAt: await cropFor(scaleMode, decoded, panel.width, panel.height),
     backgroundColor: how.background,
     palette: panel.palette,
   );

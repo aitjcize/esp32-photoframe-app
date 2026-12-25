@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
@@ -47,6 +50,18 @@ void main() {
     }
   }
 
+  Finder preview() => find.byWidgetPredicate(
+    (w) => w is Image && w.semanticLabel == 'What the frame would show',
+  );
+
+  /// Waits for [done]: a new photo is also searched for faces.
+  Future<void> until(WidgetTester tester, bool Function() done) async {
+    for (var i = 0; i < 20 && !done(); i++) {
+      await settle(tester);
+    }
+    expect(done(), isTrue, reason: 'timed out waiting');
+  }
+
   Future<void> tap(WidgetTester tester, Finder finder) async {
     await tester.ensureVisible(finder);
     await settle(tester);
@@ -65,15 +80,19 @@ void main() {
     addTearDown(tester.view.reset);
     await settle(tester);
     await tap(tester, find.text('Image processing'));
+    await until(tester, () => preview().evaluate().isNotEmpty);
+  }
+
+  Future<void> tryPhoto(WidgetTester tester, List<int> photo) async {
+    ImagePickerPlatform.instance = FakeImagePicker(Uint8List.fromList(photo));
+    final before = tester.widget<Image>(preview()).image;
+    await tap(tester, find.text('Try another photo'));
+    await until(tester, () => tester.widget<Image>(preview()).image != before);
   }
 
   Finder save = find.widgetWithText(FilledButton, 'Save');
   bool canSave(WidgetTester tester) =>
       tester.widget<FilledButton>(save).enabled;
-  Finder preview() => find.byWidgetPredicate(
-    (w) => w is Image && w.semanticLabel == 'What the frame would show',
-  );
-
   testWidgets('a preset is tried on a photo, then saved whole', (tester) async {
     await open(tester, await connectedProvider(frame));
     expect(preview(), findsOneWidget);
@@ -109,7 +128,7 @@ void main() {
     await provider.connectToDevice(frameDevice);
     expect(provider.paletteSettings, isNull);
     await pumpScreen(tester, provider, const ProcessingPage());
-    await settle(tester);
+    await until(tester, () => preview().evaluate().isNotEmpty);
     final shown = tester.widget<Image>(preview()).image as MemoryImage;
     final picture = img.decodeImage(shown.bytes)!;
     // None of the usual colors, which are not gray
@@ -132,10 +151,7 @@ void main() {
       }
 
       shows(40, 24);
-      ImagePickerPlatform.instance = FakeImagePicker(
-        img.encodePng(img.Image(width: 30, height: 30)),
-      );
-      await tap(tester, find.text('Try another photo'));
+      await tryPhoto(tester, img.encodePng(img.Image(width: 30, height: 30)));
       shows(24, 40);
     },
   );
@@ -148,6 +164,24 @@ void main() {
     await tap(tester, save);
     expect(frame.processingSettings['scaleMode'], 'fit');
     expect(frame.processingSettings['backgroundColor'], 'black');
+  });
+
+  testWidgets('cover keeps a face in view, also in the original', (
+    tester,
+  ) async {
+    await open(tester, await connectedProvider(frame));
+    await tryPhoto(
+      tester,
+      File('test/fixtures/portrait.jpg').readAsBytesSync(),
+    );
+    final hold = await tester.startGesture(tester.getCenter(preview()));
+    await tester.pump(const Duration(seconds: 1));
+    final original = tester.widget<Image>(
+      find.byWidgetPredicate((w) => w is Image && w.fit == BoxFit.cover),
+    );
+    expect((original.alignment as Alignment).y, closeTo(-0.98, 0.02));
+    await hold.up();
+    await settle(tester);
   });
 
   testWidgets('leaving asks first, and reset brings the usual back', (

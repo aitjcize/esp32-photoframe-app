@@ -874,6 +874,7 @@ void main() {
     await tap(tester, photo(11));
     expect(shown().shape, closeTo(480 / 800, 0.01));
     expect(shown().around, isNull);
+    expect(shown().keepFaces, isTrue);
     await tap(tester, find.byType(CloseButton));
 
     await frames.updateProcessing({

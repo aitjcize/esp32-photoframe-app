@@ -22,10 +22,16 @@ Future<img.Image?> decodePicture(
     targetHeight: wide ? null : longSide,
   );
   final image = (await codec.getNextFrame()).image;
-  final width = image.width, height = image.height;
-  final pixels = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  final pixels = await pixelsOf(image);
   image.dispose();
   codec.dispose();
+  return pixels;
+}
+
+/// The pixels of a picture on the screen, for work on them.
+Future<img.Image?> pixelsOf(ui.Image image) async {
+  final width = image.width, height = image.height;
+  final pixels = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
   return pixels == null
       ? null
       : img.Image.fromBytes(

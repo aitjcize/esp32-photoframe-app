@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'face_alignment.dart';
+
 /// A picture as it hangs on the wall: a moulding, a white mat, the picture.
 /// It takes the [shape] of the panel, or else of [image], within the space it
 /// is given, so a portrait frame looks like one. Without an image the panel is
@@ -12,6 +14,7 @@ class FramePicture extends StatelessWidget {
     this.image,
     this.shape,
     this.around,
+    this.keepFaces = false,
     this.note,
     this.shrinkWrap = false,
     this.semanticLabel,
@@ -27,6 +30,7 @@ class FramePicture extends StatelessWidget {
     this.semanticLabel,
   }) : image = bytes == null ? null : MemoryImage(bytes),
        around = null,
+       keepFaces = false,
        child = null;
 
   final ImageProvider? image;
@@ -38,6 +42,10 @@ class FramePicture extends StatelessWidget {
   /// The color around a picture shown whole on a panel of another [shape].
   /// Null: it fills the panel.
   final Color? around;
+
+  /// Whether a picture that fills the panel is cropped with its faces in view,
+  /// or around its center
+  final bool keepFaces;
   final String? note;
 
   /// Whether it is only as high as the picture, rather than centered in the
@@ -47,6 +55,18 @@ class FramePicture extends StatelessWidget {
 
   /// Drawn on the panel in place of an image
   final Widget? child;
+
+  Widget _covering(ImageProvider image, Widget Function(Alignment) builder) =>
+      switch (shape) {
+        final shape? when keepFaces && around == null => FaceAlignment(
+          image: image,
+          shape: shape,
+          // As it flew here
+          fromCenter: true,
+          builder: builder,
+        ),
+        _ => builder(Alignment.center),
+      };
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -99,25 +119,29 @@ class FramePicture extends StatelessWidget {
             child: switch (image) {
               _ when child != null => child,
               null => blank(note),
-              final image => Image(
-                image: image,
-                fit: shape == null || around != null
-                    ? BoxFit.contain
-                    : BoxFit.cover,
-                gaplessPlayback: true,
-                semanticLabel: semanticLabel,
-                // The panel stays blank rather than shrink to nothing
-                frameBuilder: (_, child, frame, _) => frame == null
-                    ? blank()
-                    : shape == null
-                    ? child
-                    : AspectRatio(
-                        aspectRatio: shape!,
-                        child: around == null
-                            ? child
-                            : ColoredBox(color: around!, child: child),
-                      ),
-                errorBuilder: (_, _, _) => blank(note),
+              final image => _covering(
+                image,
+                (alignment) => Image(
+                  image: image,
+                  fit: shape == null || around != null
+                      ? BoxFit.contain
+                      : BoxFit.cover,
+                  alignment: alignment,
+                  gaplessPlayback: true,
+                  semanticLabel: semanticLabel,
+                  // The panel stays blank rather than shrink to nothing
+                  frameBuilder: (_, child, frame, _) => frame == null
+                      ? blank()
+                      : shape == null
+                      ? child
+                      : AspectRatio(
+                          aspectRatio: shape!,
+                          child: around == null
+                              ? child
+                              : ColoredBox(color: around!, child: child),
+                        ),
+                  errorBuilder: (_, _, _) => blank(note),
+                ),
               ),
             },
           ),

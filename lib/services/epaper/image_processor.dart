@@ -728,7 +728,8 @@ class _ProcessParams {
 }
 
 /// Prepare from an already-decoded [img.Image] (no JPEG decode needed).
-/// Resize/crop to display dimensions based on scale mode.
+/// Resize/crop to display dimensions based on scale mode. [cropAt] is where
+/// cover crops it, from `cropFor`.
 PreparedImage prepareFromImage(
   img.Image source, {
   required int displayWidth,
@@ -738,6 +739,7 @@ PreparedImage prepareFromImage(
   double zoom = 1.0,
   double panX = 0,
   double panY = 0,
+  CropAt cropAt = centered,
   PalettePair palette = defaultPalette,
 }) {
   img.Image resized;
@@ -745,7 +747,7 @@ PreparedImage prepareFromImage(
 
   switch (scaleMode) {
     case ScaleMode.cover:
-      resized = _resizeCover(source, displayWidth, displayHeight);
+      resized = _resizeCover(source, displayWidth, displayHeight, cropAt);
     case ScaleMode.fit:
       final bgColor =
           palette.theoretical[backgroundColor] ?? palette.theoretical.black;
@@ -976,6 +978,12 @@ dynamic _processInIsolate(_ProcessParams p) {
 
 enum ScaleMode { cover, fit, custom }
 
+/// Where a photo is cropped: the share of what is cut off that is cut off at
+/// the left and at the top, as in CSS's object-position.
+typedef CropAt = ({double x, double y});
+
+const CropAt centered = (x: 0.5, y: 0.5);
+
 /// Resize image with "fit" mode (letterbox). Returns image + background mask.
 /// Background pixels are filled with [bgColor], mask[i]=true for background pixels.
 (img.Image, List<bool>) _resizeFit(
@@ -1075,8 +1083,13 @@ enum ScaleMode { cover, fit, custom }
   return (output, mask);
 }
 
-/// Resize image with "cover" mode (scale + center crop).
-img.Image _resizeCover(img.Image source, int outW, int outH) {
+/// Resize image with "cover" mode (scale + crop).
+img.Image _resizeCover(
+  img.Image source,
+  int outW,
+  int outH, [
+  CropAt at = centered,
+]) {
   final srcAspect = source.width / source.height;
   final dstAspect = outW / outH;
 
@@ -1095,8 +1108,8 @@ img.Image _resizeCover(img.Image source, int outW, int outH) {
     height: scaledH,
     interpolation: img.Interpolation.linear,
   );
-  final cropX = (scaledW - outW) ~/ 2;
-  final cropY = (scaledH - outH) ~/ 2;
+  final cropX = ((scaledW - outW) * at.x).floor();
+  final cropY = ((scaledH - outH) * at.y).floor();
   return img.copyCrop(scaled, x: cropX, y: cropY, width: outW, height: outH);
 }
 

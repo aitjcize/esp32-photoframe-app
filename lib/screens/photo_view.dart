@@ -15,6 +15,7 @@ class PhotoView<T> extends StatelessWidget {
     required this.image,
     this.caption = '',
     this.onFrame = true,
+    this.keepFaces = false,
     this.show,
     this.actions = const [],
   });
@@ -25,6 +26,10 @@ class PhotoView<T> extends StatelessWidget {
 
   /// Whether it is laid out as the open frame would show it, or whole
   final bool onFrame;
+
+  /// Whether it is still to be cropped to the frame, with the faces in view.
+  /// A frame doesn't look for them in the pictures it has.
+  final bool keepFaces;
 
   /// What the button that puts it on the frame pops with. Null: no button.
   final T? show;
@@ -38,6 +43,17 @@ class PhotoView<T> extends StatelessWidget {
       final json? => ProcessingSettings.fromJson(json),
       null => null,
     };
+    FramePicture picture({required bool keepFaces}) => FramePicture(
+      image: image,
+      shape: frame?.shape,
+      around: processing?.scaleMode != ScaleMode.fit
+          ? null
+          : processing!.background == 'black'
+          ? Colors.black
+          : Colors.white,
+      keepFaces: keepFaces,
+      semanticLabel: caption,
+    );
     return Scaffold(
       appBar: AppBar(
         leading: const CloseButton(),
@@ -58,16 +74,12 @@ class PhotoView<T> extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
                 child: Hero(
                   tag: heroTag,
-                  child: FramePicture(
-                    image: image,
-                    shape: frame?.shape,
-                    around: processing?.scaleMode != ScaleMode.fit
-                        ? null
-                        : processing!.background == 'black'
-                        ? Colors.black
-                        : Colors.white,
-                    semanticLabel: caption,
-                  ),
+                  // Looks for faces once it is there, not also on the way
+                  flightShuttleBuilder: (_, _, way, _, to) =>
+                      way == HeroFlightDirection.push
+                      ? picture(keepFaces: false)
+                      : (to.widget as Hero).child,
+                  child: picture(keepFaces: keepFaces),
                 ),
               ),
             ),

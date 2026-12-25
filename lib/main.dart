@@ -10,9 +10,11 @@ import 'screens/bluetooth_wake_dialog.dart';
 import 'screens/frame_screen.dart';
 import 'screens/home_screen.dart';
 import 'services/device_discovery.dart';
+import 'services/epaper/face_crop.dart';
 import 'theme.dart';
 
 void main() {
+  registerFaceDetectorLicense();
   runApp(const PhotoFrameApp());
 }
 

@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import '../../providers/device_provider.dart';
 import '../../services/epaper/decode.dart';
+import '../../services/epaper/face_crop.dart';
 import '../../services/epaper/image_processor.dart';
 import '../../services/epaper/panel.dart';
 import '../../services/epaper/processing_settings.dart';
@@ -52,6 +53,9 @@ class _ProcessingPageState extends State<ProcessingPage> {
   /// The shape of [_preview], which a new photo can change
   double? _shape;
   bool _original = false;
+
+  /// Where the photo was cropped for [_preview]
+  CropAt _cropAt = centered;
 
   Timer? _soon;
 
@@ -136,6 +140,12 @@ class _ProcessingPageState extends State<ProcessingPage> {
       try {
         // Large panels take seconds, for detail a phone doesn't show
         final scale = math.min(1.0, 800 / math.max(panel.width, panel.height));
+        final cropAt = await cropFor(
+          settings.scaleMode,
+          source,
+          panel.width,
+          panel.height,
+        );
         final preview = await processPreviewInBackground(
           prepareFromImage(
             source,
@@ -143,6 +153,7 @@ class _ProcessingPageState extends State<ProcessingPage> {
             displayHeight: (panel.height * scale).round(),
             scaleMode: settings.scaleMode,
             backgroundColor: settings.background,
+            cropAt: cropAt,
             palette: panel.palette,
           ),
           params: settings.params,
@@ -152,6 +163,7 @@ class _ProcessingPageState extends State<ProcessingPage> {
         if (!mounted) return;
         setState(() {
           _preview = preview;
+          _cropAt = cropAt;
           _shape = panel.aspectRatio;
         });
       } catch (e) {
@@ -286,6 +298,7 @@ class _ProcessingPageState extends State<ProcessingPage> {
                             fit: _settings.scaleMode == ScaleMode.fit
                                 ? BoxFit.contain
                                 : BoxFit.cover,
+                            alignment: _cropAt.alignment,
                           )
                         : preview == null
                         ? const Center(child: CircularProgressIndicator())

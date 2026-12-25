@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:esp32_photoframe_app/models/server.dart';
@@ -274,6 +275,48 @@ void main() {
     await tap(tester, 'Calendar events');
     expect(on(tester, 'Calendar events'), isFalse);
     expect(find.textContaining('Sign in to Google Calendar'), findsOneWidget);
+  });
+
+  testWidgets('keeps the face of the photo in view', (tester) async {
+    final portrait = MemoryImage(
+      File('test/fixtures/portrait.jpg').readAsBytesSync(),
+    );
+    Future<double> top({bool collage = false}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(
+            child: SizedBox(
+              height: 180,
+              child: StylePreview(
+                frame: ServerFrame.fromJson({
+                  'id': 1,
+                  'width': 800,
+                  'height': 480,
+                }),
+                style: const PictureStyle().changed({
+                  'show_date': true,
+                  'enable_collage': collage,
+                }),
+                photo: portrait,
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 40; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      return (tester.widget<Image>(find.byType(Image).first).alignment
+              as Alignment)
+          .y;
+    }
+
+    expect(await top(), closeTo(-0.98, 0.02));
+    // Half a panel is upright, which shows all of its height
+    expect(await top(collage: true), 0);
   });
 
   testWidgets('draws every layout without overflowing', (tester) async {
