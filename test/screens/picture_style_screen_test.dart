@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:esp32_photoframe_app/models/server.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/picture_style_screen.dart';
@@ -61,7 +62,7 @@ void main() {
       tester,
       providerFor(FakeFrame()),
       PictureStyleScreen(
-        frame: ServerFrame.fromJson(server.frames.single.cast()),
+        frame: ServerFrame.fromJson(server.frames.first.cast()),
       ),
       server: signedIn,
     );
@@ -99,6 +100,23 @@ void main() {
     expect(frame(), containsPair('enable_collage', true));
     expect(frame(), containsPair('ai_prompt', 'A lighthouse'));
     expect(frame(), containsPair('use_device_parameter', true));
+  });
+
+  testWidgets('is shown on the last photo of this frame, not another', (
+    tester,
+  ) async {
+    ImageProvider? photo() =>
+        tester.widget<StylePreview>(find.byType(StylePreview)).photo;
+    await open(tester);
+    expect(photo(), const AssetImage('assets/sample.jpg'));
+    expect(server.calls, isNot(contains(startsWith('GET /api/gallery'))));
+    frame()['last_photo_id'] = 11;
+    server.frames.add({...frame(), 'id': 5, 'last_photo_id': 12});
+    await open(tester);
+    expect(
+      (photo()! as CachedNetworkImageProvider).url,
+      endsWith('/api/gallery/thumbnail/11'),
+    );
   });
 
   testWidgets('offers the layouts for the way the frame hangs', (tester) async {

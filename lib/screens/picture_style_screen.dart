@@ -54,26 +54,26 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final (frames, accounts, photo) = await _server.use(at: _address, (
+      final (frame, accounts, photo) = await _server.use(at: _address, (
         c,
       ) async {
         final frames = c.frames(), accounts = c.connections();
-        final photos = c.photos(limit: 1);
-        await Future.wait<Object?>([frames, accounts, photos]);
-        final photo = (await photos).photos.firstOrNull;
-        return (
-          await frames,
-          await accounts,
-          photo == null
-              ? null
-              : CachedNetworkImageProvider(
-                  c.thumbnailUrl(photo.id),
-                  headers: c.imageHeaders,
-                ),
-        );
+        await Future.wait<Object?>([frames, accounts]);
+        final frame = (await frames)
+            .where((f) => f.id == widget.frame.id)
+            .firstOrNull;
+        final id = frame?.lastPhoto;
+        // Until the frame has one
+        ImageProvider photo = const AssetImage('assets/sample.jpg');
+        if (id != null) {
+          photo = CachedNetworkImageProvider(
+            c.thumbnailUrl(id),
+            headers: c.imageHeaders,
+          );
+        }
+        return (frame, await accounts, photo);
       });
       if (!mounted) return;
-      final frame = frames.where((f) => f.id == widget.frame.id).firstOrNull;
       setState(() {
         _frame = frame;
         if (frame == null) {
