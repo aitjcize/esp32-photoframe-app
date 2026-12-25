@@ -203,6 +203,11 @@ class ServerClient {
   /// the thumbnail.
   String photoUrl(int photo) =>
       '${_uri('gallery/thumbnail/$photo', {'size': 'large'})}';
+
+  /// The photo the picture on [frame] was made from, which it shows until
+  /// [ServerFrame.photoAt] changes.
+  String framePhotoUrl(ServerFrame frame) =>
+      '${_uri('devices/${frame.id}/photo', {'at': frame.photoAt})}';
   Map<String, String> get imageHeaders => {'authorization': 'Bearer $token'};
 
   Future<void> upload(Uint8List bytes, String filename, {int? album}) =>

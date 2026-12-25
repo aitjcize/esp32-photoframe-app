@@ -77,7 +77,7 @@ class ServerFrame {
     this.order = 'random',
     this.bindings = const [],
     this.pictureAt,
-    this.lastPhoto,
+    this.photoAt = '',
     this.prompt = noPrompt,
     this.addresses,
     this.style = const PictureStyle(),
@@ -119,9 +119,9 @@ class ServerFrame {
   /// servers do.
   final DateTime? pictureAt;
 
-  /// The photo its rotation was given last, without a layout. Null if none was
-  /// or the server is too old to tell.
-  final int? lastPhoto;
+  /// The same for the photo it was made from, as the server writes it. Empty
+  /// if it kept none.
+  final String photoAt;
 
   /// What the server makes with AI for a schedule without its own
   final FramePrompt prompt;
@@ -195,7 +195,7 @@ class ServerFrame {
         ServerBinding.fromJson(b as Map<String, dynamic>),
     ],
     pictureAt: _toTheSecond(json['picture_at']),
-    lastPhoto: (json['last_photo_id'] as num?)?.toInt(),
+    photoAt: json['photo_at'] as String? ?? '',
     prompt: _promptIn(json),
     addresses: _addressesOf(json),
     style: PictureStyle.fromJson(json),

@@ -103,20 +103,23 @@ void main() {
     expect(frame(), containsPair('use_device_parameter', true));
   });
 
-  testWidgets('is shown on the last photo of this frame, not another', (
+  testWidgets('is shown on the photo this frame shows, not another', (
     tester,
   ) async {
     ImageProvider? photo() =>
         tester.widget<StylePreview>(find.byType(StylePreview)).photo;
     await open(tester);
     expect(photo(), const AssetImage('assets/sample.jpg'));
-    expect(server.calls, isNot(contains(startsWith('GET /api/gallery'))));
-    frame()['last_photo_id'] = 11;
-    server.frames.add({...frame(), 'id': 5, 'last_photo_id': 12});
+    frame()['photo_at'] = '2026-12-26T01:00:00Z';
+    server.frames.add({
+      ...frame(),
+      'id': 5,
+      'photo_at': '2026-12-26T02:00:00Z',
+    });
     await open(tester);
     expect(
       (photo()! as CachedNetworkImageProvider).url,
-      endsWith('/api/gallery/thumbnail/11?size=large'),
+      endsWith('/api/devices/4/photo?at=2026-12-26T01%3A00%3A00Z'),
     );
   });
 

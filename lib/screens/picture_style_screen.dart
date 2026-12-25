@@ -62,12 +62,11 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
         final frame = (await frames)
             .where((f) => f.id == widget.frame.id)
             .firstOrNull;
-        final id = frame?.lastPhoto;
         // Until the frame has one
         ImageProvider photo = const AssetImage('assets/sample.jpg');
-        if (id != null) {
+        if (frame != null && frame.photoAt.isNotEmpty) {
           photo = CachedNetworkImageProvider(
-            c.photoUrl(id),
+            c.framePhotoUrl(frame),
             headers: c.imageHeaders,
           );
         }
