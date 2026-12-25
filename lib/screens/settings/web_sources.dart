@@ -15,25 +15,23 @@ Widget? webSources(
   DeviceProvider provider,
   DeviceConfig config,
 ) {
-  final urls = <String, String>{};
-  for (final url in _urls(config)) {
-    if (url.toLowerCase().startsWith('https://')) {
-      urls.putIfAbsent(serverOf(url), () => url);
-    }
-  }
+  final urls = _secureUrls(config);
   final trusted = config.certServers?.map(serverOf).toSet();
-  if (config.lastFetchError.isEmpty && (urls.isEmpty || trusted == null)) {
+  final here = provider.stored == null;
+  // The server's copy of it may be long over
+  final error = here ? config.lastFetchError : '';
+  if (error.isEmpty && (urls.isEmpty || trusted == null)) {
     return null;
   }
   final scheme = Theme.of(context).colorScheme;
   return SettingsGroup(
     title: 'From the web',
     children: [
-      if (config.lastFetchError.isNotEmpty)
+      if (error.isNotEmpty)
         ListTile(
           leading: Icon(Icons.error_outline, color: scheme.error),
           title: const Text('The last picture did not come'),
-          subtitle: SelectableText(config.lastFetchError),
+          subtitle: SelectableText(error),
         ),
       // Firmware that can't be told to trust one reports none
       if (trusted != null)
@@ -46,7 +44,8 @@ Widget? webSources(
                   ? "The frame trusts this server's own certificate"
                   : 'Its certificate is checked as for any website',
             ),
-            trailing: const Icon(Icons.chevron_right),
+            trailing: Icon(here ? Icons.chevron_right : Icons.bedtime_outlined),
+            enabled: here,
             onTap: () => showDialog<void>(
               context: context,
               builder: (_) => _TrustDialog(provider, url),
@@ -54,6 +53,21 @@ Widget? webSources(
           ),
     ],
   );
+}
+
+/// Whether [webSources] shows certificates, which only the frame can trust
+bool showsCertificates(DeviceConfig? config) =>
+    config?.certServers != null && _secureUrls(config!).isNotEmpty;
+
+/// One address of each server the frame reaches over HTTPS, by its server
+Map<String, String> _secureUrls(DeviceConfig config) {
+  final urls = <String, String>{};
+  for (final url in _urls(config)) {
+    if (url.toLowerCase().startsWith('https://')) {
+      urls.putIfAbsent(serverOf(url), () => url);
+    }
+  }
+  return urls;
 }
 
 /// The addresses the frame fetches pictures from

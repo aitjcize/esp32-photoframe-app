@@ -123,6 +123,9 @@ class StoredSettings {
           for (final MapEntry(:key, :value) in next.entries)
             if (!_framesOwn(key)) key: value,
         }, processing: processing);
+        if (_sending['device_name'] case final String name) {
+          await client.updateFrame(frame, {'name': name});
+        }
         _config = next;
         _processing = processing ?? _processing;
         result = pushed == 'synced'
@@ -151,5 +154,6 @@ class StoredSettings {
         'ota_channel',
         'dev_channel',
       }.contains(key) ||
-      ['wifi_', 'static_', 'bt_wake_', 'ca_cert_'].any(key.startsWith);
+      key != 'bt_wake_enabled' &&
+          ['wifi_', 'static_', 'bt_wake_', 'ca_cert_'].any(key.startsWith);
 }

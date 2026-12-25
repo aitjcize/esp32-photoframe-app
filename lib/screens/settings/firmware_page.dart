@@ -14,6 +14,7 @@ class FirmwarePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsPage(
     title: 'Firmware',
+    someNeedFrame: true,
     children: (context, provider, config) => [
       if (config.isHotspot)
         SettingsGroup(
@@ -30,7 +31,22 @@ class FirmwarePage extends StatelessWidget {
       else
         SettingsGroup(
           children: [
-            if (provider.verifiedApiClient case final api?)
+            if (provider.stored case final stored?) ...[
+              ListTile(
+                title: const Text('Current version'),
+                subtitle: Text(
+                  stored.frame.firmware.isEmpty
+                      ? notKnownAsleep
+                      : stored.frame.firmware,
+                ),
+              ),
+              const SettingRow('Release channel', notKnownAsleep, onTap: null),
+              const SettingRow(
+                'Look for updates',
+                'And install them',
+                onTap: null,
+              ),
+            ] else if (provider.verifiedApiClient case final api?)
               _OtaSection(key: ObjectKey(api), api: api),
             // Only firmware that has the setting reports it.
             if (config.autoUpdate case final on?)

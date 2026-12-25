@@ -18,6 +18,7 @@ class PowerPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsPage(
     title: 'Power',
+    someNeedFrame: true,
     children: (context, provider, config) {
       final here = provider.stored == null;
       final battery = provider.batteryInfo;
@@ -80,6 +81,24 @@ class PowerPage extends StatelessWidget {
                 trailing: const Icon(Icons.bluetooth),
                 onTap: () => _editBluetoothWake(context, provider, wake),
               ),
+            if (provider.stored?.config['bt_wake_enabled']
+                case final bool on) ...[
+              SwitchListTile(
+                title: const Text('Bluetooth wake'),
+                subtitle: const Text(
+                  'Lets this app, your server and Home Assistant wake the '
+                  'frame while it sleeps',
+                ),
+                value: on,
+                onChanged: (v) =>
+                    saveSettings(context, provider, {'bt_wake_enabled': v}),
+              ),
+              const SettingRow(
+                'Bluetooth module',
+                'Its kind, pin and address, if you added one',
+                onTap: null,
+              ),
+            ],
             if (here)
               ListTile(
                 title: const Text('Put the frame to sleep'),

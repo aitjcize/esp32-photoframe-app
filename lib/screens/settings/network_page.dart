@@ -17,74 +17,100 @@ class NetworkPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsPage(
     title: 'Network',
+    someNeedFrame: true,
     children: (context, provider, config) {
       final here = provider.stored == null;
+      // Not among what the server keeps, once it was saved there
+      final unset = here ? 'Not set' : notKnownAsleep;
       return [
-        if (here)
-          SettingsGroup(
-            title: 'WiFi',
-            children: [
-              if (config.isHotspot)
+        SettingsGroup(
+          title: 'WiFi',
+          children: [
+            if (config.isHotspot)
+              SettingRow(
+                'WiFi: Hotspot',
+                here
+                    ? 'Tap to put the frame on your WiFi'
+                    : 'The frame makes its own',
+                onTap: here ? () => switchToHomeWifi(context, provider) : null,
+              )
+            else ...[
+              SettingRow(
+                'WiFi network',
+                config.wifiSsid.isEmpty ? unset : config.wifiSsid,
+                onTap: here ? () => editWifi(context, provider) : null,
+              ),
+              if (config.supportsWifiMode)
                 SettingRow(
-                  'WiFi: Hotspot',
-                  'Tap to put the frame on your WiFi',
-                  onTap: () => switchToHomeWifi(context, provider),
-                )
-              else ...[
-                SettingRow(
-                  'WiFi network',
-                  config.wifiSsid.isEmpty ? 'Not set' : config.wifiSsid,
-                  onTap: () => editWifi(context, provider),
-                ),
-                if (config.supportsWifiMode)
-                  SettingRow(
-                    'Hotspot',
-                    'For a place without WiFi: the frame makes its own',
-                    onTap: () => switchToHotspot(context, provider),
-                  ),
-              ],
-              // Only firmware that has the settings reports them (#43)
-              if (config.supportsStaticIp && !config.isHotspot) ...[
-                SettingRow(
-                  'IP address',
-                  config.ipMode == 'static' ? config.staticIp : 'Automatic',
-                  onTap: () => _editAddress(context, provider, config),
-                ),
-                SettingRow(
-                  'DNS server',
-                  config.dnsServer.isNotEmpty
-                      ? config.dnsServer
-                      : config.ipMode == 'static'
-                      ? 'Same as the gateway'
-                      : 'Automatic',
-                  onTap: () => editText(
-                    context,
-                    provider,
-                    'DNS server',
-                    config.dnsServer,
-                    'dns_server',
-                  ),
-                ),
-              ],
-              if (!config.isHotspot)
-                SettingRow(
-                  'Time server (NTP)',
-                  config.ntpServer.isEmpty ? 'Not set' : config.ntpServer,
-                  onTap: () => editText(
-                    context,
-                    provider,
-                    'Time server (NTP)',
-                    config.ntpServer,
-                    'ntp_server',
-                  ),
+                  'Hotspot',
+                  'For a place without WiFi: the frame makes its own',
+                  onTap: here ? () => switchToHotspot(context, provider) : null,
                 ),
             ],
-          ),
+            // Only firmware that has the settings reports them (#43)
+            if ((config.supportsStaticIp || !here) && !config.isHotspot) ...[
+              SettingRow(
+                'IP address',
+                !config.supportsStaticIp
+                    ? notKnownAsleep
+                    : config.ipMode == 'static'
+                    ? config.staticIp
+                    : 'Automatic',
+                onTap: here
+                    ? () => _editAddress(context, provider, config)
+                    : null,
+              ),
+              SettingRow(
+                'DNS server',
+                config.dnsServer.isNotEmpty
+                    ? config.dnsServer
+                    : !config.supportsStaticIp
+                    ? notKnownAsleep
+                    : config.ipMode == 'static'
+                    ? 'Same as the gateway'
+                    : 'Automatic',
+                onTap: here
+                    ? () => editText(
+                        context,
+                        provider,
+                        'DNS server',
+                        config.dnsServer,
+                        'dns_server',
+                      )
+                    : null,
+              ),
+            ],
+            if (!config.isHotspot)
+              SettingRow(
+                'Time server (NTP)',
+                config.ntpServer.isEmpty ? unset : config.ntpServer,
+                onTap: here
+                    ? () => editText(
+                        context,
+                        provider,
+                        'Time server (NTP)',
+                        config.ntpServer,
+                        'ntp_server',
+                      )
+                    : null,
+              ),
+          ],
+        ),
         SettingsGroup(
           title: 'Access',
           children: [
             // Only firmware that has the setting reports it
-            if (config.httpAuthEnabled case final on? when here)
+            if (!here)
+              SettingRow(
+                'Password protection',
+                switch (config.httpAuthEnabled) {
+                  true => 'On',
+                  false => 'Off',
+                  null => notKnownAsleep,
+                },
+                onTap: null,
+              )
+            else if (config.httpAuthEnabled case final on?)
               SettingRow(
                 'Password protection',
                 '${on ? 'On' : 'Off'} \u2022 '
@@ -92,14 +118,21 @@ class NetworkPage extends StatelessWidget {
                 onTap: () => passwordProtection(context, provider, on),
               ),
             // From its own hotspot the frame reaches neither
-            if (provider.systemInfo?.tailscaleSupported == true &&
+            if (!here && !config.isHotspot)
+              const SettingRow(
+                'Tailscale',
+                'On frames that have it',
+                onTap: null,
+              )
+            else if (provider.systemInfo?.tailscaleSupported == true &&
                 !config.isHotspot)
               SettingRow(
                 'Tailscale',
                 'Reach the frame from anywhere (experimental)',
                 onTap: () => openSettingsPage(context, const TailscaleScreen()),
               ),
-            if (!config.isHotspot)
+            if (!config.isHotspot &&
+                provider.stored?.config.containsKey('ha_url') != false)
               SettingRow(
                 'Home Assistant URL',
                 config.haUrl.isEmpty ? 'Not set' : config.haUrl,

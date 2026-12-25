@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../models/config.dart';
 import '../../providers/device_provider.dart';
@@ -18,6 +19,7 @@ class RotationPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsPage(
     title: 'Rotation',
+    someNeedFrame: showsCertificates(context.watch<DeviceProvider>().config),
     children: (context, provider, config) => [
       SettingsGroup(
         children: [
@@ -55,7 +57,7 @@ class RotationPage extends StatelessWidget {
       // hours themselves
       if (!config.supportsCron && config.rotateSchedules == null)
         _quietHours(context, provider, config),
-      if (provider.stored == null) ?webSources(context, provider, config),
+      ?webSources(context, provider, config),
     ],
   );
 }

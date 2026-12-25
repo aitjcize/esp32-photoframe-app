@@ -14,6 +14,7 @@ class SettingsPage extends StatelessWidget {
     super.key,
     required this.title,
     required this.children,
+    this.someNeedFrame = false,
     this.bottomBar,
   });
 
@@ -24,14 +25,17 @@ class SettingsPage extends StatelessWidget {
     DeviceConfig config,
   )
   children;
+
+  /// Whether it has settings that a server may not change
+  final bool someNeedFrame;
   final Widget? bottomBar;
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<DeviceProvider>();
     final config = provider.config;
-    // From the server, while the frame doesn't answer: without what only the
-    // frame can do or say
+    // From the server, while the frame doesn't answer. What only the frame
+    // can change is shown, but not to be tapped
     final stored = provider.stored;
 
     return Scaffold(
@@ -65,7 +69,7 @@ class SettingsPage extends StatelessWidget {
                 bottom: MediaQuery.paddingOf(context).bottom,
               ),
               children: [
-                if (stored != null) _StoredNote(stored),
+                if (stored != null) _StoredNote(stored, someNeedFrame),
                 ...children(context, provider, config),
               ],
             ),
@@ -74,7 +78,11 @@ class SettingsPage extends StatelessWidget {
   }
 }
 
-/// A setting that opens something to change it.
+/// The value of a setting that only the frame could tell.
+const notKnownAsleep = 'Shown while the frame is awake';
+
+/// A setting that opens something to change it. Without [onTap] it is the
+/// frame's own, which has to be awake for it.
 class SettingRow extends StatelessWidget {
   const SettingRow(
     this.title,
@@ -102,7 +110,10 @@ class SettingRow extends StatelessWidget {
             maxLines: maxLines,
             overflow: maxLines == null ? null : TextOverflow.ellipsis,
           ),
-    trailing: const Icon(Icons.chevron_right),
+    trailing: Icon(
+      onTap == null ? Icons.bedtime_outlined : Icons.chevron_right,
+    ),
+    enabled: onTap != null,
     onTap: onTap,
   );
 }
@@ -173,9 +184,10 @@ void pickSetting<T>(
 
 /// Says why a frame's settings come from the server, and where changes are.
 class _StoredNote extends StatelessWidget {
-  const _StoredNote(this.stored);
+  const _StoredNote(this.stored, this.someNeedFrame);
 
   final StoredSettings stored;
+  final bool someNeedFrame;
 
   @override
   Widget build(BuildContext context) {
@@ -204,11 +216,23 @@ class _StoredNote extends StatelessWidget {
         children: [
           Icon(icon, color: theme.colorScheme.onSurfaceVariant),
           Expanded(
-            child: Text(
-              text,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                for (final line in [
+                  text,
+                  if (someNeedFrame)
+                    'Those with a moon are set on the frame itself, while it '
+                        'is awake.',
+                ])
+                  Text(
+                    line,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
             ),
           ),
         ],

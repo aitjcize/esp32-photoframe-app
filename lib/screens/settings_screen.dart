@@ -25,6 +25,7 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsPage(
     title: 'Settings',
+    someNeedFrame: true,
     bottomBar: bottomBar,
     children: (context, provider, config) {
       final info = provider.systemInfo;
@@ -45,13 +46,12 @@ class SettingsScreen extends StatelessWidget {
                 _picture(config),
                 const PicturePage(),
               ),
-              if (stored == null || stored.config.containsKey('ha_url'))
-                (
-                  Icons.wifi,
-                  'Network',
-                  _network(provider, config),
-                  const NetworkPage(),
-                ),
+              (
+                Icons.wifi,
+                'Network',
+                _network(provider, config),
+                const NetworkPage(),
+              ),
               (
                 Icons.battery_std,
                 'Power',
@@ -59,37 +59,40 @@ class SettingsScreen extends StatelessWidget {
                 const PowerPage(),
               ),
               (Icons.auto_awesome, 'AI pictures', _ai(config), const AiPage()),
-              if (stored == null || config.autoUpdate != null)
-                (
-                  Icons.system_update_alt,
-                  'Firmware',
-                  _firmware(info, config),
-                  const FirmwarePage(),
+              (
+                Icons.system_update_alt,
+                'Firmware',
+                _firmware(
+                  info?.firmwareVersion ?? stored?.frame.firmware ?? '',
+                  config,
                 ),
-              if (stored == null && info != null)
+                const FirmwarePage(),
+              ),
+              if (stored != null || info != null)
                 (
                   Icons.sd_card_outlined,
                   'Storage',
-                  _storage(info),
-                  const StoragePage(),
+                  info == null ? notKnownAsleep : _storage(info),
+                  info == null ? null : const StoragePage(),
                 ),
-              if (stored == null)
-                (
-                  Icons.info_outline,
-                  'About this frame',
-                  [
-                    config.deviceName,
-                    if (info != null) info.board,
-                  ].where((s) => s.isNotEmpty).join(' \u2022 '),
-                  const AboutPage(),
-                ),
+              (
+                Icons.info_outline,
+                'About this frame',
+                [
+                  config.deviceName,
+                  info?.board ?? stored?.frame.board ?? '',
+                ].where((s) => s.isNotEmpty).join(' \u2022 '),
+                const AboutPage(),
+              ),
             ])
               SettingRow(
                 title,
                 summary,
                 icon: icon,
                 maxLines: 1,
-                onTap: () => openSettingsPage(context, page),
+                onTap: page == null
+                    ? null
+                    : () => openSettingsPage(context, page),
               ),
           ],
         ),
@@ -113,12 +116,12 @@ String _picture(DeviceConfig config) =>
     '${config.displayRotationDeg == 180 ? ', upside down' : ''}';
 
 String _network(DeviceProvider provider, DeviceConfig config) =>
-    provider.stored != null
-    ? 'Home Assistant'
-    : config.isHotspot
+    config.isHotspot
     ? 'Its own hotspot'
     : config.wifiSsid.isEmpty
-    ? 'No WiFi network'
+    ? provider.stored == null
+          ? 'No WiFi network'
+          : 'WiFi, password and Home Assistant'
     : config.wifiSsid;
 
 String _power(BatteryInfo? battery, DeviceConfig config) => [
@@ -139,8 +142,8 @@ String _storage(SystemInfo info) => info.keepsPictures && info.storageTotal > 0
     ? '${dataSize(info.storageTotal - info.storageUsed)} free'
     : storageName(info);
 
-String _firmware(SystemInfo? info, DeviceConfig config) => [
-  if (info != null && info.firmwareVersion.isNotEmpty) info.firmwareVersion,
+String _firmware(String version, DeviceConfig config) => [
+  if (version.isNotEmpty) version,
   if (config.autoUpdate case final on? when !config.isHotspot)
     on ? 'Updates automatically' : 'Updates when you say so',
 ].join(' \u2022 ');

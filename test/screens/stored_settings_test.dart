@@ -120,32 +120,77 @@ void main() {
         (server.bodies[i] as Map)['config'] as Map,
   ];
 
-  testWidgets('has them to change, without what only the frame can do', (
+  testWidgets('has them to change, and shows what only the frame can', (
     tester,
   ) async {
     await run(tester);
     await openSettings(tester);
     expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.textContaining('asleep or offline'), findsOneWidget);
-    for (final gone in ['Firmware', 'About this frame']) {
-      expect(find.text(gone), findsNothing, reason: gone);
-    }
-    for (final (page, here, gone) in [
-      ('Rotation', ['Rotation schedule', 'Time zone'], ['Sleep schedule']),
-      ('Picture', ['Orientation', 'Upside down'], <String>[]),
+    bool enabled(String title) => tester
+        .widget<ListTile>(
+          find.ancestor(of: find.text(title), matching: find.byType(ListTile)),
+        )
+        .enabled;
+    expect(enabled('Storage'), isFalse);
+    for (final (page, here, asleep, gone) in [
+      (
+        'Rotation',
+        ['Rotation schedule', 'Time zone'],
+        <String>[],
+        ['Sleep schedule'],
+      ),
+      ('Picture', ['Orientation', 'Upside down'], <String>[], <String>[]),
       (
         'Network',
         ['Home Assistant URL'],
-        ['WiFi network', 'IP address', 'Password protection'],
+        [
+          'WiFi network',
+          'IP address',
+          'DNS server',
+          'Time server (NTP)',
+          'Password protection',
+          'Tailscale',
+        ],
+        <String>[],
       ),
-      ('Power', ['Deep sleep'], ['Put the frame to sleep']),
-      ('AI pictures', ['OpenAI API key'], <String>[]),
+      (
+        'Power',
+        ['Deep sleep'],
+        <String>[],
+        ['Put the frame to sleep', 'Bluetooth wake', 'Bluetooth module'],
+      ),
+      ('AI pictures', ['OpenAI API key'], <String>[], <String>[]),
+      (
+        'Firmware',
+        <String>[],
+        ['Release channel', 'Look for updates'],
+        ['Check'],
+      ),
+      (
+        'About this frame',
+        ['Frame name'],
+        [
+          'Troubleshooting',
+          'Export settings',
+          'Import settings',
+          'Factory reset',
+        ],
+        <String>[],
+      ),
     ]) {
       await openSettingsPage(tester, page);
       expect(find.textContaining('asleep or offline'), findsOneWidget);
       for (final title in here) {
-        expect(find.text(title), findsOneWidget, reason: title);
+        expect(enabled(title), isTrue, reason: title);
       }
+      for (final title in asleep) {
+        expect(enabled(title), isFalse, reason: title);
+      }
+      expect(
+        find.textContaining('Those with a moon'),
+        asleep.isEmpty && page != 'Power' ? findsNothing : findsOneWidget,
+      );
       for (final title in gone) {
         expect(find.text(title), findsNothing, reason: title);
       }
@@ -405,14 +450,76 @@ void main() {
     );
   });
 
-  testWidgets('Bluetooth wake, which a server may not change, is left out', (
+  testWidgets('switches Bluetooth wake, and leaves the module to the frame', (
     tester,
   ) async {
-    server.frameConfig!['bt_wake_pins'] = [6];
+    server.frameConfig!.addAll({'bt_wake_enabled': true, 'bt_wake_gpio': 6});
     await run(tester);
     await openSettings(tester);
-    expect(provider.config?.bluetoothWake, isNotNull);
-    expect(find.text('Bluetooth wake'), findsNothing);
+    await toggle(tester, 'Bluetooth wake');
+    expect(saved().single['bt_wake_enabled'], false);
+    expect(saved().single, isNot(contains('bt_wake_gpio')));
+    final module = find.widgetWithText(ListTile, 'Bluetooth module');
+    expect(tester.widget<ListTile>(module).enabled, isFalse);
+  });
+
+  testWidgets('says what the server does not know of the frame', (
+    tester,
+  ) async {
+    // As after a save on its web page, which sends only what it has
+    server.frameConfig!.removeWhere(
+      (key, _) => [
+        'wifi_ssid',
+        'ntp_server',
+        'ip_mode',
+        'http_auth_enabled',
+      ].contains(key),
+    );
+    await run(tester);
+    await openSettings(tester);
+    await openSettingsPage(tester, 'Network');
+    // WiFi, address, DNS, time server and password
+    expect(find.text('Shown while the frame is awake'), findsNWidgets(5));
+    expect(find.text('Not set'), findsOneWidget); // Home Assistant's
+  });
+
+  testWidgets('shows which certificates the frame trusts', (tester) async {
+    const secure = 'https://nas.local/image';
+    server
+      ..frameUrls = [secure]
+      ..frameConfig!['ca_cert_servers'] = ['https://nas.local'];
+    (server.frameConfig!['rotate_schedules'] as List).single['url'] = secure;
+    await run(tester);
+    await openSettings(tester);
+    await openSettingsPage(tester, 'Rotation');
+    final row = find.widgetWithText(ListTile, 'nas.local');
+    expect(tester.widget<ListTile>(row).enabled, isFalse);
+    expect(find.textContaining('Those with a moon'), findsOneWidget);
+  });
+
+  testWidgets('has no Tailscale for a frame on its own hotspot', (
+    tester,
+  ) async {
+    server.frameConfig!['wifi_mode'] = 'hotspot';
+    await run(tester);
+    await openSettings(tester);
+    await openSettingsPage(tester, 'Network');
+    expect(find.text('WiFi: Hotspot'), findsOneWidget);
+    expect(find.text('Tailscale'), findsNothing);
+  });
+
+  testWidgets('renames the frame on the server too', (tester) async {
+    await run(tester);
+    await openSettings(tester);
+    await openSettingsPage(tester, 'About this frame');
+    await tester.tap(find.text('Frame name'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Den');
+    await tester.tap(find.text('Save'));
+    await wait(tester);
+    expect(saved().single['device_name'], 'Den');
+    final put = server.calls.indexOf('PUT /api/devices/4');
+    expect((server.bodies[put] as Map)['name'], 'Den');
   });
 
   group('its usual screen', () {

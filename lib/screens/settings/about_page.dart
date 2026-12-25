@@ -18,9 +18,13 @@ class AboutPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsPage(
     title: 'About this frame',
+    someNeedFrame: true,
     children: (context, provider, config) {
       final info = provider.systemInfo;
+      final kept = provider.stored?.frame;
+      final here = provider.stored == null;
       final red = Theme.of(context).colorScheme.error;
+      final asleep = here ? null : const Icon(Icons.bedtime_outlined);
       return [
         SettingsGroup(
           children: [
@@ -57,18 +61,26 @@ class AboutPage extends StatelessWidget {
                 ),
               _fact('Firmware', info.firmwareVersion),
               _fact('ID', info.deviceId),
+            ] else if (kept != null) ...[
+              if (kept.board.isNotEmpty) _fact('Model', kept.board),
+              if (kept.width > 0)
+                _fact('Display', '${kept.width}\u00D7${kept.height}'),
+              if (kept.firmware.isNotEmpty) _fact('Firmware', kept.firmware),
+              if (kept.frameId.isNotEmpty) _fact('ID', kept.frameId),
             ],
           ],
         ),
         if (info != null) const _Climate(),
-        if (TroubleshootingPage.has(provider))
+        if (!here || TroubleshootingPage.has(provider))
           SettingsGroup(
             children: [
               SettingRow(
                 'Troubleshooting',
                 info?.lastCrash == null ? 'Debug log' : 'The frame crashed',
-                onTap: () =>
-                    openSettingsPage(context, const TroubleshootingPage()),
+                onTap: here
+                    ? () =>
+                          openSettingsPage(context, const TroubleshootingPage())
+                    : null,
               ),
             ],
           ),
@@ -79,16 +91,25 @@ class AboutPage extends StatelessWidget {
               title: const Text('Export settings'),
               subtitle: const Text('Copy them, to keep or for another frame'),
               leading: const Icon(Icons.upload),
+              trailing: asleep,
+              enabled: here,
               onTap: () => exportSettings(context),
             ),
             ListTile(
               title: const Text('Import settings'),
               leading: const Icon(Icons.download),
+              trailing: asleep,
+              enabled: here,
               onTap: () => importSettings(context),
             ),
             ListTile(
-              title: Text('Factory reset', style: TextStyle(color: red)),
-              leading: Icon(Icons.restore, color: red),
+              title: Text(
+                'Factory reset',
+                style: here ? TextStyle(color: red) : null,
+              ),
+              leading: Icon(Icons.restore, color: here ? red : null),
+              trailing: asleep,
+              enabled: here,
               onTap: () => _factoryReset(context, provider),
             ),
           ],
