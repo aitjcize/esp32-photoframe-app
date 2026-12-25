@@ -1545,6 +1545,13 @@ class _OtaSectionState extends State<_OtaSection> {
   Timer? _poll;
   bool _pending = false;
 
+  /// Checked from here: a frame that then found nothing reports idle, as one
+  /// that never looked
+  bool _checked = false;
+
+  /// Versions the frame went back from and won't install by itself again
+  List<String> _rolledBack = const [];
+
   static const _active = {'checking', 'downloading', 'installing'};
   bool get _busy => _pending || _active.contains(_state);
 
@@ -1591,6 +1598,14 @@ class _OtaSectionState extends State<_OtaSection> {
         _progress = (data['progress_percent'] as num?)?.toInt() ?? 0;
         _notice = refusal;
         _errorMessage = data['error_message'] as String? ?? '';
+        _rolledBack = [
+          for (final key in const [
+            'rolled_back_version',
+            'other_rolled_back_version',
+          ])
+            if (data[key] case final String version when version.isNotEmpty)
+              version,
+        ];
       });
       if (_busy) {
         _poll = Timer(
@@ -1625,12 +1640,14 @@ class _OtaSectionState extends State<_OtaSection> {
     setState(() {
       _pending = true;
       _notice = null;
+      _checked = false;
       _state = action == 'check' ? 'checking' : 'idle';
       _errorMessage = '';
       _latestVersion = '';
     });
     try {
       await send();
+      _checked = action == 'check';
       if (mounted) await _loadStatus();
     } catch (e) {
       if (!mounted) return;
@@ -1740,7 +1757,8 @@ class _OtaSectionState extends State<_OtaSection> {
       case 'error':
         return _errorMessage.isNotEmpty ? _errorMessage : 'Update failed';
       case 'up_to_date':
-        return 'You\'re running the latest version.';
+      case 'idle' when _checked:
+        return 'The frame has the latest version.';
       default:
         return '';
     }
@@ -1833,6 +1851,16 @@ class _OtaSectionState extends State<_OtaSection> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
+            ),
+          ),
+        for (final version in _rolledBack)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text(
+              "Firmware $version didn't start properly, so the frame went "
+              "back to the one before. It won't install it by itself again, "
+              'but you can.',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
         if (_notice case final notice?)

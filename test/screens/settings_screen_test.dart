@@ -1339,10 +1339,28 @@ void main() {
       await open(tester);
       await tester.scrollUntilVisible(find.text('Check'), 300);
       expect(find.text('v2.21.0'), findsOneWidget);
+      // It says idle before, too
+      expect(find.text('The frame has the latest version.'), findsNothing);
       await tester.tap(find.text('Check'));
       await poll(tester, 3);
       expect(frame.requestsTo('POST', '/api/ota/check'), hasLength(1));
-      expect(find.text("You're running the latest version."), findsOneWidget);
+      expect(find.text('The frame has the latest version.'), findsOneWidget);
+    });
+
+    testWidgets('names the versions that the frame went back from', (
+      tester,
+    ) async {
+      frame.otaStatus = [
+        {
+          'state': 'idle',
+          'current_version': 'v2.21.0',
+          'rolled_back_version': 'v2.22.0',
+          'other_rolled_back_version': 'dev-abcdef0',
+        },
+      ];
+      await open(tester);
+      expect(find.textContaining("v2.22.0 didn't start"), findsOne);
+      expect(find.textContaining("dev-abcdef0 didn't start"), findsOne);
     });
 
     testWidgets('an available update installs after confirmation', (

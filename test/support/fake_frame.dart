@@ -175,7 +175,11 @@ class FakeFrame {
   /// Becomes [otaStatus] when the app asks the frame to check for updates.
   List<Map<String, dynamic>> otaAfterCheck = [
     {'state': 'checking', 'current_version': 'v2.21.0', 'latest_version': '-'},
-    {'state': 'up_to_date', 'current_version': 'v2.21.0'},
+    {
+      'state': 'idle',
+      'current_version': 'v2.21.0',
+      'latest_version': 'v2.21.0',
+    },
   ];
 
   /// Becomes [otaStatus] when the app starts an update.
