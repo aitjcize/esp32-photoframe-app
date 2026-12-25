@@ -102,7 +102,8 @@ void main() {
     expect(summary('Network'), 'Its own hotspot');
     expect(summary('Power'), 'Always on');
     expect(summary('AI pictures'), 'OpenAI and Google Gemini');
-    expect(summary('Firmware'), 'v2.21.0 \u2022 Updates when you say so');
+    // Which finds none from there
+    expect(summary('Firmware'), 'v2.21.0');
   });
 
   testWidgets('shows what the frame reports', (tester) async {
@@ -462,6 +463,32 @@ void main() {
       expect(find.textContaining("The frame didn't answer"), findsNothing);
     });
 
+    testWidgets('a hotspot frame is not offered what needs a network', (
+      tester,
+    ) async {
+      frame.systemInfo['tailscale_supported'] = true;
+      frame.config.addAll({
+        'wifi_mode': 'hotspot',
+        'ip_mode': 'dhcp',
+        'auto_update': true,
+      });
+      await open(tester, 'Network');
+      expect(find.text('Password protection'), findsOne);
+      for (final gone in [
+        'IP address',
+        'DNS server',
+        'Time server (NTP)',
+        'Tailscale',
+        'Home Assistant URL',
+      ]) {
+        expect(find.text(gone), findsNothing, reason: gone);
+      }
+      await openSettingsPage(tester, 'Firmware');
+      expect(find.text('v2.21.0'), findsOne);
+      expect(find.text('Check'), findsNothing);
+      expect(find.text('Update automatically'), findsNothing);
+    });
+
     testWidgets('a hotspot frame joins a network: the saved one by default, '
         'with its saved password', (tester) async {
       await connectWithWake(tester, 'hotspot');
@@ -583,6 +610,34 @@ void main() {
     expect(frame.patches.last, {'deep_sleep_enabled': false});
     await tapTile(tester, 'Update automatically');
     expect(frame.patches.last, {'auto_update': true});
+  });
+
+  testWidgets('the low battery badge and when it shows', (tester) async {
+    await open(tester, 'Power');
+    expect(find.text('Low battery badge'), findsNothing); // older firmware
+    await tester.pumpWidget(const SizedBox());
+
+    frame.config.addAll({
+      'low_battery_indicator': true,
+      'low_battery_threshold': 10,
+    });
+    await open(tester);
+    await tapTile(tester, 'Shown at');
+    await tester.tap(find.text('25% or less'));
+    await tester.pumpAndSettle();
+    expect(frame.patches.last, {'low_battery_threshold': 25});
+    expect(find.text('25% or less'), findsOne);
+    await tapTile(tester, 'Low battery badge');
+    expect(frame.patches.last, {'low_battery_indicator': false});
+    expect(find.text('Shown at'), findsNothing);
+  });
+
+  testWidgets('a frame kept awake is warned about', (tester) async {
+    await open(tester);
+    await tapTile(tester, 'Deep sleep');
+    expect(find.textContaining('empties a battery'), findsOne);
+    await tapTile(tester, 'Deep sleep');
+    expect(find.textContaining('empties a battery'), findsNothing);
   });
 
   testWidgets('firmware without auto update hides it', (tester) async {

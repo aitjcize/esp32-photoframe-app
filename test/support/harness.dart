@@ -211,6 +211,8 @@ String settingsPageOf(String title) => const {
   'Tailscale': 'Network',
   'Home Assistant URL': 'Network',
   'Deep sleep': 'Power',
+  'Low battery badge': 'Power',
+  'Shown at': 'Power',
   'Bluetooth wake': 'Power',
   'Put the frame to sleep': 'Power',
   'Check': 'Firmware',

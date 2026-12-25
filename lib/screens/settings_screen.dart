@@ -128,6 +128,6 @@ String _ai(DeviceConfig config) => switch ([
 
 String _firmware(SystemInfo? info, DeviceConfig config) => [
   if (info != null && info.firmwareVersion.isNotEmpty) info.firmwareVersion,
-  if (config.autoUpdate case final on?)
+  if (config.autoUpdate case final on? when !config.isHotspot)
     on ? 'Updates automatically' : 'Updates when you say so',
 ].join(' \u2022 ');

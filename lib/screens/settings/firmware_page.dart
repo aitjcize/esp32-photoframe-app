@@ -15,23 +15,36 @@ class FirmwarePage extends StatelessWidget {
   Widget build(BuildContext context) => SettingsPage(
     title: 'Firmware',
     children: (context, provider, config) => [
-      SettingsGroup(
-        children: [
-          if (provider.verifiedApiClient case final api?)
-            _OtaSection(key: ObjectKey(api), api: api),
-          // Only firmware that has the setting reports it.
-          if (config.autoUpdate case final on?)
-            SwitchListTile(
-              title: const Text('Update automatically'),
+      if (config.isHotspot)
+        SettingsGroup(
+          children: [
+            ListTile(
+              title: Text(provider.systemInfo?.firmwareVersion ?? 'Firmware'),
               subtitle: const Text(
-                'The frame looks for new firmware once a day and installs it',
+                'The frame is on its own hotspot, where it finds no updates. '
+                'Put it on a WiFi network to look for them.',
               ),
-              value: on,
-              onChanged: (v) =>
-                  saveSettings(context, provider, {'auto_update': v}),
             ),
-        ],
-      ),
+          ],
+        )
+      else
+        SettingsGroup(
+          children: [
+            if (provider.verifiedApiClient case final api?)
+              _OtaSection(key: ObjectKey(api), api: api),
+            // Only firmware that has the setting reports it.
+            if (config.autoUpdate case final on?)
+              SwitchListTile(
+                title: const Text('Update automatically'),
+                subtitle: const Text(
+                  'The frame looks for new firmware once a day and installs it',
+                ),
+                value: on,
+                onChanged: (v) =>
+                    saveSettings(context, provider, {'auto_update': v}),
+              ),
+          ],
+        ),
     ],
   );
 }

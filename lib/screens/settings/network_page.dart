@@ -44,7 +44,7 @@ class NetworkPage extends StatelessWidget {
                   ),
               ],
               // Only firmware that has the settings reports them (#43)
-              if (config.supportsStaticIp) ...[
+              if (config.supportsStaticIp && !config.isHotspot) ...[
                 SettingRow(
                   'IP address',
                   config.ipMode == 'static' ? config.staticIp : 'Automatic',
@@ -66,17 +66,18 @@ class NetworkPage extends StatelessWidget {
                   ),
                 ),
               ],
-              SettingRow(
-                'Time server (NTP)',
-                config.ntpServer.isEmpty ? 'Not set' : config.ntpServer,
-                onTap: () => editText(
-                  context,
-                  provider,
+              if (!config.isHotspot)
+                SettingRow(
                   'Time server (NTP)',
-                  config.ntpServer,
-                  'ntp_server',
+                  config.ntpServer.isEmpty ? 'Not set' : config.ntpServer,
+                  onTap: () => editText(
+                    context,
+                    provider,
+                    'Time server (NTP)',
+                    config.ntpServer,
+                    'ntp_server',
+                  ),
                 ),
-              ),
             ],
           ),
         SettingsGroup(
@@ -90,23 +91,26 @@ class NetworkPage extends StatelessWidget {
                     '${provider.hasPassword ? 'password saved in this app' : 'no password saved in this app'}',
                 onTap: () => passwordProtection(context, provider, on),
               ),
-            if (provider.systemInfo?.tailscaleSupported == true)
+            // From its own hotspot the frame reaches neither
+            if (provider.systemInfo?.tailscaleSupported == true &&
+                !config.isHotspot)
               SettingRow(
                 'Tailscale',
                 'Reach the frame from anywhere (experimental)',
                 onTap: () => openSettingsPage(context, const TailscaleScreen()),
               ),
-            SettingRow(
-              'Home Assistant URL',
-              config.haUrl.isEmpty ? 'Not set' : config.haUrl,
-              onTap: () => editText(
-                context,
-                provider,
+            if (!config.isHotspot)
+              SettingRow(
                 'Home Assistant URL',
-                config.haUrl,
-                'ha_url',
+                config.haUrl.isEmpty ? 'Not set' : config.haUrl,
+                onTap: () => editText(
+                  context,
+                  provider,
+                  'Home Assistant URL',
+                  config.haUrl,
+                  'ha_url',
+                ),
               ),
-            ),
           ],
         ),
       ];
