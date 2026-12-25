@@ -329,8 +329,8 @@ class _ProcessingPageState extends State<ProcessingPage> {
     const SizedBox(height: 8),
     SegmentedButton<ScaleMode>(
       segments: const [
-        ButtonSegment(value: ScaleMode.cover, label: Text('Fill the frame')),
-        ButtonSegment(value: ScaleMode.fit, label: Text('Show all of it')),
+        ButtonSegment(value: ScaleMode.cover, label: Text('Cover')),
+        ButtonSegment(value: ScaleMode.fit, label: Text('Fit')),
       ],
       selected: {_settings.scaleMode},
       onSelectionChanged: (v) =>
