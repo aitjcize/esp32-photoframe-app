@@ -104,8 +104,8 @@ void main() {
   testWidgets('offers the layouts for the way the frame hangs', (tester) async {
     frame()['show_date'] = true;
     await open(tester);
-    expect(find.text('Strip below'), findsNothing);
-    await tap(tester, 'Panel beside');
+    expect(find.text('Info strip'), findsNothing);
+    await tap(tester, 'Side panel');
     expect(frame()['layout'], PictureStyle.sidePanel);
     expect(shown(tester).layout, PictureStyle.sidePanel);
   });
@@ -113,8 +113,8 @@ void main() {
   testWidgets('and those of an upright one', (tester) async {
     frame().addAll({'show_date': true, 'orientation': 'portrait'});
     await open(tester);
-    expect(find.text('Panel beside'), findsNothing);
-    await tap(tester, 'Strip below');
+    expect(find.text('Side panel'), findsNothing);
+    await tap(tester, 'Info strip');
     expect(frame()['layout'], PictureStyle.infoStrip);
   });
 

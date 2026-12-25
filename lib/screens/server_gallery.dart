@@ -826,7 +826,7 @@ class ServerGalleryState extends State<ServerGallery> {
     final choices = _choices(_sources!), who = _who.toLowerCase();
     final shown = _current?.key;
     final source = await _choose<String>(
-      'Photos from',
+      'Source',
       (context) => [
         // Its own source is given up for that
         if (_frame case final frame?
@@ -1672,7 +1672,7 @@ class ServerGalleryState extends State<ServerGallery> {
 
   static String _from(ServerSources sources, FrameSchedule schedule) =>
       switch (schedule.from) {
-        PicturesFrom.storage => 'Storage',
+        PicturesFrom.storage => 'Frame storage',
         PicturesFrom.url => 'Web address',
         PicturesFrom.server =>
           schedule.key.isEmpty ? 'Nothing yet' : sources.nameOf(schedule.key),

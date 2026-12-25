@@ -9,7 +9,7 @@ class AiPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SettingsPage(
-    title: 'AI pictures',
+    title: 'AI generation',
     children: (context, provider, config) => [
       SettingsGroup(
         children: [

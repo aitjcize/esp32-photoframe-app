@@ -79,7 +79,7 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
                   const SizedBox(height: 16),
                   const Text(
                     'This needs an OpenAI or Google Gemini API key. Add one in the '
-                    "frame's settings, under AI image generation.",
+                    "frame's settings, under AI generation.",
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 16),

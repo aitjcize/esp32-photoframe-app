@@ -141,7 +141,7 @@ void main() {
     expect(enabled('Storage'), isFalse);
     for (final (page, here, asleep, gone) in [
       (
-        'Rotation',
+        'Auto rotate',
         ['Rotation schedule', 'Time zone'],
         <String>[],
         ['Sleep schedule'],
@@ -154,7 +154,7 @@ void main() {
           'WiFi network',
           'IP address',
           'DNS server',
-          'Time server (NTP)',
+          'NTP server',
           'Password protection',
           'Tailscale',
         ],
@@ -166,7 +166,7 @@ void main() {
         <String>[],
         ['Put the frame to sleep', 'Bluetooth wake', 'Bluetooth module'],
       ),
-      ('AI pictures', ['OpenAI API key'], <String>[], <String>[]),
+      ('AI generation', ['OpenAI API key'], <String>[], <String>[]),
       (
         'Firmware',
         <String>[],
@@ -340,7 +340,7 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 0.6;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await openSettings(tester);
-    await openSettingsPage(tester, 'Rotation');
+    await openSettingsPage(tester, 'Auto rotate');
     await tester.tap(find.text('Rotation schedule'));
     await wait(tester);
     await tester.tap(find.text('Schedule 1'));
@@ -373,7 +373,7 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 0.6;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await openSettings(tester);
-    await openSettingsPage(tester, 'Rotation');
+    await openSettingsPage(tester, 'Auto rotate');
     expect(find.text('Sleep schedule'), findsWidgets);
     await tester.tap(find.text('Rotation schedule'));
     await wait(tester);
@@ -400,7 +400,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await openSettings(tester);
     expect(provider.stored, isNotNull);
-    await openSettingsPage(tester, 'Rotation');
+    await openSettingsPage(tester, 'Auto rotate');
     await tester.tap(find.text('Rotation schedule'));
     await wait(tester);
     await tester.tap(find.text('Schedule 1'));
@@ -442,7 +442,7 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 0.6;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await openSettings(tester);
-    await openSettingsPage(tester, 'Rotation');
+    await openSettingsPage(tester, 'Auto rotate');
     await tester.tap(find.text('Rotation schedule'));
     await wait(tester);
     await tester.tap(find.text('Schedule 1'));
@@ -520,7 +520,7 @@ void main() {
     (server.frameConfig!['rotate_schedules'] as List).single['url'] = secure;
     await run(tester);
     await openSettings(tester);
-    await openSettingsPage(tester, 'Rotation');
+    await openSettingsPage(tester, 'Auto rotate');
     final row = find.widgetWithText(ListTile, 'nas.local');
     expect(tester.widget<ListTile>(row).enabled, isFalse);
     expect(find.textContaining('Those with a moon'), findsOneWidget);

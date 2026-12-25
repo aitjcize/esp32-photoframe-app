@@ -116,7 +116,7 @@ class _PictureFormState extends State<PictureForm> {
         maxLines: 6,
         textCapitalization: TextCapitalization.sentences,
         decoration: const InputDecoration(
-          labelText: 'What should it show?',
+          labelText: 'Prompt',
           hintText: 'A lighthouse at dusk, painted in oil',
           border: OutlineInputBorder(),
           alignLabelWithHint: true,

@@ -322,10 +322,7 @@ class _ProcessingPageState extends State<ProcessingPage> {
   }
 
   List<Widget> _layout() => [
-    Text(
-      'Photos of another shape',
-      style: Theme.of(context).textTheme.titleSmall,
-    ),
+    Text('Scale mode', style: Theme.of(context).textTheme.titleSmall),
     const SizedBox(height: 8),
     SegmentedButton<ScaleMode>(
       segments: const [
@@ -338,7 +335,7 @@ class _ProcessingPageState extends State<ProcessingPage> {
     ),
     if (_settings.scaleMode == ScaleMode.fit) ...[
       const SizedBox(height: 16),
-      Text('Around it', style: Theme.of(context).textTheme.titleSmall),
+      Text('Background', style: Theme.of(context).textTheme.titleSmall),
       const SizedBox(height: 8),
       SegmentedButton<String>(
         segments: const [

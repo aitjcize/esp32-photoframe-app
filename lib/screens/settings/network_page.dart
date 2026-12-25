@@ -82,13 +82,13 @@ class NetworkPage extends StatelessWidget {
             ],
             if (!config.isHotspot)
               SettingRow(
-                'Time server (NTP)',
+                'NTP server',
                 config.ntpServer.isEmpty ? unset : config.ntpServer,
                 onTap: here
                     ? () => editText(
                         context,
                         provider,
-                        'Time server (NTP)',
+                        'NTP server',
                         config.ntpServer,
                         'ntp_server',
                       )

@@ -294,11 +294,11 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
   Widget _settings(ServerFrame frame) {
     final theme = Theme.of(context), style = _style;
     final layouts = {
-      PictureStyle.overlay: 'On the photo',
+      PictureStyle.overlay: 'Overlay',
       if (frame.portrait || style.layout == PictureStyle.infoStrip)
-        PictureStyle.infoStrip: 'Strip below',
+        PictureStyle.infoStrip: 'Info strip',
       if (!frame.portrait || style.layout == PictureStyle.sidePanel)
-        PictureStyle.sidePanel: 'Panel beside',
+        PictureStyle.sidePanel: 'Side panel',
     };
     final now = DateTime.now();
     return Column(

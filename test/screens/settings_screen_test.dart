@@ -53,7 +53,12 @@ void main() {
   /// Taps the setting [title], on its page.
   Future<void> tapTile(WidgetTester tester, String title) async {
     await openSettingsPage(tester, settingsPageOf(title));
-    await scrollToAndTap(tester, find.text(title));
+    // Not the page title, which can have the same words
+    final inPage = find.byType(ListView);
+    await scrollToAndTap(
+      tester,
+      find.descendant(of: inPage, matching: find.text(title)),
+    );
   }
 
   testWidgets('waits for the config with a spinner', (tester) async {
@@ -76,11 +81,11 @@ void main() {
                     .subtitle)!
                 as Text)
             .data!;
-    expect(summary('Rotation'), 'Rotate every 12 hours, every day');
+    expect(summary('Auto rotate'), 'Rotate every 12 hours, every day');
     expect(summary('Picture'), 'Landscape');
     expect(summary('Network'), 'HomeNet');
     expect(summary('Power'), 'Battery 80% \u2022 Sleeps between pictures');
-    expect(summary('AI pictures'), 'No API key');
+    expect(summary('AI generation'), 'No API key');
     expect(summary('Firmware'), 'v2.21.0 \u2022 Updates automatically');
     expect(summary('About this frame'), 'Study \u2022 reTerminal E1002');
 
@@ -97,17 +102,17 @@ void main() {
     });
     frame.battery = null;
     await open(tester);
-    expect(summary('Rotation'), 'Off');
+    expect(summary('Auto rotate'), 'Off');
     expect(summary('Picture'), 'Portrait, upside down');
     expect(summary('Network'), 'Its own hotspot');
     expect(summary('Power'), 'Always on');
-    expect(summary('AI pictures'), 'OpenAI and Google Gemini');
+    expect(summary('AI generation'), 'OpenAI and Google Gemini');
     // Which finds none from there
     expect(summary('Firmware'), 'v2.21.0');
   });
 
   testWidgets('shows what the frame reports', (tester) async {
-    await open(tester, 'Rotation');
+    await open(tester, 'Auto rotate');
     expect(find.text('UTC'), findsOneWidget);
     expect(find.text('Rotate every 12 hours, every day'), findsOneWidget);
     await openSettingsPage(tester, 'Power');
@@ -478,7 +483,7 @@ void main() {
       for (final gone in [
         'IP address',
         'DNS server',
-        'Time server (NTP)',
+        'NTP server',
         'Tailscale',
         'Home Assistant URL',
       ]) {
@@ -608,16 +613,11 @@ void main() {
     expect(frame.patches.last, {'display_rotation_deg': 0});
 
     await tapTile(tester, 'Order');
-    await tester.tap(find.text('Shuffled'));
+    await tester.tap(find.text('Random'));
     await tester.pumpAndSettle();
     expect(frame.patches.last, {'sd_rotation_mode': 'random'});
   });
 
-  testWidgets('the time zone of a city is saved', (tester) async {
-    await open(tester);
-    await tapTile(tester, 'Time zone');
-    await tester.enterText(find.byType(TextField), 'Taipei');
-    await tester.pumpAndSettle();
   testWidgets('upside down is from how the board is meant to hang', (
     tester,
   ) async {
@@ -632,6 +632,11 @@ void main() {
     expect(frame.patches.last, {'display_rotation_deg': 180});
   });
 
+  testWidgets('the time zone of a city is saved', (tester) async {
+    await open(tester);
+    await tapTile(tester, 'Time zone');
+    await tester.enterText(find.byType(TextField), 'Taipei');
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Taipei').last);
     await tester.pumpAndSettle();
     expect(frame.patches.single, {'timezone': 'CST-8'});
@@ -698,7 +703,7 @@ void main() {
       frame.config['ip_mode'] = 'dhcp';
       await open(tester, 'Network');
       await tapTile(tester, 'IP address');
-      await tester.tap(find.text('Fixed'));
+      await tester.tap(find.text('Static'));
       await tester.pumpAndSettle();
       Finder field(String label) => find.widgetWithText(TextFormField, label);
       await tester.enterText(field('Address'), '192.168.1.500');
@@ -729,7 +734,7 @@ void main() {
       });
       await open(tester, 'Network');
       await tapTile(tester, 'IP address');
-      await tester.tap(find.text('Automatic'));
+      await tester.tap(find.text('Automatic (DHCP)'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
@@ -749,7 +754,7 @@ void main() {
     });
 
     testWidgets('shows the URL settings with secrets masked', (tester) async {
-      await open(tester, 'Rotation');
+      await open(tester, 'Auto rotate');
       expect(find.text('URL'), findsOneWidget);
       expect(find.text('https://example.com/img.jpg'), findsOneWidget);
       expect(find.text('•' * 8), findsWidgets);
@@ -759,7 +764,7 @@ void main() {
     });
 
     testWidgets('the custom header is saved as key and value', (tester) async {
-      await open(tester, 'Rotation');
+      await open(tester, 'Auto rotate');
       await tapTile(tester, 'Custom header');
       await tester.enterText(
         find.widgetWithText(TextField, 'Header name'),
@@ -778,10 +783,13 @@ void main() {
     });
 
     testWidgets('saving downloaded images toggles', (tester) async {
-      await open(tester, 'Rotation');
+      await open(tester, 'Auto rotate');
       await scrollToAndTap(
         tester,
-        find.widgetWithText(SwitchListTile, 'Save downloaded images'),
+        find.widgetWithText(
+          SwitchListTile,
+          'Save downloaded images to Downloads album',
+        ),
       );
       expect(frame.patches.last, {'save_downloaded_images': true});
     });
@@ -798,14 +806,14 @@ void main() {
     });
 
     testWidgets('pre-cron firmware shows quiet hours', (tester) async {
-      await open(tester, 'Rotation');
+      await open(tester, 'Auto rotate');
       expect(find.text('22:30 – 07:00'), findsOneWidget);
       expect(find.text('22:30'), findsOneWidget);
       expect(find.text('07:00'), findsOneWidget);
     });
 
     testWidgets('picking a time sends minutes from midnight', (tester) async {
-      await open(tester, 'Rotation');
+      await open(tester, 'Auto rotate');
       await tapTile(tester, 'Sleep until');
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
@@ -815,7 +823,7 @@ void main() {
     testWidgets('the schedule editor offers only an interval and sends '
         'rotate_interval too', (tester) async {
       shrinkText(tester);
-      await open(tester, 'Rotation');
+      await open(tester, 'Auto rotate');
       await tapTile(tester, 'Rotation schedule');
       final screen = tester.widget<RotationScheduleScreen>(
         find.byType(RotationScheduleScreen),
@@ -831,7 +839,7 @@ void main() {
     });
 
     testWidgets('turning quiet hours off hides the times', (tester) async {
-      await open(tester, 'Rotation');
+      await open(tester, 'Auto rotate');
       await scrollToAndTap(
         tester,
         find.widgetWithText(SwitchListTile, 'Sleep schedule'),
@@ -864,8 +872,8 @@ void main() {
     testWidgets('no device-wide source; each schedule shows its own', (
       tester,
     ) async {
-      await open(tester, 'Rotation');
-      expect(find.textContaining('Storage, shuffled'), findsOneWidget);
+      await open(tester, 'Auto rotate');
+      expect(find.textContaining('Frame storage, random'), findsOneWidget);
       expect(find.textContaining('URL: ha.local'), findsOneWidget);
       expect(find.text('Order'), findsNothing);
       expect(find.text('Image URL'), findsNothing);
@@ -874,7 +882,7 @@ void main() {
 
     testWidgets('the editor saves rotate_schedules alone', (tester) async {
       shrinkText(tester);
-      await open(tester, 'Rotation');
+      await open(tester, 'Auto rotate');
       await tapTile(tester, 'Rotation schedule');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
@@ -887,7 +895,7 @@ void main() {
 
     testWidgets('export leaves out the schedules\' secrets', (tester) async {
       final clipboard = <String>[];
-      await open(tester, 'Rotation');
+      await open(tester, 'Auto rotate');
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
         (call) async {

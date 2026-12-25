@@ -44,7 +44,7 @@ class ServerSettingsScreen extends StatefulWidget {
 
   /// The keys for the services that make pictures
   const ServerSettingsScreen.ai({super.key})
-    : title = 'AI pictures',
+    : title = 'AI generation',
       text =
           'With an API key of OpenAI or Google Gemini, your server makes '
           'pictures for your frames and for Create. One is enough.',

@@ -354,7 +354,7 @@ void main() {
       for (final chip in chips) {
         expect(
           chip,
-          endsWith(chip.contains('08:00') ? 'pics.example' : 'Storage'),
+          endsWith(chip.contains('08:00') ? 'pics.example' : 'Frame storage'),
         );
       }
     });
@@ -379,10 +379,13 @@ void main() {
         url('00000001', '0 8 *', 'https://pics.example/a'),
       ], hasStorage: false);
       await openAll(tester);
-      expect(find.text('Save downloaded images'), findsNothing);
+      expect(
+        find.text('Save downloaded images to Downloads album'),
+        findsNothing,
+      );
       await tester.tap(find.text('URL'));
       await tester.pumpAndSettle();
-      expect(find.text('Storage'), findsNothing);
+      expect(find.text('Frame storage'), findsNothing);
     });
 
     testWidgets('one that lost its storage says why it cannot save', (
@@ -407,7 +410,7 @@ void main() {
       await openAll(tester);
       expect(find.text('Image URL'), findsOneWidget);
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'Access Token (optional)'),
+        find.widgetWithText(TextFormField, 'Access token (optional)'),
         'tok',
       );
       await tester.pumpAndSettle();
@@ -433,7 +436,7 @@ void main() {
       ]);
       expect(find.text('Image URL'), findsNothing);
       expect(
-        find.text('Rotate at 7:00 AM, every day \u2022 Storage, shuffled'),
+        find.text('Rotate at 7:00 AM, every day \u2022 Frame storage, random'),
         findsOneWidget,
       );
       expect(find.textContaining('URL: ha.local'), findsOneWidget);

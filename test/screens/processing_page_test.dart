@@ -142,7 +142,7 @@ void main() {
 
   testWidgets('a photo of another shape can be shown whole', (tester) async {
     await open(tester, await connectedProvider(frame));
-    expect(find.text('Around it'), findsNothing);
+    expect(find.text('Background'), findsNothing);
     await tap(tester, find.text('Fit'));
     await tap(tester, find.text('Black'));
     await tap(tester, save);

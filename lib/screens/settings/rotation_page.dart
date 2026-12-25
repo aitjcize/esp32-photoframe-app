@@ -18,7 +18,7 @@ class RotationPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SettingsPage(
-    title: 'Rotation',
+    title: 'Auto rotate',
     someNeedFrame: showsCertificates(context.watch<DeviceProvider>().config),
     children: (context, provider, config) => [
       SettingsGroup(
@@ -73,22 +73,23 @@ List<Widget> _source(
     children: [
       SettingRow(
         'Source',
-        config.rotationMode == 'url' ? 'URL' : 'Storage',
+        config.rotationMode == 'url' ? 'URL' : 'Frame storage',
         onTap: () => pickSetting(context, provider, 'Source', 'rotation_mode', {
-          if (provider.systemInfo?.keepsPictures ?? true) 'storage': 'Storage',
+          if (provider.systemInfo?.keepsPictures ?? true)
+            'storage': 'Frame storage',
           'url': 'URL',
         }),
       ),
       if (config.rotationMode == 'storage')
         SettingRow(
           'Order',
-          config.sdRotationMode == 'random' ? 'Shuffled' : 'In order',
+          config.sdRotationMode == 'random' ? 'Random' : 'In order',
           onTap: () => pickSetting(
             context,
             provider,
             'Order',
             'sd_rotation_mode',
-            {'sequential': 'In order', 'random': 'Shuffled'},
+            {'sequential': 'In order', 'random': 'Random'},
           ),
         ),
       if (config.rotationMode == 'url') ...[
@@ -106,7 +107,7 @@ List<Widget> _source(
         ),
         if (provider.systemInfo?.keepsPictures ?? true)
           SwitchListTile(
-            title: const Text('Save downloaded images'),
+            title: const Text('Save downloaded images to Downloads album'),
             value: config.saveDownloadedImages,
             onChanged: (v) =>
                 saveSettings(context, provider, {'save_downloaded_images': v}),
@@ -139,7 +140,6 @@ Widget _quietHours(
   DeviceProvider provider,
   DeviceConfig config,
 ) => SettingsGroup(
-  title: 'Quiet hours',
   children: [
     SwitchListTile(
       title: const Text('Sleep schedule'),

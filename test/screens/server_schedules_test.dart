@@ -89,7 +89,7 @@ void main() {
       size: const Size(420, 4000),
     );
     await tester.pumpAndSettle();
-    await openSettingsPage(tester, 'Rotation');
+    await openSettingsPage(tester, 'Auto rotate');
     if (settle) {
       await scrollToAndTap(tester, find.text('Rotation schedule'));
     } else {
@@ -180,7 +180,7 @@ void main() {
     ]);
   });
 
-  testWidgets('AI Generation asks what to make, and tells the server', (
+  testWidgets('AI generation asks what to make, and tells the server', (
     tester,
   ) async {
     server
@@ -189,13 +189,10 @@ void main() {
     await open(tester);
     await tap(tester, find.text('Schedule 1'));
     await pick(tester, 'Source', 'Server');
-    await pick(tester, 'Photos from', 'AI Generation');
+    await pick(tester, 'Source on your server', 'AI generation');
     await tap(tester, find.text('Save'));
     expect(frame.patches, isEmpty, reason: 'nothing to make yet');
-    await tester.enterText(
-      find.widgetWithText(TextField, 'What should the pictures show?'),
-      'a fox ',
-    );
+    await tester.enterText(find.widgetWithText(TextField, 'Prompt'), 'a fox ');
     await tester.pumpAndSettle();
     await tap(tester, find.text('Save'));
     expect(sent()[0], containsPair('url', _serverUrl));
@@ -213,15 +210,12 @@ void main() {
     });
   });
 
-  testWidgets('AI Generation needs a server with a key', (tester) async {
+  testWidgets('AI generation needs a server with a key', (tester) async {
     await open(tester);
     await tap(tester, find.text('Schedule 1'));
     await pick(tester, 'Source', 'Server');
-    await pick(tester, 'Photos from', 'AI Generation');
-    await tester.enterText(
-      find.widgetWithText(TextField, 'What should the pictures show?'),
-      'a fox',
-    );
+    await pick(tester, 'Source on your server', 'AI generation');
+    await tester.enterText(find.widgetWithText(TextField, 'Prompt'), 'a fox');
     await tester.pumpAndSettle();
     await tap(tester, find.text('Save'));
     // Neither gets half of it
@@ -252,7 +246,7 @@ void main() {
     await tap(tester, find.text('Schedule 2'));
     await tap(tester, find.text('Schedule 1'));
     await pick(tester, 'Source', 'Server');
-    await pick(tester, 'Photos from', 'AI Generation');
+    await pick(tester, 'Source on your server', 'AI generation');
     // As the frame was set before schedules had their own
     expect(find.text('a boat'), findsOneWidget);
     await tap(tester, find.text('Save'));
@@ -280,7 +274,7 @@ void main() {
     await tap(tester, find.text('Schedule 2'));
     await tap(tester, find.text('Schedule 1'));
     await pick(tester, 'Source', 'Server');
-    await pick(tester, 'Photos from', 'Web addresses');
+    await pick(tester, 'Source on your server', 'Web addresses');
     // What the frame is set to
     expect(find.text('http://cam/a.jpg'), findsOneWidget);
     final field = find.widgetWithText(TextField, 'Addresses');
@@ -306,7 +300,7 @@ void main() {
     await open(tester);
     await tap(tester, find.text('Schedule 1'));
     await pick(tester, 'Source', 'Server');
-    await pick(tester, 'Photos from', 'Web addresses');
+    await pick(tester, 'Source on your server', 'Web addresses');
     expect(find.textContaining('update your PhotoFrame'), findsOneWidget);
     await tap(tester, find.text('Save'));
     expect(
@@ -332,10 +326,7 @@ void main() {
       });
     await open(tester);
     await tap(tester, find.text('Schedule 2'));
-    await tester.enterText(
-      find.widgetWithText(TextField, 'What should the pictures show?'),
-      'a fox',
-    );
+    await tester.enterText(find.widgetWithText(TextField, 'Prompt'), 'a fox');
     await tester.pumpAndSettle();
     await tap(tester, find.text('Save'));
     expect(writes().last, 'PUT /api/devices/4');
@@ -385,7 +376,7 @@ void main() {
   ) async {
     await open(tester);
     await tap(tester, find.text('Schedule 2'));
-    await pick(tester, 'Photos from', 'Gallery');
+    await pick(tester, 'Source on your server', 'Gallery');
     final all = tester.widget<FilterChip>(
       find.widgetWithText(FilterChip, 'All photos'),
     );

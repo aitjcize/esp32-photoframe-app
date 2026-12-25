@@ -277,12 +277,12 @@ void appFlows({required bool onDevice}) {
     await pumpUntil(tester, find.widgetWithText(ListTile, 'Hallway'));
 
     await letAnimate(tester); // the name dialog closing
-    await tapThen(tester, find.byType(BackButton), find.text('Rotation'));
+    await tapThen(tester, find.byType(BackButton), find.text('Auto rotate'));
     await letAnimate(tester);
-    await tester.ensureVisible(find.text('Rotation'));
+    await tester.ensureVisible(find.text('Auto rotate'));
     await letAnimate(tester);
     final autoRotate = find.widgetWithText(SwitchListTile, 'Auto rotate');
-    await tapThen(tester, find.text('Rotation'), autoRotate);
+    await tapThen(tester, find.text('Auto rotate'), autoRotate);
     await letAnimate(tester);
     await tester.tap(autoRotate);
     await waitFor(

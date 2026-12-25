@@ -606,13 +606,13 @@ List<Map<String, dynamic>> schedulesFromCards(List<ScheduleCard> cards) => [
 String describeSchedule(ScheduleCard c) {
   final from = c.source == 'url'
       ? 'URL: ${sourceName(c)}'
-      : 'Storage, ${c.order == 'sequential' ? 'in order' : 'shuffled'}';
+      : 'Frame storage, ${c.order == 'sequential' ? 'in order' : 'random'}';
   return '${describeCard(c)} \u2022 $from';
 }
 
 /// Where [c] takes its pictures from, in a word
 String sourceName(ScheduleCard c) => c.source != 'url'
-    ? 'Storage'
+    ? 'Frame storage'
     : switch (Uri.tryParse(c.url.trim())?.host) {
         final host? when host.isNotEmpty => host,
         _ => c.url,

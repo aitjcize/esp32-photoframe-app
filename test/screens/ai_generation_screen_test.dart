@@ -121,10 +121,7 @@ void main() {
   }
 
   Future<void> generate(WidgetTester tester, String prompt) async {
-    await tester.enterText(
-      find.widgetWithText(TextField, 'What should it show?'),
-      prompt,
-    );
+    await tester.enterText(find.widgetWithText(TextField, 'Prompt'), prompt);
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
   }
@@ -174,7 +171,7 @@ void main() {
       (_) async {
         apis.pending = answer;
         await tester.enterText(
-          find.widgetWithText(TextField, 'What should it show?'),
+          find.widgetWithText(TextField, 'Prompt'),
           'a lighthouse',
         );
         await tester.tap(find.text('Create'));

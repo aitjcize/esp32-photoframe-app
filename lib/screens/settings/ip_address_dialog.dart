@@ -87,12 +87,12 @@ class _IpAddressDialogState extends State<IpAddressDialog> {
               children: [
                 RadioListTile(
                   value: false,
-                  title: Text('Automatic'),
+                  title: Text('Automatic (DHCP)'),
                   subtitle: Text('Your router gives the frame one'),
                 ),
                 RadioListTile(
                   value: true,
-                  title: Text('Fixed'),
+                  title: Text('Static'),
                   subtitle: Text('Always the same address'),
                 ),
               ],

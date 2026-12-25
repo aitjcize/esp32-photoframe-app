@@ -7,7 +7,7 @@ import 'server_client.dart';
 const _builtIn = {
   'gallery': 'Gallery',
   'url_proxy': 'Web addresses',
-  ServerSources.ai: 'AI Generation',
+  ServerSources.ai: 'AI generation',
   'fractal': 'Fractal',
   'dla': 'DLA',
 };

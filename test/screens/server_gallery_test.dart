@@ -380,12 +380,9 @@ void main() {
       expect(find.textContaining('update your PhotoFrame'), findsOneWidget);
     });
 
-    testWidgets('and AI Generation asks what to make', (tester) async {
+    testWidgets('and AI generation asks what to make', (tester) async {
       server.makers = {'openai', 'google'};
-      final field = find.widgetWithText(
-        TextField,
-        'What should the pictures show?',
-      );
+      final field = find.widgetWithText(TextField, 'Prompt');
       Object? set() =>
           server.bodies[server.calls.lastIndexOf(
             'PUT /api/devices/4/schedules/00000001',
@@ -396,7 +393,7 @@ void main() {
       ];
       await openServer(tester);
       await tap(tester, find.widgetWithIcon(InkWell, Icons.expand_more));
-      await tap(tester, find.text('AI Generation'));
+      await tap(tester, find.text('AI generation'));
       await tap(tester, find.text('Use for frame'));
       // Without a description it isn't bound
       await tap(tester, find.text('Save'));
@@ -422,7 +419,7 @@ void main() {
       expect(set(), containsPair('ai_prompt', 'a fox'));
     });
 
-    testWidgets('and AI Generation says when the server has no key', (
+    testWidgets('and AI generation says when the server has no key', (
       tester,
     ) async {
       server.frames.single['schedule_bindings'] = [
@@ -740,7 +737,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await openServer(tester);
       await tap(tester, find.text('Use my server instead'));
-      expect(find.text('Photos from'), findsOneWidget);
+      expect(find.text('Source'), findsOneWidget);
       expect(server.calls.where((c) => c.startsWith('PUT')), isEmpty);
       await tap(tester, find.text('Save'));
       final sent = (frame.patches.last['rotate_schedules'] as List).single;

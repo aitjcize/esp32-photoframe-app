@@ -90,7 +90,7 @@ class FramePromptFields extends StatelessWidget {
         maxLines: 6,
         textCapitalization: TextCapitalization.sentences,
         decoration: const InputDecoration(
-          labelText: 'What should the pictures show?',
+          labelText: 'Prompt',
           hintText: 'A lighthouse at dusk, painted in oil',
           border: OutlineInputBorder(),
           alignLabelWithHint: true,
@@ -140,7 +140,7 @@ class _FramePromptDialogState extends State<FramePromptDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('AI Generation'),
+    title: const Text('AI generation'),
     scrollable: true,
     content: SizedBox(
       width: 480,

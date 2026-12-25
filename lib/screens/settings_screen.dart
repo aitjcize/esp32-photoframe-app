@@ -36,7 +36,7 @@ class SettingsScreen extends StatelessWidget {
             for (final (icon, title, summary, page) in [
               (
                 Icons.autorenew,
-                'Rotation',
+                'Auto rotate',
                 _rotation(config),
                 const RotationPage(),
               ),
@@ -58,7 +58,12 @@ class SettingsScreen extends StatelessWidget {
                 _power(provider.batteryInfo, config),
                 const PowerPage(),
               ),
-              (Icons.auto_awesome, 'AI pictures', _ai(config), const AiPage()),
+              (
+                Icons.auto_awesome,
+                'AI generation',
+                _ai(config),
+                const AiPage(),
+              ),
               (
                 Icons.system_update_alt,
                 'Firmware',

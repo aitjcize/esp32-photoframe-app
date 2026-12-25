@@ -538,10 +538,11 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
             items: {
               // One set before its card was taken out still shows
               if (widget.hasStorage || card.source == 'storage')
-                'storage': 'Storage',
+                'storage': 'Frame storage',
               'url': 'URL',
               if (_server != null) 'server': 'Server',
             },
+            width: 180,
             onChanged: (v) => setState(() {
               if (v == 'server') {
                 if (card.pick == null) _server!.use(card, _cards);
@@ -579,19 +580,19 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
               : 'Enter an http:// or https:// URL',
         ),
         field(
-          'Access Token (optional)',
+          'Access token (optional)',
           card.accessToken,
           (v) => card.accessToken = v,
           hint: 'Sent as Authorization: Bearer, to this URL only',
           obscure: true,
         ),
         field(
-          'Custom Header Name',
+          'Custom header name',
           card.headerKey,
           (v) => card.headerKey = v.trim(),
         ),
         field(
-          'Custom Header Value',
+          'Custom header value',
           card.headerValue,
           (v) => card.headerValue = v,
           obscure: true,
@@ -599,7 +600,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
         if (widget.hasStorage)
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Save downloaded images'),
+            title: const Text('Save downloaded images to Downloads album'),
             value: card.saveDownloaded,
             onChanged: (v) => setState(() => card.saveDownloaded = v),
           ),
@@ -629,7 +630,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     return [
       const SizedBox(height: 12),
       _dropdown<String>(
-        label: 'Photos from',
+        label: 'Source on your server',
         value: pick.source,
         items: server.sources(pick.source),
         width: double.infinity,

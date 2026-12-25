@@ -115,7 +115,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                     const AccountsScreen(),
                   ),
                   _page(
-                    'AI pictures',
+                    'AI generation',
                     'Its API keys',
                     const ServerSettingsScreen.ai(),
                   ),
