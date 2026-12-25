@@ -5,10 +5,12 @@ import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/gallery_screen.dart';
+import 'package:esp32_photoframe_app/screens/photo_view.dart';
 import 'package:esp32_photoframe_app/screens/picture_style_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/services/server_sources.dart';
+import 'package:esp32_photoframe_app/widgets/frame_picture.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
@@ -858,6 +860,29 @@ void main() {
     expect(server.calls.last, 'POST /api/devices/4/push');
     expect(server.bodies.last, {'image_id': 11});
     expect(find.text('The frame shows the new picture'), findsOneWidget);
+  });
+
+  testWidgets('a photo is laid out as the frame would show it', (tester) async {
+    FramePicture shown() => tester.widget(
+      find.descendant(
+        of: find.byWidgetPredicate((w) => w is PhotoView),
+        matching: find.byType(FramePicture),
+      ),
+    );
+    frame.config['display_orientation'] = 'portrait';
+    await openServer(tester);
+    await tap(tester, photo(11));
+    expect(shown().shape, closeTo(480 / 800, 0.01));
+    expect(shown().around, isNull);
+    await tap(tester, find.byType(CloseButton));
+
+    await frames.updateProcessing({
+      ...frames.processingSettings!,
+      'scaleMode': 'fit',
+      'backgroundColor': 'black',
+    });
+    await tap(tester, photo(11));
+    expect(shown().around, Colors.black);
   });
 
   testWidgets('wakes a sleeping frame before showing a photo on it', (

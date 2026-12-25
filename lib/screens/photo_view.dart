@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../providers/device_provider.dart';
+import '../services/epaper/image_processor.dart' show ScaleMode;
+import '../services/epaper/processing_settings.dart';
 import '../widgets/frame_picture.dart';
 
 /// One photo, framed, with what can be done with it. Pops with the action
@@ -10,6 +14,7 @@ class PhotoView<T> extends StatelessWidget {
     required this.heroTag,
     required this.image,
     this.caption = '',
+    this.onFrame = true,
     this.show,
     this.actions = const [],
   });
@@ -18,6 +23,9 @@ class PhotoView<T> extends StatelessWidget {
   final ImageProvider image;
   final String caption;
 
+  /// Whether it is laid out as the open frame would show it, or whole
+  final bool onFrame;
+
   /// What the button that puts it on the frame pops with. Null: no button.
   final T? show;
   final List<({IconData icon, String label, T action})> actions;
@@ -25,6 +33,11 @@ class PhotoView<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final frame = onFrame ? context.watch<DeviceProvider>() : null;
+    final processing = switch (frame?.processingSettings) {
+      final json? => ProcessingSettings.fromJson(json),
+      null => null,
+    };
     return Scaffold(
       appBar: AppBar(
         leading: const CloseButton(),
@@ -45,7 +58,16 @@ class PhotoView<T> extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
                 child: Hero(
                   tag: heroTag,
-                  child: FramePicture(image: image, semanticLabel: caption),
+                  child: FramePicture(
+                    image: image,
+                    shape: frame?.shape,
+                    around: processing?.scaleMode != ScaleMode.fit
+                        ? null
+                        : processing!.background == 'black'
+                        ? Colors.black
+                        : Colors.white,
+                    semanticLabel: caption,
+                  ),
                 ),
               ),
             ),

@@ -11,6 +11,7 @@ class FramePicture extends StatelessWidget {
     super.key,
     this.image,
     this.shape,
+    this.around,
     this.note,
     this.shrinkWrap = false,
     this.semanticLabel,
@@ -25,6 +26,7 @@ class FramePicture extends StatelessWidget {
     this.shrinkWrap = false,
     this.semanticLabel,
   }) : image = bytes == null ? null : MemoryImage(bytes),
+       around = null,
        child = null;
 
   final ImageProvider? image;
@@ -32,6 +34,10 @@ class FramePicture extends StatelessWidget {
   /// Width over height of the panel as it hangs. A frame shown a photo from
   /// elsewhere hands back all of it, and not only what fits its panel.
   final double? shape;
+
+  /// The color around a picture shown whole on a panel of another [shape].
+  /// Null: it fills the panel.
+  final Color? around;
   final String? note;
 
   /// Whether it is only as high as the picture, rather than centered in the
@@ -95,7 +101,9 @@ class FramePicture extends StatelessWidget {
               null => blank(note),
               final image => Image(
                 image: image,
-                fit: shape == null ? BoxFit.contain : BoxFit.cover,
+                fit: shape == null || around != null
+                    ? BoxFit.contain
+                    : BoxFit.cover,
                 gaplessPlayback: true,
                 semanticLabel: semanticLabel,
                 // The panel stays blank rather than shrink to nothing
@@ -103,7 +111,12 @@ class FramePicture extends StatelessWidget {
                     ? blank()
                     : shape == null
                     ? child
-                    : AspectRatio(aspectRatio: shape!, child: child),
+                    : AspectRatio(
+                        aspectRatio: shape!,
+                        child: around == null
+                            ? child
+                            : ColoredBox(color: around!, child: child),
+                      ),
                 errorBuilder: (_, _, _) => blank(note),
               ),
             },

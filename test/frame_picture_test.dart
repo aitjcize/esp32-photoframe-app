@@ -18,15 +18,20 @@ void main() {
   Future<Size> panel(
     WidgetTester tester,
     Uint8List? picture,
-    double? shape,
-  ) async {
+    double? shape, {
+    Color? around,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Center(
           child: SizedBox(
             width: 300,
             height: 300,
-            child: FramePicture.bytes(picture, shape: shape),
+            child: FramePicture(
+              image: picture == null ? null : MemoryImage(picture),
+              shape: shape,
+              around: around,
+            ),
           ),
         ),
       ),
@@ -50,6 +55,22 @@ void main() {
     final size = await panel(tester, photo, 5 / 3);
     expect(size.aspectRatio, closeTo(5 / 3, 0.01));
     expect(tester.widget<RawImage>(find.byType(RawImage)).fit, BoxFit.cover);
+  });
+
+  testWidgets('or shown whole with the color around it', (tester) async {
+    final photo = await png(tester, 400, 400);
+    final size = await panel(tester, photo, 5 / 3, around: Colors.black);
+    expect(size.aspectRatio, closeTo(5 / 3, 0.01));
+    expect(tester.widget<RawImage>(find.byType(RawImage)).fit, BoxFit.contain);
+    final around = tester.widget<ColoredBox>(
+      find
+          .ancestor(
+            of: find.byType(RawImage),
+            matching: find.byType(ColoredBox),
+          )
+          .first,
+    );
+    expect(around.color, Colors.black);
   });
 
   testWidgets('without the panel known the picture has its own shape', (

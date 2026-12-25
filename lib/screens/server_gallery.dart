@@ -1155,6 +1155,7 @@ class ServerGalleryState extends State<ServerGallery> {
             headers: client.imageHeaders,
           ),
           caption: photo.caption,
+          onFrame: widget.forFrame,
           show: _PhotoAction.show,
           actions: [
             if (photo.isGallery) ...[
