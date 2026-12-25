@@ -8,10 +8,12 @@ import 'package:provider/provider.dart';
 
 import '../models/album.dart' show Album, PhotoInfo;
 import '../providers/device_provider.dart';
+import '../providers/server_provider.dart';
 import '../services/api_client.dart' show ApiException, FrameAsleepException;
 import '../services/saved_devices.dart';
 import 'ai_generation_screen.dart';
 import 'preview_screen.dart';
+import 'server_gallery.dart';
 
 class GalleryScreen extends StatefulWidget {
   const GalleryScreen({super.key});
@@ -29,6 +31,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
   bool _navigatingAway = false;
   bool _lockoutNoticed = false;
   bool _asleepNoticed = false;
+  bool _onServer = false;
 
   @override
   void initState() {
@@ -602,6 +605,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
       _asleepNoticed = false;
     }
 
+    // On the frame's own hotspot, the phone and the frame are both out of the
+    // server's reach
+    final hasServer =
+        context.watch<ServerProvider?>()?.address != null &&
+        provider.device?.isHotspot != true;
+    final onServer = _onServer && hasServer;
+
     return Scaffold(
       appBar: AppBar(
         title: _isSelecting
@@ -678,169 +688,195 @@ class _GalleryScreenState extends State<GalleryScreen> {
       ),
       body: Column(
         children: [
-          // Album selector
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 44,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-              itemCount: albums.length + 1, // +1 for "new album" button
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (context, index) {
-                if (index == albums.length) {
-                  return _NewAlbumButton(onPressed: _createAlbum);
-                }
-                final album = albums[index];
-                return _AlbumChip(
-                  album: album,
-                  selected: album.name == _selectedAlbum,
-                  onTap: () => _selectAlbum(album.name, tapped: true),
-                  onToggleEnabled: (value) => _toggleAlbumEnabled(album, value),
-                  onDelete: album.name == 'Default'
-                      ? null
-                      : () => _deleteAlbum(album.name),
-                );
-              },
+          if (hasServer)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('On frame')),
+                    ButtonSegment(value: true, label: Text('Server')),
+                  ],
+                  selected: {onServer},
+                  onSelectionChanged: (choice) => setState(() {
+                    _onServer = choice.single;
+                    _selectedImages.clear();
+                  }),
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          const Divider(height: 1),
+          if (onServer) const Expanded(child: ServerGallery()),
+          if (!onServer) ...[
+            // Album selector
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 44,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+                itemCount: albums.length + 1, // +1 for "new album" button
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  if (index == albums.length) {
+                    return _NewAlbumButton(onPressed: _createAlbum);
+                  }
+                  final album = albums[index];
+                  return _AlbumChip(
+                    album: album,
+                    selected: album.name == _selectedAlbum,
+                    onTap: () => _selectAlbum(album.name, tapped: true),
+                    onToggleEnabled: (value) =>
+                        _toggleAlbumEnabled(album, value),
+                    onDelete: album.name == 'Default'
+                        ? null
+                        : () => _deleteAlbum(album.name),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Divider(height: 1),
 
-          // Image grid
-          Expanded(
-            child: _loadingImages
-                ? const Center(child: CircularProgressIndicator())
-                : _images.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.photo_library_outlined,
-                          size: 48,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(height: 8),
-                        const Text('No images in this album'),
-                      ],
-                    ),
-                  )
-                : RefreshIndicator(
-                    onRefresh: () =>
-                        _selectAlbum(_selectedAlbum!, refresh: true),
-                    child: GridView.builder(
-                      padding: const EdgeInsets.all(8),
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 3,
-                            crossAxisSpacing: 4,
-                            mainAxisSpacing: 4,
-                          ),
-                      itemCount: _images.length,
-                      itemBuilder: (context, index) {
-                        // Leaving disconnects first, and the grid can still
-                        // rebuild on its way off screen.
-                        final client = provider.apiClient;
-                        if (client == null) {
-                          return Container(
+            // Image grid
+            Expanded(
+              child: _loadingImages
+                  ? const Center(child: CircularProgressIndicator())
+                  : _images.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.photo_library_outlined,
+                            size: 48,
                             color: Theme.of(
                               context,
-                            ).colorScheme.surfaceContainerHighest,
+                            ).colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(height: 8),
+                          const Text('No images in this album'),
+                        ],
+                      ),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: () =>
+                          _selectAlbum(_selectedAlbum!, refresh: true),
+                      child: GridView.builder(
+                        padding: const EdgeInsets.all(8),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 3,
+                              crossAxisSpacing: 4,
+                              mainAxisSpacing: 4,
+                            ),
+                        itemCount: _images.length,
+                        itemBuilder: (context, index) {
+                          // Leaving disconnects first, and the grid can still
+                          // rebuild on its way off screen.
+                          final client = provider.apiClient;
+                          if (client == null) {
+                            return Container(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.surfaceContainerHighest,
+                            );
+                          }
+                          final image = _images[index];
+                          final thumbPath = image.thumbnail != null
+                              ? '${image.album}/${image.thumbnail}'
+                              : image.filepath;
+                          final imageUrl = client.getImageUrl(thumbPath);
+                          final imageHeaders = client.imageHeaders;
+                          final isSelected = _selectedImages.contains(
+                            image.filepath,
                           );
-                        }
-                        final image = _images[index];
-                        final thumbPath = image.thumbnail != null
-                            ? '${image.album}/${image.thumbnail}'
-                            : image.filepath;
-                        final imageUrl = client.getImageUrl(thumbPath);
-                        final imageHeaders = client.imageHeaders;
-                        final isSelected = _selectedImages.contains(
-                          image.filepath,
-                        );
-                        return GestureDetector(
-                          onTap: _isSelecting
-                              ? () => setState(() {
-                                  if (isSelected) {
-                                    _selectedImages.remove(image.filepath);
-                                  } else {
-                                    _selectedImages.add(image.filepath);
-                                  }
-                                })
-                              : () => _onImageTap(image),
-                          onLongPress: () {
-                            if (!_isSelecting) {
-                              setState(
-                                () => _selectedImages.add(image.filepath),
-                              );
-                            }
-                          },
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              CachedNetworkImage(
-                                imageUrl: imageUrl,
-                                httpHeaders: imageHeaders,
-                                cacheKey: context
-                                    .read<DeviceProvider>()
-                                    .imageCacheKey(imageUrl),
-                                fit: BoxFit.cover,
-                                placeholder: (_, _) => Container(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.surfaceContainerHighest,
-                                ),
-                                errorWidget: (_, _, _) => Container(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.surfaceContainerHighest,
-                                  child: const Icon(Icons.broken_image),
-                                ),
-                              ),
-                              if (isSelected)
-                                Container(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.primary.withValues(alpha: 0.3),
-                                  alignment: Alignment.bottomRight,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(4),
-                                    child: Icon(
-                                      Icons.check_circle,
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.primary,
-                                      size: 24,
-                                    ),
+                          return GestureDetector(
+                            onTap: _isSelecting
+                                ? () => setState(() {
+                                    if (isSelected) {
+                                      _selectedImages.remove(image.filepath);
+                                    } else {
+                                      _selectedImages.add(image.filepath);
+                                    }
+                                  })
+                                : () => _onImageTap(image),
+                            onLongPress: () {
+                              if (!_isSelecting) {
+                                setState(
+                                  () => _selectedImages.add(image.filepath),
+                                );
+                              }
+                            },
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                CachedNetworkImage(
+                                  imageUrl: imageUrl,
+                                  httpHeaders: imageHeaders,
+                                  cacheKey: context
+                                      .read<DeviceProvider>()
+                                      .imageCacheKey(imageUrl),
+                                  fit: BoxFit.cover,
+                                  placeholder: (_, _) => Container(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.surfaceContainerHighest,
+                                  ),
+                                  errorWidget: (_, _, _) => Container(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.surfaceContainerHighest,
+                                    child: const Icon(Icons.broken_image),
                                   ),
                                 ),
-                            ],
-                          ),
-                        );
-                      },
+                                if (isSelected)
+                                  Container(
+                                    color: Theme.of(context).colorScheme.primary
+                                        .withValues(alpha: 0.3),
+                                    alignment: Alignment.bottomRight,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: Icon(
+                                        Icons.check_circle,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.primary,
+                                        size: 24,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
                     ),
-                  ),
-          ),
+            ),
+          ],
         ],
       ),
-      floatingActionButton: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FloatingActionButton.small(
-            heroTag: 'ai',
-            onPressed: _openAiGeneration,
-            tooltip: 'AI generate image',
-            child: const Icon(Icons.auto_awesome),
-          ),
-          const SizedBox(height: 8),
-          FloatingActionButton(
-            heroTag: 'pick',
-            onPressed: _showImageSourcePicker,
-            tooltip: 'Pick & process image',
-            child: const Icon(Icons.add_photo_alternate),
-          ),
-        ],
-      ),
+      // The server's photos have their own
+      floatingActionButton: onServer
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FloatingActionButton.small(
+                  heroTag: 'ai',
+                  onPressed: _openAiGeneration,
+                  tooltip: 'AI generate image',
+                  child: const Icon(Icons.auto_awesome),
+                ),
+                const SizedBox(height: 8),
+                FloatingActionButton(
+                  heroTag: 'pick',
+                  onPressed: _showImageSourcePicker,
+                  tooltip: 'Pick & process image',
+                  child: const Icon(Icons.add_photo_alternate),
+                ),
+              ],
+            ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: 0,
         onDestinationSelected: (index) {

@@ -43,6 +43,8 @@ class ServerProvider extends ChangeNotifier {
 
   Uri? get address => _client?.address;
 
+  /// For building image requests; null unless signed in.
+  ServerClient? get client => isConnected ? _client : null;
   String get username => _username;
   bool get isConnected => _client != null && !_signedOut;
 
@@ -182,13 +184,18 @@ class ServerProvider extends ChangeNotifier {
     }
   });
 
-  Future<T> _use<T>(Future<T> Function(ServerClient) action) async {
+  /// Runs [action] with the signed-in client, if still at the server [at] when
+  /// what it does is about that one. Notes when the login has ended.
+  Future<T> use<T>(Future<T> Function(ServerClient) action, {Uri? at}) async {
     await ready;
     final client = _client;
     if (client == null) {
       throw const ServerException('Not connected to a PhotoFrame server.');
     }
     if (_signedOut) throw const ServerSignedOutException();
+    if (at != null && client.address != at) {
+      throw const ServerException('The app uses another server now.');
+    }
     try {
       return await action(client);
     } on ServerSignedOutException {
@@ -201,10 +208,10 @@ class ServerProvider extends ChangeNotifier {
     }
   }
 
-  Future<List<ServerFrame>> frames() => _use((client) => client.frames());
+  Future<List<ServerFrame>> frames() => use((client) => client.frames());
 
   Future<ServerFrame> addFrame(String host, {String password = ''}) =>
-      _use((client) => client.addFrame(host, password: password));
+      use((client) => client.addFrame(host, password: password));
 
   /// Has the server wake the frame with [frameId], at [host]. False if it has
   /// no part in it: no server, or one that doesn't know how to wake it.
@@ -214,7 +221,7 @@ class ServerProvider extends ChangeNotifier {
   }) async {
     await ready;
     if (_client == null) return false;
-    return _use((client) async {
+    return use((client) async {
       final frame = matchServerFrame(
         await client.frames(),
         frameId: frameId,

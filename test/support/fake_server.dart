@@ -32,6 +32,29 @@ class FakeServer {
   (int, String)? wakeError;
   void Function()? onWake;
 
+  /// The gallery, newest first
+  List<Map<String, Object?>> photos = [];
+  List<Map<String, Object?>> albums = [];
+
+  /// What it answers uploads with once [uploadsLeft] have gone through
+  (int, String) uploadError = (400, 'uploaded file is not a supported image');
+  int uploadsLeft = 1000;
+
+  List<Map<String, Object?>> connections = [];
+
+  /// The address it was given for frames, if any
+  String? frameBase;
+
+  /// The URLs it knows a frame fetches from it at
+  List<String> frameUrls = [];
+  Map<String, List<int>> scheduleAlbums = {};
+
+  /// Calls that fail, by their call
+  final failing = <String>{};
+
+  /// Holds back photo lists while set
+  Future<void>? photosGate;
+
   /// Holds back sign-ins while set
   Future<void>? loginGate;
   final calls = <String>[];
@@ -42,7 +65,16 @@ class FakeServer {
     if (!up || url.host != host) throw http.ClientException('no route');
     final call = '${request.method} ${url.path}';
     calls.add(call);
-    bodies.add(request.body.isEmpty ? null : jsonDecode(request.body));
+    final multipart = (request.headers['content-type'] ?? '').startsWith(
+      'multipart/',
+    );
+    bodies.add(
+      multipart
+          ? latin1.decode(request.bodyBytes)
+          : request.body.isEmpty
+          ? null
+          : jsonDecode(request.body),
+    );
     http.Response json(Object? body, [int status = 200]) =>
         http.Response(jsonEncode(body), status);
     if (call == 'GET /api/auth/status') {
@@ -64,7 +96,20 @@ class FakeServer {
       if (!refreshes) return json({'message': 'Not Found'}, 404);
       return json({'token': issue()});
     }
+    if (failing.contains(call)) return json({'error': 'it broke'}, 500);
     if (call == 'GET /api/devices') return json(frames);
+    if (call == 'GET /api/connections') return json(connections);
+    if (call == 'GET /api/settings') {
+      return json({'device_image_base_url': ?frameBase});
+    }
+    if (call.startsWith('GET') && url.path.endsWith('/config')) {
+      return json({'server_urls': frameUrls});
+    }
+    if (call == 'POST /api/auth/tokens') return json({'token': 'new-token'});
+    if (url.path.contains('/schedules/')) {
+      return json({'album_ids': scheduleAlbums[url.pathSegments[4]] ?? []});
+    }
+    if (url.path.endsWith('/refresh')) return json(frames.first);
     if (call == 'POST /api/devices') {
       final body = jsonDecode(request.body) as Map;
       final frame = {
@@ -82,6 +127,51 @@ class FakeServer {
       }
       onWake?.call();
       return json({'status': 'sent'});
+    }
+    if (call == 'GET /api/albums') return json(albums);
+    if (call == 'GET /api/gallery/photos') {
+      await photosGate;
+      final query = url.queryParameters;
+      final album = query['album'];
+      final all = [
+        for (final p in photos)
+          if (album == null || '${p['album']}' == album) p,
+      ];
+      final page = all
+          .skip(int.parse(query['offset'] ?? '0'))
+          .take(int.parse(query['limit'] ?? '50'))
+          .toList();
+      // As the server does: null, not an empty list
+      return json({'photos': page.isEmpty ? null : page, 'total': all.length});
+    }
+    if (call == 'POST /api/gallery/upload') {
+      if (uploadsLeft-- <= 0) {
+        return json({'error': uploadError.$2}, uploadError.$1);
+      }
+      photos = [
+        {'id': 1000 + photos.length, 'source': 'gallery'},
+        ...photos,
+      ];
+      return json({'id': photos.first['id']}, 201);
+    }
+    if (call == 'POST /api/gallery/albums') {
+      final album = {
+        'id': 50 + albums.length,
+        'source': 'gallery',
+        ...jsonDecode(request.body) as Map<String, dynamic>,
+      };
+      albums = [...albums, album];
+      return json(album, 201);
+    }
+    if (request.method == 'PUT' && url.path.endsWith('/album')) {
+      return json({'status': 'ok'});
+    }
+    if (url.path.endsWith('/push')) return json({'status': 'pushed'});
+    if (request.method == 'DELETE' && url.path.contains('/photos/')) {
+      photos = [
+        for (final p in photos)
+          if ('${p['id']}' != url.pathSegments.last) p,
+      ];
     }
     if (request.method == 'DELETE') return json({'status': 'ok'});
     return json({'message': 'Not Found'}, 404);

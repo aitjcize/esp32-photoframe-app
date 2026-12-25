@@ -25,4 +25,12 @@ class FakeImagePicker extends ImagePickerPlatform
         // The name comes from the path; the bytes stay in memory.
         : XFile.fromData(bytes, name: name, path: name);
   }
+
+  /// What picking several at once hands back
+  List<XFile> several = [];
+
+  @override
+  Future<List<XFile>> getMultiImageWithOptions({
+    MultiImagePickerOptions options = const MultiImagePickerOptions(),
+  }) async => several;
 }

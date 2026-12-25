@@ -29,6 +29,63 @@ class ServerFrame {
   );
 }
 
+/// An album on the server: one of its own gallery's, or one synced from a
+/// photo source.
+class ServerAlbum {
+  const ServerAlbum({
+    required this.id,
+    required this.name,
+    required this.source,
+    this.connection = '',
+    this.count = 0,
+    this.synced = false,
+  });
+
+  final int id;
+  final String name;
+  final String source;
+
+  /// The name of the account it is synced from
+  final String connection;
+  final int count;
+  final bool synced;
+
+  /// Photos can be uploaded to, moved to and deleted from these only.
+  bool get isGallery => source == ServerPhoto.gallerySource;
+
+  factory ServerAlbum.fromJson(Map<String, dynamic> json) => ServerAlbum(
+    id: (json['id'] as num).toInt(),
+    name: json['name'] as String? ?? '',
+    source: json['source'] as String? ?? '',
+    connection: json['connection_name'] as String? ?? '',
+    count: (json['asset_count'] as num?)?.toInt() ?? 0,
+    synced: json['sync_enabled'] == true,
+  );
+}
+
+class ServerPhoto {
+  const ServerPhoto({
+    required this.id,
+    required this.source,
+    this.caption = '',
+  });
+
+  /// Photos uploaded to the server itself
+  static const gallerySource = 'gallery';
+
+  final int id;
+  final String source;
+  final String caption;
+
+  bool get isGallery => source == gallerySource;
+
+  factory ServerPhoto.fromJson(Map<String, dynamic> json) => ServerPhoto(
+    id: (json['id'] as num).toInt(),
+    source: json['source'] as String? ?? '',
+    caption: json['caption'] as String? ?? '',
+  );
+}
+
 String _plainHost(String host) =>
     host.toLowerCase().replaceFirst(RegExp(r':80$'), '');
 

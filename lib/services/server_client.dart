@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -121,6 +122,75 @@ class ServerClient {
   Future<void> wake(ServerFrame frame) =>
       _authed('POST', 'devices/${frame.id}/wake', timeout: _wakeTimeout);
 
+  /// The albums worth showing: the gallery's, and the synced ones with photos.
+  Future<List<ServerAlbum>> albums() async {
+    final json = await _authed('GET', 'albums');
+    return [
+      for (final a in json as List? ?? const [])
+        ServerAlbum.fromJson(a as Map<String, dynamic>),
+    ].where((a) => a.isGallery || (a.synced && a.count > 0)).toList();
+  }
+
+  /// [limit] photos from [offset] on, newest first, of [album] or of all.
+  Future<({List<ServerPhoto> photos, int total})> photos({
+    int? album,
+    int offset = 0,
+    int limit = 60,
+  }) async {
+    final json =
+        await _authed(
+              'GET',
+              'gallery/photos',
+              query: {
+                'limit': '$limit',
+                'offset': '$offset',
+                if (album != null) 'album': '$album',
+              },
+            )
+            as Map<String, dynamic>;
+    return (
+      photos: [
+        for (final p in json['photos'] as List? ?? const [])
+          ServerPhoto.fromJson(p as Map<String, dynamic>),
+      ],
+      total: (json['total'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// For the image widgets, which do their own fetching.
+  String thumbnailUrl(int photo) => '${_uri('gallery/thumbnail/$photo')}';
+  Map<String, String> get imageHeaders => {'authorization': 'Bearer $token'};
+
+  Future<void> upload(Uint8List bytes, String filename, {int? album}) =>
+      _authed(
+        'POST',
+        'gallery/upload',
+        file: http.MultipartFile.fromBytes('file', bytes, filename: filename),
+        fields: {if (album != null) 'album_id': '$album'},
+        timeout: const Duration(minutes: 3),
+      );
+
+  Future<void> deletePhoto(int photo) =>
+      _authed('DELETE', 'gallery/photos/$photo');
+
+  /// Files a photo of the gallery under [album], or under none.
+  Future<void> movePhoto(int photo, int? album) =>
+      _authed('PUT', 'gallery/photos/$photo/album', body: {'album_id': album});
+
+  Future<ServerAlbum> createAlbum(String name) async => ServerAlbum.fromJson(
+    await _authed('POST', 'gallery/albums', body: {'name': name})
+        as Map<String, dynamic>,
+  );
+
+  /// Shows a photo on [frame]. The server prepares it for the frame's panel,
+  /// and the frame answers once it is drawn.
+  Future<void> show(ServerFrame frame, int photo) => _authed(
+    'POST',
+    'devices/${frame.id}/push',
+    body: {'image_id': photo},
+    timeout: const Duration(minutes: 3),
+  );
+
   static String _tokenIn(Object? json) {
     final token = json is Map ? json['token'] : null;
     if (token is! String || token.isEmpty) {
@@ -133,13 +203,24 @@ class ServerClient {
     String method,
     String path, {
     Object? body,
+    Map<String, String>? query,
+    http.MultipartFile? file,
+    Map<String, String> fields = const {},
     Duration timeout = _timeout,
   }) async {
     await (_refreshing ??= _refreshIfDue().whenComplete(
       () => _refreshing = null,
     ));
     try {
-      return await _send(method, path, body: body, timeout: timeout);
+      return await _send(
+        method,
+        path,
+        body: body,
+        query: query,
+        file: file,
+        fields: fields,
+        timeout: timeout,
+      );
     } on ServerException catch (e) {
       if (e.status == 401) throw const ServerSignedOutException();
       rethrow;
@@ -161,21 +242,35 @@ class ServerClient {
     }
   }
 
+  Uri _uri(String path, [Map<String, String>? query]) => address.replace(
+    path: '${address.path}/api/$path',
+    queryParameters: query,
+  );
+
   Future<Object?> _send(
     String method,
     String path, {
     Object? body,
+    Map<String, String>? query,
+    http.MultipartFile? file,
+    Map<String, String> fields = const {},
     Duration timeout = _timeout,
   }) async {
-    final request =
-        http.Request(method, address.replace(path: '${address.path}/api/$path'))
-          // A login must not follow a redirect to another host
-          ..followRedirects = false;
-    if (token.isNotEmpty) request.headers['authorization'] = 'Bearer $token';
-    if (body != null) {
-      request.headers['content-type'] = 'application/json';
-      request.body = jsonEncode(body);
+    final http.BaseRequest request;
+    if (file != null) {
+      request = http.MultipartRequest(method, _uri(path, query))
+        ..files.add(file)
+        ..fields.addAll(fields);
+    } else {
+      final plain = request = http.Request(method, _uri(path, query));
+      if (body != null) {
+        plain.headers['content-type'] = 'application/json';
+        plain.body = jsonEncode(body);
+      }
     }
+    // A login must not follow a redirect to another host
+    request.followRedirects = false;
+    if (token.isNotEmpty) request.headers['authorization'] = 'Bearer $token';
     final http.Response response;
     try {
       response = await () async {
