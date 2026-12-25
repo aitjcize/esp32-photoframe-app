@@ -66,6 +66,7 @@ dev_dependencies:
   # Fakes for the photo picker and the secure-storage/path plugins in tests.
   image_picker_platform_interface: ^2.11.1
   plugin_platform_interface: ^2.1.8
+  url_launcher_platform_interface: ^2.3.2
   # Stands in for the image cache behind cached_network_image in widget tests.
   flutter_cache_manager: ^3.4.1
   # An in-memory file system for the pictures of saved frames.

@@ -126,6 +126,9 @@ class SystemInfo {
   /// The built-in radio that can wake this frame, if it has one and it is on
   final WakeRadio? wakeRadio;
 
+  /// Whether the frame can join a tailnet by itself
+  final bool tailscaleSupported;
+
   const SystemInfo({
     required this.deviceName,
     required this.deviceId,
@@ -137,6 +140,7 @@ class SystemInfo {
     required this.storageUsed,
     this.displayType = '',
     this.wakeRadio,
+    this.tailscaleSupported = false,
   });
 
   double get storageUsedPercent =>
@@ -166,6 +170,7 @@ class SystemInfo {
       storageUsed: (json['storage_used'] as num?)?.toInt() ?? 0,
       displayType: json['display_type'] as String? ?? '',
       wakeRadio: parseWakeRadio(json),
+      tailscaleSupported: json['tailscale_supported'] == true,
     );
   }
 }

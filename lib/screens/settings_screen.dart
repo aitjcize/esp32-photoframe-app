@@ -24,6 +24,7 @@ import 'bluetooth_wake_dialog.dart';
 import 'frame_screen.dart';
 import 'hotspot_join_dialog.dart';
 import 'rotation_schedule_screen.dart';
+import 'tailscale_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, this.bottomBar});
@@ -272,6 +273,20 @@ class SettingsScreen extends StatelessWidget {
                           context,
                           provider,
                           config.httpAuthEnabled!,
+                        ),
+                      ),
+                    if (sysInfo?.tailscaleSupported == true)
+                      ListTile(
+                        title: const Text('Tailscale'),
+                        subtitle: const Text(
+                          'Reach the frame from anywhere (experimental)',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => const TailscaleScreen(),
+                          ),
                         ),
                       ),
                     ListTile(

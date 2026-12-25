@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../models/album.dart';
 import '../models/config.dart';
 import '../models/device.dart';
+import '../models/tailscale.dart';
 import '../models/wifi_network.dart';
 import 'frame_http_client.dart';
 
@@ -248,6 +249,31 @@ class ApiClient {
         body: jsonEncode(updates),
       ),
       timeout: timeout,
+    );
+    _checkResponse(response);
+  }
+
+  // --- Tailscale ---
+
+  Future<TailscaleStatus> getTailscale({bool wake = false}) async {
+    final response = await _awake(
+      () => _client.get(_uri('/api/tailscale')),
+      wake: wake,
+      timeout: const Duration(seconds: 10),
+    );
+    _checkResponse(response);
+    return TailscaleStatus.fromJson(jsonDecode(response.body));
+  }
+
+  /// 'enable', 'disable' or 'forget'. The frame restarts to do it.
+  Future<void> changeTailscale(String action) async {
+    final response = await _awake(
+      () => _client.put(
+        _uri('/api/tailscale'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'action': action}),
+      ),
+      timeout: const Duration(seconds: 15),
     );
     _checkResponse(response);
   }

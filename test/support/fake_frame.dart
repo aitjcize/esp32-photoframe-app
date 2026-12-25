@@ -116,6 +116,10 @@ class FakeFrame {
   /// The networks POST /api/wifi/mode can join, with their passwords
   Map<String, String> joinable = {'HomeNet': 'hunter22', 'Cafe': ''};
 
+  /// What GET /api/tailscale answers, and what a change makes of it
+  Map<String, dynamic> tailscale = {'state': 'off', 'can_forget': false};
+  Map<String, Map<String, dynamic>> tailscaleAfter = {};
+
   /// The timestamp POST /api/time last set
   int? clockSetTo;
 
@@ -152,12 +156,12 @@ class FakeFrame {
   /// What GET /api/current_image answers, if not [pictureOf] it
   Uint8List? picture;
 
+  /// Whether it shows one it can't tell of
+  bool pictureless = false;
+
   /// The picture it serves while it shows [image]: a PNG that differs by it.
   static Uint8List pictureOf(String image) =>
       Uint8List.fromList([...tinyPng, ...image.codeUnits]);
-
-  /// Whether it shows one it can't tell of
-  bool pictureless = false;
 
   /// /api/ota/status answers, in order; the last one repeats.
   List<Map<String, dynamic>> otaStatus = [
@@ -308,6 +312,11 @@ class FakeFrame {
             },
           ...systemInfo,
         });
+      case 'GET /api/tailscale':
+        return _json(tailscale);
+      case 'PUT /api/tailscale':
+        tailscale = tailscaleAfter[jsonDecode(request.body)['action']]!;
+        return _json({'restart': true});
       case 'GET /api/battery':
         final b = battery;
         return b == null ? http.Response('not found', 404) : _json(b);
@@ -353,6 +362,7 @@ class FakeFrame {
                 as String;
         return _json({'status': 'success'});
       case 'GET /api/current_image':
+        if (pictureless) return http.Response('No image', 404);
         return http.Response.bytes(
           picture ?? pictureOf(currentImage),
           200,
@@ -362,7 +372,6 @@ class FakeFrame {
         _rotate();
         return _json({'status': 'success'});
       case 'GET /api/albums':
-        if (pictureless) return http.Response('No image', 404);
         return _json([
           for (final name in albums.keys)
             {'name': name, 'enabled': albumEnabled[name] ?? true},
