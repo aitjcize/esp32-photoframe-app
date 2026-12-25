@@ -123,6 +123,9 @@ class FakeFrame {
   Map<String, dynamic> tailscale = {'state': 'off', 'can_forget': false};
   Map<String, Map<String, dynamic>> tailscaleAfter = {};
 
+  /// The servers with certificates of their own
+  Set<String> selfSigned = {};
+
   /// The timestamp POST /api/time last set
   int? clockSetTo;
 
@@ -531,6 +534,16 @@ class FakeFrame {
       case 'DELETE /api/settings/palette':
         paletteSettings = {};
         return _json({'success': true});
+      case 'POST /api/trust-certificate':
+        final url = jsonDecode(request.body)['url'] as String;
+        final own = selfSigned.any(url.startsWith);
+        config['ca_cert_servers'] = [
+          for (final s in config['ca_cert_servers'] as List? ?? const [])
+            if (!url.startsWith('$s')) s,
+          if (own) url,
+        ];
+        config.remove('last_fetch_error');
+        return _json({'status': 'success', 'ca_cert_set': own});
       case 'POST /api/format-storage':
         albums
           ..clear()

@@ -9,6 +9,7 @@ import '../rotation_schedule_screen.dart';
 import '../schedule_editing.dart';
 import 'settings_page.dart';
 import 'timezone_screen.dart';
+import 'web_sources.dart';
 
 /// When the frame changes its picture, and to which.
 class RotationPage extends StatelessWidget {
@@ -54,6 +55,7 @@ class RotationPage extends StatelessWidget {
       // hours themselves
       if (!config.supportsCron && config.rotateSchedules == null)
         _quietHours(context, provider, config),
+      if (provider.stored == null) ?webSources(context, provider, config),
     ],
   );
 }

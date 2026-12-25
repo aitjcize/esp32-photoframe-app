@@ -50,6 +50,13 @@ final _endpoints = <_Endpoint>[
     body: {'timestamp': 1796957956},
   ),
   _Endpoint(
+    'trustCertificate',
+    (a) => a.trustCertificate('https://nas.home/pic'),
+    'POST',
+    '/api/trust-certificate',
+    body: {'url': 'https://nas.home/pic'},
+  ),
+  _Endpoint(
     'formatStorage',
     (a) => a.formatStorage(),
     'POST',

@@ -567,6 +567,23 @@ class ApiClient {
     _checkResponse(response);
   }
 
+  // --- Certificates ---
+
+  /// Has the frame trust the certificate that the server of a schedule's
+  /// [url] shows now. False if it is a public one, which needs no trust.
+  Future<bool> trustCertificate(String url) async {
+    final response = await _awake(
+      () => _client.post(
+        _uri('/api/trust-certificate'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'url': url}),
+      ),
+      timeout: const Duration(seconds: 45),
+    );
+    _checkStatus(response);
+    return jsonDecode(response.body)['ca_cert_set'] == true;
+  }
+
   // --- Storage ---
 
   /// Erases every picture and album. A large card takes a while.

@@ -55,9 +55,9 @@ class DeviceConfig {
   final int sleepScheduleStart; // minutes from midnight
   final int sleepScheduleEnd;
 
-  // The servers whose own certificates the frame trusts, and why its last
-  // picture from a URL failed, if it did
-  final List<String> certServers;
+  // The servers whose own certificates the frame trusts, null on firmware
+  // that trusts none, and why its last picture from a URL failed, if it did
+  final List<String>? certServers;
   final String lastFetchError;
 
   // Power
@@ -109,7 +109,7 @@ class DeviceConfig {
     required this.sleepScheduleStart,
     required this.sleepScheduleEnd,
     required this.deepSleepEnabled,
-    this.certServers = const [],
+    this.certServers,
     this.lastFetchError = '',
     this.lowBatteryBadge,
     this.lowBatteryThreshold,
@@ -180,7 +180,8 @@ class DeviceConfig {
         {'ca_cert_set': true, 'ca_cert_server': final String server}
             when server.isNotEmpty =>
           [server],
-        _ => const [],
+        {'ca_cert_set': _} => const [],
+        _ => null,
       },
       lastFetchError: json['last_fetch_error'] as String? ?? '',
       lowBatteryBadge: json['low_battery_indicator'] as bool?,
