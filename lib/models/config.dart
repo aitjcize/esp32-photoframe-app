@@ -55,8 +55,16 @@ class DeviceConfig {
   final int sleepScheduleStart; // minutes from midnight
   final int sleepScheduleEnd;
 
+  // The servers whose own certificates the frame trusts, and why its last
+  // picture from a URL failed, if it did
+  final List<String> certServers;
+  final String lastFetchError;
+
   // Power
   final bool deepSleepEnabled;
+  // A badge on the picture below this percentage. Null on firmware without.
+  final bool? lowBatteryBadge;
+  final int? lowBatteryThreshold;
   final BluetoothWakeConfig? bluetoothWake;
 
   // Home Assistant
@@ -65,6 +73,9 @@ class DeviceConfig {
   // AI
   final String openaiApiKey;
   final String googleApiKey;
+
+  // Null on firmware without the setting
+  final bool? debugLog;
 
   const DeviceConfig({
     required this.deviceName,
@@ -98,6 +109,11 @@ class DeviceConfig {
     required this.sleepScheduleStart,
     required this.sleepScheduleEnd,
     required this.deepSleepEnabled,
+    this.certServers = const [],
+    this.lastFetchError = '',
+    this.lowBatteryBadge,
+    this.lowBatteryThreshold,
+    this.debugLog,
     this.bluetoothWake,
     required this.haUrl,
     required this.openaiApiKey,
@@ -156,6 +172,20 @@ class DeviceConfig {
       sleepScheduleEnd: (json['sleep_schedule_end'] as num?)?.toInt() ?? 0,
       bluetoothWake: BluetoothWakeConfig.parse(json),
       deepSleepEnabled: json['deep_sleep_enabled'] as bool? ?? false,
+      certServers: switch (json) {
+        {'ca_cert_servers': final List servers} => [
+          for (final s in servers) '$s',
+        ],
+        // Firmware that kept one
+        {'ca_cert_set': true, 'ca_cert_server': final String server}
+            when server.isNotEmpty =>
+          [server],
+        _ => const [],
+      },
+      lastFetchError: json['last_fetch_error'] as String? ?? '',
+      lowBatteryBadge: json['low_battery_indicator'] as bool?,
+      lowBatteryThreshold: (json['low_battery_threshold'] as num?)?.toInt(),
+      debugLog: json['debug_log_enabled'] as bool?,
       haUrl: json['ha_url'] as String? ?? '',
       openaiApiKey: json['openai_api_key'] as String? ?? '',
       googleApiKey: json['google_api_key'] as String? ?? '',

@@ -24,12 +24,45 @@ class PowerPage extends StatelessWidget {
       return [
         if (here && battery != null && battery.batteryConnected)
           SettingsGroup(children: [_BatteryTile(battery)]),
+        if (config.lowBatteryBadge case final on?)
+          SettingsGroup(
+            title: 'Low battery',
+            children: [
+              SwitchListTile(
+                title: const Text('Low battery badge'),
+                subtitle: const Text(
+                  'On the picture when the battery needs charging',
+                ),
+                value: on,
+                onChanged: (v) => saveSettings(context, provider, {
+                  'low_battery_indicator': v,
+                }),
+              ),
+              if (config.lowBatteryThreshold case final percent? when on)
+                SettingRow(
+                  'Shown at',
+                  '$percent% or less',
+                  onTap: () => pickSetting(
+                    context,
+                    provider,
+                    'Shown at',
+                    'low_battery_threshold',
+                    {for (var p = 5; p <= 50; p += 5) p: '$p% or less'},
+                  ),
+                ),
+            ],
+          ),
         SettingsGroup(
           title: 'Sleep',
           children: [
             SwitchListTile(
               title: const Text('Deep sleep'),
-              subtitle: const Text('Sleep between rotations to save battery'),
+              subtitle: Text(
+                config.deepSleepEnabled
+                    ? 'Sleep between rotations to save battery'
+                    : 'Off: the frame is always on, which empties a battery '
+                          'fast. Only for one on USB power.',
+              ),
               value: config.deepSleepEnabled,
               onChanged: (v) =>
                   saveSettings(context, provider, {'deep_sleep_enabled': v}),
