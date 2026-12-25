@@ -1093,6 +1093,7 @@ class SettingsScreen extends StatelessWidget {
           password: old.password,
           hotspotSsid: hotspotSsid,
           hotspotPassword: hotspotPassword,
+          wakeKey: provider.systemInfo?.wakeKey ?? '',
         ),
         provider.systemInfo?.deviceId ?? '',
       );

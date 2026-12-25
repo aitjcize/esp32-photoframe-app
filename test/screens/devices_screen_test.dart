@@ -306,12 +306,38 @@ void main() {
     expect((await SavedDevices.load()).single.name, 'Frame');
   });
 
+  testWidgets('a frame seen before names the button that wakes it', (
+    tester,
+  ) async {
+    frame.systemInfo['wakeup_key_name'] = 'Green Button';
+    discovery.found = [discovered];
+    await open(tester);
+    await tapAndSettle(tester, find.text('Frame'));
+    final device = (await SavedDevices.load()).single;
+    expect(device.wakeKey, 'Green Button');
+    await tester.pumpWidget(const SizedBox());
+
+    saved([device]);
+    discovery = FakeDiscovery();
+    frame.unreachable = true;
+    await open(tester);
+    await tapAndSettle(tester, find.text('Living room'));
+    expect(find.text("Living room doesn't answer"), findsOneWidget);
+    expect(find.textContaining('(Green Button)'), findsOneWidget);
+    frame.unreachable = false;
+    await tapAndSettle(tester, find.text('Try again'));
+    expect(provider.device, device);
+  });
+
   testWidgets('an unreachable frame says so and stays', (tester) async {
     frame.unreachable = true;
     discovery.found = [discovered];
     await open(tester);
     await tapAndSettle(tester, find.text('Frame'));
-    expect(find.text('Device is offline or unreachable'), findsOneWidget);
+    expect(
+      find.textContaining('asleep or not on your network'),
+      findsOneWidget,
+    );
     expect(find.text('Connecting…'), findsNothing);
     expect(provider.device, isNull);
     expect(await SavedDevices.load(), isEmpty);
@@ -512,7 +538,7 @@ void main() {
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
     await tapAndSettle(tester, find.text('Booth'));
-    expect(find.textContaining('Wake it with its button'), findsOneWidget);
+    expect(find.textContaining('Press its button to wake it'), findsOneWidget);
   });
 
   testWidgets('a lockout says to wait instead of calling it offline', (

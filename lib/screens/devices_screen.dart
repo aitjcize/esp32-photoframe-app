@@ -657,24 +657,22 @@ class DevicesScreenState extends State<DevicesScreen>
           candidate = updated;
           continue;
         }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              // A lockout is the frame refusing this phone for a while after
-              // wrong passwords. It is up; "offline" would send the owner
-              // chasing the network instead of waiting.
-              e is ApiException && e.isRateLimited
-                  ? '${describeLockout(e.retryAfter)} Wait, then try again.'
-                  // A hotspot frame is asleep but for a few minutes after
-                  // its button wakes it
-                  : candidate.isHotspot
-                  ? 'Frame not reachable. Wake it with its button, then try '
-                        'again.'
-                  : 'Device is offline or unreachable',
+        // It answered, so it is up: a lockout after wrong passwords, or it
+        // failed
+        if (e is ApiException) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                e.isRateLimited
+                    ? '${describeLockout(e.retryAfter)} Wait, then try again.'
+                    : 'Not connected: $e',
+              ),
             ),
-          ),
-        );
-        return;
+          );
+          return;
+        }
+        if (!await _offerAgain(candidate)) return;
+        continue;
       }
 
       if (!mounted) return;
@@ -693,12 +691,37 @@ class DevicesScreenState extends State<DevicesScreen>
               ? sysInfo.deviceName
               : connected.name,
           id: sysInfo.deviceId.isEmpty ? null : sysInfo.deviceId,
+          wakeKey: sysInfo.wakeKey,
         ),
       );
       if (!mounted) return;
       return _showFrame(provider, picture);
     }
   }
+
+  /// Says how to wake a frame that didn't answer. Whether to try again.
+  Future<bool> _offerAgain(Device device) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text("${device.name} doesn't answer"),
+          content: Text(
+            'It is asleep${device.isHotspot ? '' : ' or not on your network'}. '
+            '${device.wakeHint} Then try again.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 
   // The app couldn't join a hotspot frame: asleep, or its hotspot password
   // changed (switched again from the web UI, or another phone). Its screen

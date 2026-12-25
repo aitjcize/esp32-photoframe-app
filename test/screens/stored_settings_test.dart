@@ -501,7 +501,10 @@ void main() {
   testWidgets('without a server the frame is just offline', (tester) async {
     await run(tester, connect: false);
     await open(tester);
-    expect(find.text('Device is offline or unreachable'), findsOneWidget);
+    expect(
+      find.textContaining('asleep or not on your network'),
+      findsOneWidget,
+    );
     expect(find.byType(SettingsScreen), findsNothing);
   });
 
@@ -509,7 +512,10 @@ void main() {
     server.frameConfig = null;
     await run(tester);
     await open(tester);
-    expect(find.text('Device is offline or unreachable'), findsOneWidget);
+    expect(
+      find.textContaining('asleep or not on your network'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a frame with a radio need not be woken for them', (

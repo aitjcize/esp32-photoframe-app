@@ -28,6 +28,10 @@ class Device {
   /// The frame's own ID, once it has announced or reported it.
   final String id;
 
+  /// What the frame calls the button that wakes it, for when it can no longer
+  /// say so. Empty when unknown.
+  final String wakeKey;
+
   const Device({
     required this.name,
     required this.host,
@@ -36,7 +40,13 @@ class Device {
     this.hotspotSsid = '',
     this.hotspotPassword = '',
     this.id = '',
+    this.wakeKey = '',
   });
+
+  /// What to do for a frame that sleeps
+  String get wakeHint => wakeKey.isEmpty
+      ? 'Press its button to wake it.'
+      : 'Press its wake button ($wakeKey) to wake it.';
 
   String get baseUrl => 'http://$host:$port';
 
@@ -64,6 +74,7 @@ class Device {
     String? hotspotSsid,
     String? hotspotPassword,
     String? id,
+    String? wakeKey,
   }) => Device(
     name: name ?? this.name,
     host: host,
@@ -72,6 +83,7 @@ class Device {
     hotspotSsid: hotspotSsid ?? this.hotspotSsid,
     hotspotPassword: hotspotPassword ?? this.hotspotPassword,
     id: id ?? this.id,
+    wakeKey: wakeKey ?? this.wakeKey,
   );
 
   Map<String, dynamic> toJson() => {
@@ -84,6 +96,7 @@ class Device {
     if (hotspotSsid.isNotEmpty) 'hotspot_ssid': hotspotSsid,
     if (hotspotPassword.isNotEmpty) 'hotspot_password': hotspotPassword,
     if (id.isNotEmpty) 'id': id,
+    if (wakeKey.isNotEmpty) 'wake_key': wakeKey,
   };
 
   factory Device.fromJson(Map<String, dynamic> json) => Device(
@@ -94,6 +107,7 @@ class Device {
     hotspotSsid: json['hotspot_ssid'] as String? ?? '',
     hotspotPassword: json['hotspot_password'] as String? ?? '',
     id: json['id'] as String? ?? '',
+    wakeKey: json['wake_key'] as String? ?? '',
   );
 
   @override
@@ -129,6 +143,9 @@ class SystemInfo {
   /// Whether the frame can join a tailnet by itself
   final bool tailscaleSupported;
 
+  /// What is printed on or known as the button that wakes it
+  final String wakeKey;
+
   const SystemInfo({
     required this.deviceName,
     required this.deviceId,
@@ -141,6 +158,7 @@ class SystemInfo {
     this.displayType = '',
     this.wakeRadio,
     this.tailscaleSupported = false,
+    this.wakeKey = '',
   });
 
   double get storageUsedPercent =>
@@ -171,6 +189,7 @@ class SystemInfo {
       displayType: json['display_type'] as String? ?? '',
       wakeRadio: parseWakeRadio(json),
       tailscaleSupported: json['tailscale_supported'] == true,
+      wakeKey: json['wakeup_key_name'] as String? ?? '',
     );
   }
 }

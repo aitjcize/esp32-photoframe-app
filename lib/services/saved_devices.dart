@@ -125,6 +125,7 @@ class SavedDevices {
     final named = device.copyWith(
       name: info.deviceName.isEmpty ? null : info.deviceName,
       id: info.deviceId.isEmpty ? null : info.deviceId,
+      wakeKey: info.wakeKey,
     );
     await _change((devices) {
       final old = devices.where((d) => d == device).firstOrNull;
