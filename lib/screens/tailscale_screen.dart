@@ -93,7 +93,7 @@ class _TailscaleScreenState extends State<TailscaleScreen> {
     ApiException(isUnauthorized: true) =>
       'it wants its password. Enter it in the settings.',
     ApiException(isRateLimited: true) => describeLockout(e.retryAfter),
-    ApiException() => e.body,
+
     _ => '$e',
   };
 

@@ -542,12 +542,23 @@ void main() {
       }
     });
 
-    test('toString names the status and body', () {
-      expect(
-        const ApiException(418, 'teapot').toString(),
-        'ApiException(418): teapot',
-      );
-    });
+    for (final (body, message) in [
+      // Settings and actions
+      ('{"status":"error","message":"Bad zone"}', 'Bad zone'),
+      // The password gate and WiFi modes
+      ('{"error":"authentication required"}', 'authentication required'),
+      // The web server's own refusals
+      ('Invalid JSON', 'Invalid JSON'),
+      ('', 'the frame answered with HTTP 418'),
+      ('{"status":"error"}', 'the frame answered with HTTP 418'),
+      ('{"message":"","error":"Why"}', 'Why'),
+      ('<html>Teapot</html>', 'the frame answered with HTTP 418'),
+      ('[1]', '[1]'),
+    ]) {
+      test('a refusal with "$body" says "$message"', () {
+        expect(ApiException(418, body).toString(), message);
+      });
+    }
   });
 
   group('parseRetryAfter', () {

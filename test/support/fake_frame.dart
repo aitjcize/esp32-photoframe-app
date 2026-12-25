@@ -193,6 +193,10 @@ class FakeFrame {
   /// body instead of handling them.
   final Map<String, int> failures = {};
 
+  /// Answer these requests ("METHOD /path") with 400 and this message, as the
+  /// firmware puts it
+  final Map<String, String> refusals = {};
+
   /// Requests ("METHOD /path") that arrive, but whose reply is lost
   final Set<String> lostReplies = {};
 
@@ -251,6 +255,7 @@ class FakeFrame {
     if (failure != null) {
       return http.Response('{"error":"injected failure"}', failure);
     }
+    if (refusals[route] case final message?) return _refuse(message);
     if (password.isNotEmpty &&
         request.url.path != '/api/time' &&
         request.headers['authorization'] != authHeader(password)) {
@@ -336,16 +341,14 @@ class FakeFrame {
           password = next;
           config['http_auth_enabled'] = next.isNotEmpty;
         }
-        config.addAll(updates);
         if (updates['device_name'] is String) {
           systemInfo['device_name'] = updates['device_name'];
         }
-        return _json({'status': 'success'});
+        return _apply(updates);
       case 'POST /api/config':
         final raw = jsonDecode(request.body) as Map<String, dynamic>;
         rawConfigs.add(raw);
-        config.addAll(raw);
-        return _json({'status': 'success'});
+        return _apply(raw);
       case 'POST /api/display-image':
         final upload = Upload(null, parseMultipart(request));
         uploads.add(upload);
@@ -498,6 +501,54 @@ class FakeFrame {
       default:
         return http.Response('{"error":"not found"}', 404);
     }
+  }
+
+  http.Response _refuse(String message) =>
+      _json({'status': 'error', 'message': message}, 400);
+
+  /// A value the firmware refuses is reported, and the rest still applies
+  /// (config_apply.c).
+  http.Response _apply(Map<String, dynamic> updates) {
+    String? error;
+    bool address(Object? v) =>
+        v is String && RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(v);
+    final values = Map.of(updates);
+    void check(String key, bool Function(Object? v) ok, String message) {
+      if (!values.containsKey(key) || ok(values[key])) return;
+      values.remove(key);
+      error = message;
+    }
+
+    check(
+      'display_rotation_deg',
+      (v) => v == 0 || v == 180,
+      'Display rotation must be 0 or 180 degrees',
+    );
+    check('timezone', (v) => v != '', 'Time zone must not be empty');
+    const addresses = {
+      'static_ip': 'Invalid static IP address',
+      'static_netmask': 'Invalid static netmask',
+      'static_gateway': 'Invalid static gateway',
+    };
+    addresses.forEach((key, message) {
+      check(key, (v) => v == '' || address(v), message);
+    });
+    check(
+      'dns_server',
+      (v) => v == '' || address(v),
+      'Invalid DNS server address',
+    );
+    if (values['ip_mode'] == 'static') {
+      final all = {'static_netmask': '255.255.255.0', ...config, ...values};
+      addresses.forEach((key, message) {
+        if (address(all[key])) return;
+        values.remove('ip_mode');
+        error = message;
+      });
+    }
+    config.addAll(values);
+    final message = error;
+    return message == null ? _json({'status': 'success'}) : _refuse(message);
   }
 
   void _rotate() {

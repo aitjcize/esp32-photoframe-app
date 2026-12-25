@@ -572,7 +572,7 @@ void main() {
       final loading = <bool>[];
       provider.addListener(() => loading.add(provider.loading));
       await provider.refreshAll();
-      expect(provider.error, contains('ApiException(500)'));
+      expect(provider.error, 'injected failure');
       expect(loading.first, isTrue);
       expect(loading.last, isFalse);
     });
@@ -644,8 +644,19 @@ void main() {
       provider = await connectedProvider(frame);
       frame.failures['PATCH /api/config'] = 400;
       await provider.updateConfig({'timezone': 'bad'});
-      expect(provider.error, contains('400'));
+      expect(provider.error, 'injected failure');
       expect(provider.config!.timezone, 'UTC0');
+    });
+
+    test('a change refused in part shows what the frame did take', () async {
+      provider = await connectedProvider(frame);
+      final error = await provider.updateConfig({
+        'display_rotation_deg': 90,
+        'timezone': 'CST-8',
+      });
+      expect('$error', 'Display rotation must be 0 or 180 degrees');
+      expect(provider.config!.displayRotationDeg, 0);
+      expect(provider.config!.timezone, 'CST-8');
     });
 
     test('rotateImage advances the current image', () async {
@@ -683,7 +694,7 @@ void main() {
         throwsA(isA<ApiException>()),
       );
       expect(provider.albums[1].enabled, isTrue);
-      expect(provider.error, contains('500'));
+      expect(provider.error, 'injected failure');
     });
 
     test('setAlbumEnabled on an unknown album sends nothing', () async {
@@ -698,17 +709,17 @@ void main() {
       'refreshBattery, refreshConfig and refreshAlbums report errors',
       () async {
         provider = await connectedProvider(frame);
-        frame.failures['GET /api/config'] = 500;
+        frame.refusals['GET /api/config'] = 'no settings';
         await provider.refreshConfig();
-        expect(provider.error, contains('500'));
-        frame.failures['GET /api/albums'] = 502;
+        expect(provider.error, 'no settings');
+        frame.refusals['GET /api/albums'] = 'no albums';
         await provider.refreshAlbums();
-        expect(provider.error, contains('502'));
+        expect(provider.error, 'no albums');
         // The battery is optional: its failure is swallowed.
-        frame.failures['GET /api/battery'] = 500;
+        frame.refusals['GET /api/battery'] = 'no battery';
         await provider.refreshBattery();
-        expect(provider.error, contains('502'));
-        frame.failures.clear();
+        expect(provider.error, 'no albums');
+        frame.refusals.clear();
         frame.battery!['battery_level'] = 12;
         await provider.refreshBattery();
         expect(provider.batteryInfo!.level, 12);

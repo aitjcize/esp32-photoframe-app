@@ -15,8 +15,16 @@ String _notStored(Object error) =>
     ? 'Your server did not confirm the change: ${error.message}'
     : 'Not saved: $error';
 
+/// Why [updateConfig] didn't save on the frame. Without an answer the frame
+/// may have the change all the same.
+String describeNotSaved(Object error) =>
+    error is ApiException || error is FrameAsleepException
+    ? 'Not saved: $error'
+    : 'The frame did not confirm the change. Check it and try again.';
+
 /// Saves [updates] on the frame, or on the server if that has its settings.
-/// Offers again what a frame that stayed asleep didn't get
+/// Says why when that fails, and offers to try again, unless the frame
+/// refused the value.
 Future<void> saveSettings(
   BuildContext context,
   DeviceProvider provider,
@@ -30,11 +38,11 @@ Future<void> saveSettings(
     final stored = provider.stored != null;
     final error = await provider.updateConfig(updates);
     if (error == null || !messenger.mounted) return;
-    if (!stored && error is! FrameAsleepException) return;
+    final refused = error is ApiException && error.statusCode == 400;
     messenger.showSnackBar(
       SnackBar(
-        content: Text(stored ? _notStored(error) : 'Not saved: $error'),
-        action: provider.device == device
+        content: Text(stored ? _notStored(error) : describeNotSaved(error)),
+        action: provider.device == device && !refused
             ? SnackBarAction(label: 'Try again', onPressed: send)
             : null,
       ),

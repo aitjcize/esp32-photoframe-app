@@ -910,15 +910,7 @@ class DeviceProvider extends ChangeNotifier {
           "(\"I already know the frame's password\").";
     }
     if (e.statusCode == 400) {
-      String? detail;
-      try {
-        // Config errors come as {"status":"error","message":...}; the auth
-        // gate's own refusals as {"error":...}.
-        final body = jsonDecode(e.body) as Map<String, dynamic>;
-        detail = (body['message'] ?? body['error']) as String?;
-      } catch (_) {}
-      return 'The frame refused the new password'
-          '${detail == null || detail.isEmpty ? '' : ': $detail'}. '
+      return 'The frame refused the new password: ${e.message}. '
           'The password was not changed.';
     }
     return 'The frame could not change the password (HTTP ${e.statusCode}). '
@@ -1395,6 +1387,15 @@ class DeviceProvider extends ChangeNotifier {
       return null;
     } catch (e) {
       if (!_isCurrent(client)) return e;
+      // Refused is not all undone: the frame keeps the rest of the change
+      if (e is ApiException && e.statusCode == 400) {
+        try {
+          await _refreshConfig();
+        } catch (_) {
+          // The refusal is what to report
+        }
+        if (!_isCurrent(client)) return e;
+      }
       _error = e.toString();
       notifyListeners();
       return e;

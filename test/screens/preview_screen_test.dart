@@ -322,7 +322,7 @@ void main() {
       await pumpUntil(
         tester,
         () => find
-            .textContaining('The frame was not updated: ApiException(500)')
+            .textContaining('The frame was not updated: injected failure')
             .evaluate()
             .isNotEmpty,
       );

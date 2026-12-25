@@ -143,6 +143,33 @@ void main() {
     expect(find.text('Hall'), findsOneWidget);
   });
 
+  testWidgets("a refused change says why, in the frame's words", (
+    tester,
+  ) async {
+    frame.refusals['PATCH /api/config'] = 'Invalid DNS server address';
+    await open(tester);
+    await tapTile(tester, 'Orientation');
+    await tester.tap(find.text('Portrait'));
+    await tester.pumpAndSettle();
+    expect(find.text('Not saved: Invalid DNS server address'), findsOne);
+    // Which it would refuse again
+    expect(find.text('Try again'), findsNothing);
+  });
+
+  testWidgets('a change without an answer can be tried again', (tester) async {
+    frame.lostReplies.add('PATCH /api/config');
+    await open(tester);
+    await tapTile(tester, 'Orientation');
+    await tester.tap(find.text('Portrait'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('did not confirm the change'), findsOne);
+    frame.lostReplies.clear();
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(frame.config['display_orientation'], 'portrait');
+    expect(find.text('Portrait'), findsOne);
+  });
+
   testWidgets('cancelling an edit sends nothing', (tester) async {
     await open(tester);
     await tapTile(tester, 'Timezone');
@@ -588,8 +615,8 @@ void main() {
       await tapTile(tester, 'IP configuration');
       await tester.tap(find.text('Static IP'));
       await tester.pumpAndSettle();
-      expect(frame.patches.last, {'ip_mode': 'static'});
-      expect(find.text('IP address'), findsOneWidget);
+      expect(find.text('Not saved: Invalid static gateway'), findsOneWidget);
+      expect(find.text('IP address'), findsNothing);
     });
   });
 
@@ -925,7 +952,7 @@ void main() {
       await tapTile(tester, 'Put the frame to sleep');
       await tester.tap(find.widgetWithText(FilledButton, 'Sleep'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Failed: ApiException(500)'), findsOneWidget);
+      expect(find.text('Failed: injected failure'), findsOneWidget);
       expect(find.text('Factory reset'), findsOneWidget);
     });
 

@@ -587,6 +587,26 @@ class ApiException implements Exception {
   /// passwords (esp32-photoframe #130).
   bool get isRateLimited => statusCode == 429;
 
+  /// What went wrong, in the frame's own words. It answers with JSON
+  /// (`message` or `error`) or with plain text.
+  String get message {
+    var text = body.trim();
+    try {
+      final data = jsonDecode(text);
+      if (data is Map) {
+        text = [
+          for (final key in const ['message', 'error'])
+            if (data[key] case final String words) words.trim(),
+        ].firstWhere((words) => words.isNotEmpty, orElse: () => '');
+      }
+    } on FormatException {
+      // Plain text
+    }
+    return text.isEmpty || text.startsWith('<')
+        ? 'the frame answered with HTTP $statusCode'
+        : text;
+  }
+
   @override
-  String toString() => 'ApiException($statusCode): $body';
+  String toString() => message;
 }

@@ -518,16 +518,20 @@ class SettingsScreen extends StatelessWidget {
                             builder: (_) => BluetoothWakeSettings(config: wake),
                           );
                           if (result == null || !context.mounted) return;
-                          await provider.updateConfig(result.toPatch());
+                          final error = await provider.updateConfig(
+                            result.toPatch(),
+                          );
                           if (context.mounted &&
                               !mapEquals(
                                 provider.config?.bluetoothWake?.toPatch(),
                                 result.toPatch(),
                               )) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
+                              SnackBar(
                                 content: Text(
-                                  'Could not confirm Bluetooth Wake settings.',
+                                  error is ApiException
+                                      ? describeNotSaved(error)
+                                      : 'Could not confirm Bluetooth Wake settings.',
                                 ),
                               ),
                             );
@@ -1461,20 +1465,12 @@ class _HomeWifiDialogState extends State<_HomeWifiDialog> {
       setState(() {
         _joining = false;
         _error = e is ApiException
-            ? _refusal(e)
+            ? e.message
             : e is TimeoutException
             ? "The frame didn't answer. If it switched, it shows a QR code "
                   'for its address once it is on the network.'
             : 'Failed: $e';
       });
-    }
-  }
-
-  static String _refusal(ApiException e) {
-    try {
-      return (jsonDecode(e.body) as Map)['error'] as String;
-    } catch (_) {
-      return 'The frame refused (HTTP ${e.statusCode})';
     }
   }
 
@@ -1670,7 +1666,7 @@ class _OtaSectionState extends State<_OtaSection> {
       if (mounted) await _loadStatus();
     } catch (e) {
       if (!mounted) return;
-      final message = e is ApiException ? e.body : e.toString();
+      final message = e.toString();
       if (e is FrameAsleepException) {
         _fail('Failed to $action: $message');
         return;

@@ -144,7 +144,7 @@ void main() {
       await open(tester);
       await tapAndSettle(tester, tiles().first);
       await tapAndSettle(tester, find.text('Show on frame'));
-      expect(find.textContaining('not updated: ApiException(500)'), findsOne);
+      expect(find.textContaining('not updated: injected failure'), findsOne);
     });
 
     testWidgets('next image rotates the frame', (tester) async {
@@ -549,6 +549,19 @@ void main() {
       expect(ble.calls, isEmpty);
     });
 
+    testWidgets('a next picture the frame cannot fetch says why', (
+      tester,
+    ) async {
+      frame.refusals['POST /api/rotate'] = 'HTTP 404 from the image URL';
+      await open(tester);
+      await tester.tap(find.text('Next picture'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('The frame was not updated: HTTP 404 from the image URL'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('wakes for next image', (tester) async {
       await open(tester);
       frame.unreachable = true;
@@ -622,7 +635,10 @@ void main() {
     });
 
     test('anything else says what it can', () {
-      expect(describeMoveFailure(const ApiException(500, '')), 'HTTP 500');
+      expect(
+        describeMoveFailure(const ApiException(500, '')),
+        'the frame answered with HTTP 500',
+      );
       expect(describeMoveFailure(Exception('offline')), 'Exception: offline');
     });
   });

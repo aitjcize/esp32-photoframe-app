@@ -930,7 +930,7 @@ String describeMoveFailure(Object error) {
       status == 405) {
     return "update the frame's firmware to move images";
   }
-  return error.body.isEmpty ? 'HTTP $status' : error.body;
+  return error.message;
 }
 
 /// In place of the frame's own photos, which only it has.
