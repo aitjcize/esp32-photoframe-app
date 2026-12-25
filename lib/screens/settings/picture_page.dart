@@ -1,7 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../../models/server.dart';
+import '../../providers/device_provider.dart';
+import '../../providers/server_provider.dart';
+import '../../services/epaper/image_processor.dart' show ScaleMode;
+import '../../services/epaper/processing_settings.dart';
+import '../../services/server_client.dart';
+import '../../widgets/processing_controls.dart';
 import '../../widgets/settings_group.dart';
+import '../picture_style_screen.dart';
 import '../schedule_editing.dart';
+import 'processing_page.dart';
 import 'settings_page.dart';
 
 /// How pictures look on the frame.
@@ -12,6 +22,7 @@ class PicturePage extends StatelessWidget {
   Widget build(BuildContext context) => SettingsPage(
     title: 'Picture',
     children: (context, provider, config) => [
+      _Look(provider.processingSettings),
       SettingsGroup(
         title: 'Mounting',
         children: [
@@ -40,4 +51,71 @@ class PicturePage extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// How pictures are processed, and what the server adds to them if it has the
+/// open frame.
+class _Look extends StatefulWidget {
+  const _Look(this.processing);
+
+  final Map<String, dynamic>? processing;
+
+  @override
+  State<_Look> createState() => _LookState();
+}
+
+class _LookState extends State<_Look> {
+  ServerFrame? _frame;
+
+  @override
+  void initState() {
+    super.initState();
+    _find();
+  }
+
+  Future<void> _find() async {
+    final server = context.read<ServerProvider?>();
+    final provider = context.read<DeviceProvider>();
+    if (server == null || !server.isConnected) return;
+    try {
+      final frame = matchServerFrame(
+        await server.frames(),
+        number: provider.stored?.frameAt(server.address)?.id,
+        frameId: provider.systemInfo?.deviceId ?? provider.device?.id ?? '',
+        host: provider.device?.host ?? '',
+      );
+      if (mounted) setState(() => _frame = frame);
+    } on ServerException catch (e) {
+      debugPrint('The frame on the server: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsGroup(
+    title: 'Look',
+    children: [
+      SettingRow(
+        'Image processing',
+        _summary,
+        onTap: () => openSettingsPage(context, const ProcessingPage()),
+      ),
+      if (_frame case final frame?)
+        SettingRow(
+          'Picture style',
+          'Collage, date, weather and events',
+          onTap: () =>
+              openSettingsPage(context, PictureStyleScreen(frame: frame)),
+        ),
+    ],
+  );
+
+  String get _summary {
+    final json = widget.processing;
+    if (json == null) return 'Colors, contrast and fit';
+    final settings = ProcessingSettings.fromJson(json);
+    final preset = presetName(presetOf(settings.params));
+    return settings.scaleMode == ScaleMode.fit
+        ? '$preset, shows all of a photo'
+        : '$preset, fills the frame';
+  }
 }

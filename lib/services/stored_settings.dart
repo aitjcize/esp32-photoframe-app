@@ -16,6 +16,8 @@ class StoredSettings {
     this.frame,
     this._config,
     this._urls,
+    this._processing,
+    this.palette,
   );
 
   final ServerProvider _server;
@@ -23,9 +25,14 @@ class StoredSettings {
   final ServerFrame frame;
   final Set<String> _urls;
   Map<String, dynamic> _config;
+  Map<String, dynamic>? _processing;
+
+  /// What the panel's colors look like, if the frame told
+  final Map<String, dynamic>? palette;
 
   /// Changes being sent, and those that go with the next request
   Map<String, dynamic> _sending = {}, _waiting = {};
+  Map<String, dynamic>? _sendingProcessing, _waitingProcessing;
   Future<void> _last = Future.value();
   Future<void>? _next;
 
@@ -33,6 +40,10 @@ class StoredSettings {
 
   /// With the changes not saved yet
   Map<String, dynamic> get config => {..._config, ..._sending, ..._waiting};
+
+  /// How the frame makes its pictures, null if it never told
+  Map<String, dynamic>? get processing =>
+      _waitingProcessing ?? _sendingProcessing ?? _processing;
 
   /// Null if the server has none of the frame [find] picks.
   static Future<StoredSettings?> load(
@@ -54,6 +65,8 @@ class StoredSettings {
               frame,
               stored.config,
               stored.urls,
+              stored.processing,
+              stored.palette,
             );
     });
   }
@@ -79,9 +92,13 @@ class StoredSettings {
         : now['rotation_mode'] == 'url' && here(now['image_url']);
   }
 
-  /// Saves [updates], with others made while an earlier save was under way.
-  Future<void> save(Map<String, dynamic> updates) {
+  /// Saves [updates], and all of [processing] if given, with others made while an earlier save was under way.
+  Future<void> save(
+    Map<String, dynamic> updates, {
+    Map<String, dynamic>? processing,
+  }) {
     _waiting = {..._waiting, ...updates};
+    _waitingProcessing = processing ?? _waitingProcessing;
     state = StoredState.saving;
     return _next ??= _last = _last.then(
       (_) => _send(),
@@ -93,6 +110,8 @@ class StoredSettings {
     _next = null;
     _sending = _waiting;
     _waiting = {};
+    final processing = _sendingProcessing = _waitingProcessing;
+    _waitingProcessing = null;
     var result = StoredState.untouched;
     try {
       await _server.use(at: _address, (client) async {
@@ -103,15 +122,19 @@ class StoredSettings {
         final pushed = await client.saveConfig(frame, {
           for (final MapEntry(:key, :value) in next.entries)
             if (!_framesOwn(key)) key: value,
-        });
+        }, processing: processing);
         _config = next;
+        _processing = processing ?? _processing;
         result = pushed == 'synced'
             ? StoredState.onFrame
             : StoredState.onServer;
       });
     } finally {
       _sending = {};
-      state = _waiting.isEmpty ? result : StoredState.saving;
+      _sendingProcessing = null;
+      state = _waiting.isEmpty && _waitingProcessing == null
+          ? result
+          : StoredState.saving;
     }
   }
 

@@ -1018,7 +1018,7 @@ void main() {
       expect(frame.rawConfigs.single, {'timezone': 'JST-9'});
       expect(frame.processingSettings, processing);
       expect(provider.processingSettings, processing);
-      expect(provider.grayWhiteY, 0.6);
+      expect(provider.paletteSettings!['white_y'], 0.6);
     });
 
     testWidgets('a password in it is used from then on', (tester) async {

@@ -310,22 +310,8 @@ void main() {
       frame.paletteSettings = {'black_y': 0.02, 'white_y': 0.6, 'gamma': 1.3};
       provider = await connectedProvider(frame);
       expect(provider.processingSettings!['toneMode'], 'contrast');
-      expect(provider.grayBlackY, 0.02);
-      expect(provider.grayWhiteY, 0.6);
-      expect(provider.grayGamma, 1.3);
+      expect(provider.paletteSettings, frame.paletteSettings);
       expect(provider.config!.deviceName, 'Study');
-    });
-
-    test('a color panel reports no gray calibration', () async {
-      frame.paletteSettings = {
-        'grays': [
-          [0, 0, 0],
-        ],
-      };
-      provider = await connectedProvider(frame);
-      expect(provider.grayBlackY, isNull);
-      expect(provider.grayWhiteY, isNull);
-      expect(provider.grayGamma, isNull);
     });
 
     test('a hotspot frame is not pinged while the app is away on the '

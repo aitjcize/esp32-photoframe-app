@@ -14,6 +14,7 @@ import '../services/api_client.dart';
 import '../services/frame_pictures.dart';
 import '../services/hotspot_wifi.dart';
 import '../services/saved_devices.dart';
+import '../services/epaper/panel.dart';
 import '../services/stored_settings.dart';
 import '../services/wifi_binding.dart';
 
@@ -457,23 +458,43 @@ class DeviceProvider extends ChangeNotifier {
 
   /// Whether a password is stored for the connected frame.
   bool get hasPassword => _device?.password.isNotEmpty ?? false;
-  Map<String, dynamic>? get processingSettings => _processingSettings;
-  Map<String, dynamic>? get paletteSettings => _paletteSettings;
 
-  /// Relative luminance (Y, 0..1) of the panel's full black, as reported by a
-  /// GC16 device's palette response (`{"black_y": ...}`). Null when absent or
-  /// when the panel is color (the palette response carries a grays array
-  /// instead). Drives the calibrated grayscale preview ramp.
-  double? get grayBlackY => (_paletteSettings?['black_y'] as num?)?.toDouble();
+  /// How the frame makes its pictures; see [ProcessingSettings]
+  Map<String, dynamic>? get processingSettings =>
+      _stored?.processing ?? _processingSettings;
+  Map<String, dynamic>? get paletteSettings =>
+      _stored?.palette ?? _paletteSettings;
 
-  /// Relative luminance (Y, 0..1) of the panel's full white. See [grayBlackY].
-  double? get grayWhiteY => (_paletteSettings?['white_y'] as num?)?.toDouble();
+  /// The open frame's panel, as it hangs
+  Panel get panel {
+    final info = _systemInfo, kept = _stored?.frame;
+    return Panel(
+      width: info?.displayWidth ?? kept?.width ?? 0,
+      height: info?.displayHeight ?? kept?.height ?? 0,
+      portrait: _config?.displayOrientation == 'portrait',
+      grayLevels: grayLevelsOf(info?.displayType ?? kept?.displayType ?? ''),
+      measured: paletteSettings,
+    );
+  }
 
-  /// Per-panel grayscale gamma shaping the mid-level perceived ramp, as reported
-  /// by a GC16 device's palette response (`{"gamma": ...}`). 1.0 = perceptually
-  /// linear; >1 darkens mid-tones, <1 lightens. Null when absent. See
-  /// [grayBlackY].
-  double? get grayGamma => (_paletteSettings?['gamma'] as num?)?.toDouble();
+  /// Has the frame make its pictures as in [settings] from now on. Returns why
+  /// it failed, or null.
+  Future<Object?> updateProcessing(Map<String, dynamic> settings) async {
+    if (_stored case final stored?) {
+      return _updateStored(stored, const {}, processing: settings);
+    }
+    final client = _apiClient;
+    if (client == null) return 'The frame is not connected.';
+    try {
+      await client.setProcessingSettings(settings);
+      if (!_isCurrent(client)) return null;
+      _processingSettings = settings;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return e;
+    }
+  }
 
   Device? get device => _device;
   ApiClient? get apiClient => _apiClient;
@@ -1331,15 +1352,16 @@ class DeviceProvider extends ChangeNotifier {
 
   Future<Object?> _updateStored(
     StoredSettings stored,
-    Map<String, dynamic> updates,
-  ) async {
+    Map<String, dynamic> updates, {
+    Map<String, dynamic>? processing,
+  }) async {
     void show() {
       if (_disposed || !identical(stored, _stored)) return;
       _config = DeviceConfig.fromJson(stored.config);
       notifyListeners();
     }
 
-    final saved = stored.save(updates);
+    final saved = stored.save(updates, processing: processing);
     show();
     try {
       await saved;

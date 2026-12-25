@@ -84,6 +84,9 @@ class FakeServer {
   /// The settings it last had from a frame
   Map<String, Object?>? frameConfig;
 
+  Map<String, Object?>? frameProcessing;
+  Map<String, Object?>? framePalette;
+
   /// What it says of handing changed settings to the frame, and what holds that
   /// answer back while set
   String pushResult = 'offline';
@@ -261,12 +264,21 @@ class FakeServer {
       });
     }
     if (call.startsWith('GET') && url.path.endsWith('/config')) {
-      return json({'server_urls': frameUrls, 'config': ?frameConfig});
+      return json({
+        'server_urls': frameUrls,
+        'config': ?frameConfig,
+        'processing_settings': ?frameProcessing,
+        'color_palette': ?framePalette,
+      });
     }
     if (call.startsWith('PUT') && url.path.endsWith('/config')) {
       final pushed = pushResult;
       await pushGate;
-      frameConfig = {...(jsonDecode(request.body) as Map)['config'] as Map};
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      frameConfig = {...body['config'] as Map};
+      frameProcessing =
+          body['processing_settings'] as Map<String, Object?>? ??
+          frameProcessing;
       return json({'status': 'updated', 'push_result': pushed});
     }
     if (call == 'POST /api/auth/tokens') return json({'token': 'new-token'});

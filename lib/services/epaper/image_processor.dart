@@ -812,6 +812,21 @@ Uint8List processPreview(
   );
 }
 
+/// The same as [processPreview], in a background isolate.
+Future<Uint8List> processPreviewInBackground(
+  PreparedImage prepared, {
+  ProcessingParams params = const ProcessingParams(),
+  String backgroundColor = 'white',
+  PalettePair palette = defaultPalette,
+}) => Isolate.run(
+  () => processPreview(
+    prepared,
+    params: params,
+    backgroundColor: backgroundColor,
+    palette: palette,
+  ),
+);
+
 /// Process a prepared image for device output in a background isolate.
 /// Returns EPDGZ bytes ready to send to the device.
 Future<Uint8List> processForDeviceInBackground(

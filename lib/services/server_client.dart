@@ -264,7 +264,8 @@ class ServerClient {
     })
   >
   frameConfig(ServerFrame frame) async {
-    final (:config, :urls) = await storedConfig(frame);
+    final stored = await storedConfig(frame);
+    final config = stored.config, urls = stored.urls;
     final schedules = config['rotate_schedules'];
     return (
       urls: urls,
@@ -279,11 +280,18 @@ class ServerClient {
     );
   }
 
-  /// The settings the server keeps for [frame], empty if it has none yet, and
-  /// the URLs in them that are its own.
-  Future<({Map<String, dynamic> config, Set<String> urls})> storedConfig(
-    ServerFrame frame,
-  ) async {
+  /// The settings the server keeps for [frame], empty if it has none yet, with
+  /// the URLs in them that are its own, how the frame makes its pictures and
+  /// what its colors look like.
+  Future<
+    ({
+      Map<String, dynamic> config,
+      Set<String> urls,
+      Map<String, dynamic>? processing,
+      Map<String, dynamic>? palette,
+    })
+  >
+  storedConfig(ServerFrame frame) async {
     final json =
         await _authed('GET', 'devices/${frame.id}/config')
             as Map<String, dynamic>;
@@ -291,19 +299,22 @@ class ServerClient {
     return (
       config: config is Map<String, dynamic> ? config : <String, dynamic>{},
       urls: {for (final u in json['server_urls'] as List? ?? const []) '$u'},
+      processing: json['processing_settings'] as Map<String, dynamic>?,
+      palette: json['color_palette'] as Map<String, dynamic>?,
     );
   }
 
-  /// Replaces them with [config], and says whether the frame has it already:
+  /// Replaces them with [config] and, if given, [processing], and says whether the frame has it already:
   /// 'synced' if so.
   Future<String> saveConfig(
     ServerFrame frame,
-    Map<String, dynamic> config,
-  ) async {
+    Map<String, dynamic> config, {
+    Map<String, dynamic>? processing,
+  }) async {
     final json = await _authed(
       'PUT',
       'devices/${frame.id}/config',
-      body: {'config': config},
+      body: {'config': config, 'processing_settings': ?processing},
       // It may wake the frame first
       timeout: const Duration(minutes: 3),
     );

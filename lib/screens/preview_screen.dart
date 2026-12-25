@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -10,7 +9,11 @@ import '../providers/device_provider.dart';
 import 'package:image/image.dart' as img;
 
 import '../services/epaper/image_processor.dart' as epaper;
+import '../services/epaper/panel.dart';
 import '../services/epaper/presets.dart';
+import '../services/epaper/processing_settings.dart';
+import '../services/epaper/decode.dart';
+import '../widgets/processing_controls.dart';
 import '../services/epaper/palettes.dart';
 
 /// Full image processing preview screen with adjustable parameters.
@@ -65,7 +68,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
         }
         final bg = settings['backgroundColor'] as String?;
         if (bg != null && bg.isNotEmpty) {
-          _backgroundColor = _normalizeBackground(bg);
+          _backgroundColor = nearestBackground(bg);
         }
       });
       if (_deviceLayoutApplied) {
@@ -82,14 +85,6 @@ class _PreviewScreenState extends State<PreviewScreen> {
     }
     _settingsListener = null;
     _settingsProvider = null;
-  }
-
-  /// Only white and black letterbox backgrounds are supported; map any
-  /// legacy color name to the nearer of the two by luminance
-  String _normalizeBackground(String name) {
-    if (name == 'white' || name == 'black') return name;
-    const lightNames = {'yellow', 'green'};
-    return lightNames.contains(name) ? 'white' : 'black';
   }
 
   /// Compact color swatch for the background selector segments
@@ -123,19 +118,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   double _panX = 0;
   double _panY = 0;
 
-  // Processing params
-  String _presetName = 'balanced';
-  double _exposure = 1.0;
-  double _saturation = 1.0;
-  double _contrast = 1.0;
-  ToneMode _toneMode = ToneMode.contrast;
-  double _strength = 0.9;
-  double _shadowBoost = 0.0;
-  double _highlightCompress = 1.5;
-  double _midpoint = 0.5;
-  ColorMethod _colorMethod = ColorMethod.rgb;
-  DitherAlgorithm _ditherAlgorithm = DitherAlgorithm.floydSteinberg;
-  bool _compressDynamicRange = true;
+  ProcessingParams _params = balanced;
 
   // Source image (decoded once natively via dart:ui)
   int _srcWidth = 0;
@@ -183,16 +166,16 @@ class _PreviewScreenState extends State<PreviewScreen> {
     }
     final deviceBg = widget.initialSettings?['backgroundColor'] as String?;
     if (deviceBg != null && deviceBg.isNotEmpty) {
-      _backgroundColor = _normalizeBackground(deviceBg);
+      _backgroundColor = nearestBackground(deviceBg);
     }
 
     // Apply pre-fetched settings if available
     if (widget.initialSettings != null) {
-      _applyFromJson(widget.initialSettings!);
+      _params = paramsFromJson(widget.initialSettings!);
     } else if (_isGrayscale) {
       // New grayscale frame with no saved settings: default to the grayscale
       // preset (tuned for monochrome) rather than the color default.
-      _applyPreset('grayscale');
+      _params = presets['grayscale']!;
     }
 
     // Use original bytes for live preview — Flutter handles EXIF natively
@@ -207,39 +190,11 @@ class _PreviewScreenState extends State<PreviewScreen> {
     final (fw, fh) = _displayDims;
     final targetDim = math.max(fw, fh) * 2;
 
-    // Get original dimensions to determine which axis to constrain
-    final dimsCodec = await ui.instantiateImageCodec(widget.imageBytes);
-    final dimsFrame = await dimsCodec.getNextFrame();
-    final origW = dimsFrame.image.width;
-    final origH = dimsFrame.image.height;
-    dimsFrame.image.dispose();
-    dimsCodec.dispose();
-
-    // Decode at reduced resolution — constrain the longer side
-    final codec = await ui.instantiateImageCodec(
-      widget.imageBytes,
-      targetWidth: origW > origH ? targetDim : null,
-      targetHeight: origH >= origW ? targetDim : null,
-    );
-    final frame = await codec.getNextFrame();
-    final uiImage = frame.image;
-    _srcWidth = uiImage.width;
-    _srcHeight = uiImage.height;
-
-    // Extract raw RGBA pixels and create img.Image for processing
-    final byteData = await uiImage.toByteData(
-      format: ui.ImageByteFormat.rawRgba,
-    );
-    uiImage.dispose();
-    codec.dispose();
-
-    if (byteData != null) {
-      _decodedSource = img.Image.fromBytes(
-        width: _srcWidth,
-        height: _srcHeight,
-        bytes: byteData.buffer,
-        numChannels: 4,
-      );
+    final decoded = await decodePicture(widget.imageBytes, longSide: targetDim);
+    if (decoded != null) {
+      _srcWidth = decoded.width;
+      _srcHeight = decoded.height;
+      _decodedSource = decoded;
     }
 
     // The pre-fetched settings may have been null (background refresh not
@@ -258,7 +213,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
       }
       final lateBg = providerSettings?['backgroundColor'] as String?;
       if (lateBg != null && lateBg.isNotEmpty) {
-        _backgroundColor = _normalizeBackground(lateBg);
+        _backgroundColor = nearestBackground(lateBg);
       }
     }
 
@@ -289,97 +244,14 @@ class _PreviewScreenState extends State<PreviewScreen> {
     _prepareAndProcess();
   }
 
-  void _applyFromJson(Map<String, dynamic> json) {
-    setState(() {
-      _presetName = 'custom';
-      _exposure = (json['exposure'] as num?)?.toDouble() ?? 1.0;
-      _saturation = (json['saturation'] as num?)?.toDouble() ?? 1.0;
-      _contrast = (json['contrast'] as num?)?.toDouble() ?? 1.0;
-      _toneMode = json['toneMode'] == 'scurve'
-          ? ToneMode.scurve
-          : ToneMode.contrast;
-      _strength = (json['strength'] as num?)?.toDouble() ?? 0.9;
-      _shadowBoost = (json['shadowBoost'] as num?)?.toDouble() ?? 0.0;
-      _highlightCompress =
-          (json['highlightCompress'] as num?)?.toDouble() ?? 1.5;
-      _midpoint = (json['midpoint'] as num?)?.toDouble() ?? 0.5;
-      _colorMethod = json['colorMethod'] == 'lab'
-          ? ColorMethod.lab
-          : ColorMethod.rgb;
-      _ditherAlgorithm = _parseDitherAlgorithm(
-        json['ditherAlgorithm'] as String? ?? 'floyd-steinberg',
-      );
-      _compressDynamicRange = json['compressDynamicRange'] as bool? ?? true;
+  Panel get _panel => context.read<DeviceProvider>().panel;
+  bool get _isGrayscale => _panel.grayscale;
+  PalettePair get _palette => _panel.palette;
 
-      // Check if this matches a preset. Compare floats with a tolerance: the
-      // device persists them as 32-bit, so e.g. 1.4 round-trips as 1.39999998
-      // and an exact compare would always fall back to "custom".
-      bool approx(double a, double b) => (a - b).abs() < 1e-3;
-      for (final entry in presets.entries) {
-        final p = entry.value;
-        if (approx(p.exposure, _exposure) &&
-            approx(p.saturation, _saturation) &&
-            approx(p.contrast, _contrast) &&
-            p.toneMode == _toneMode &&
-            p.colorMethod == _colorMethod &&
-            p.ditherAlgorithm == _ditherAlgorithm &&
-            p.compressDynamicRange == _compressDynamicRange) {
-          _presetName = entry.key;
-          break;
-        }
-      }
-    });
-  }
-
-  DitherAlgorithm _parseDitherAlgorithm(String name) {
-    switch (name) {
-      case 'stucki':
-        return DitherAlgorithm.stucki;
-      case 'burkes':
-        return DitherAlgorithm.burkes;
-      case 'sierra':
-        return DitherAlgorithm.sierra;
-      default:
-        return DitherAlgorithm.floydSteinberg;
-    }
-  }
-
-  /// True when the target device is a grayscale panel.
-  bool get _isGrayscale =>
-      context.read<DeviceProvider>().systemInfo?.isGrayscale ?? false;
-
-  /// Palette to process with: the panel's gray ramp (16 levels, 4 on a 4-gray
-  /// panel, 2 on a black and white one) for grayscale panels,
-  /// otherwise the default 6-color Spectra palette. For grayscale panels the
-  /// perceived ramp is calibrated to the device's measured luminance endpoints
-  /// (falling back to the package defaults when the device doesn't report them).
-  PalettePair get _palette {
-    if (!_isGrayscale) return defaultPalette;
-    final provider = context.read<DeviceProvider>();
-    // makeGrayscale defaults each endpoint independently, so any subset the
-    // device reports is honored and the rest fall back to the package defaults.
-    return makeGrayscale(
-      levels: provider.systemInfo?.grayLevels ?? 16,
-      blackY: provider.grayBlackY,
-      whiteY: provider.grayWhiteY,
-      gamma: provider.grayGamma,
-    );
-  }
-
-  /// Get the effective display dimensions (accounting for orientation swap).
+  /// The panel's size as it hangs
   (int, int) get _displayDims {
-    final provider = context.read<DeviceProvider>();
-    final sysInfo = provider.systemInfo;
-    final config = provider.config;
-    var w = sysInfo?.displayWidth ?? 800;
-    var h = sysInfo?.displayHeight ?? 480;
-    final isPortrait = config?.displayOrientation == 'portrait';
-    if (isPortrait == (w > h)) {
-      final tmp = w;
-      w = h;
-      h = tmp;
-    }
-    return (w, h);
+    final panel = _panel;
+    return (panel.width, panel.height);
   }
 
   /// Initialize zoom/pan for custom mode: fit-inside-frame, centered.
@@ -529,45 +401,14 @@ class _PreviewScreenState extends State<PreviewScreen> {
     super.dispose();
   }
 
-  void _applyPreset(String name) {
-    final preset = presets[name];
-    if (preset == null) return;
-    setState(() {
-      _presetName = name;
-      _exposure = preset.exposure;
-      _saturation = preset.saturation;
-      _contrast = preset.contrast;
-      _toneMode = preset.toneMode;
-      _strength = preset.strength;
-      _shadowBoost = preset.shadowBoost;
-      _highlightCompress = preset.highlightCompress;
-      _midpoint = preset.midpoint;
-      _colorMethod = preset.colorMethod;
-      _ditherAlgorithm = preset.ditherAlgorithm;
-      _compressDynamicRange = preset.compressDynamicRange;
-    });
-  }
-
-  ProcessingParams _buildParams() {
-    return ProcessingParams(
-      exposure: _exposure,
-      saturation: _saturation,
-      contrast: _contrast,
-      toneMode: _toneMode,
-      strength: _strength,
-      shadowBoost: _shadowBoost,
-      highlightCompress: _highlightCompress,
-      midpoint: _midpoint,
-      colorMethod: _colorMethod,
-      ditherAlgorithm: _ditherAlgorithm,
-      compressDynamicRange: _compressDynamicRange,
-    );
-  }
-
-  void _onParamChanged() {
-    _presetName = 'custom';
+  void _onParamsChanged(ProcessingParams params) {
+    setState(() => _params = params);
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 400), _processPreview);
+    // A preset is a tap, a slider moves on
+    _debounce = Timer(
+      Duration(milliseconds: presetOf(params) == null ? 400 : 0),
+      _processPreview,
+    );
   }
 
   /// Trigger full re-prepare + process (for layout/scale/background changes).
@@ -649,11 +490,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
     epaper.PreparedImage prepared,
     int generation,
   ) async {
-    final params = _buildParams();
-
     final previewPng = epaper.processPreview(
       prepared,
-      params: params,
+      params: _params,
       backgroundColor: _backgroundColor,
       palette: _palette,
     );
@@ -702,7 +541,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
     return epaper.processForDeviceInBackground(
       _prepared!,
-      params: _buildParams(),
+      params: _params,
       nativeWidth: sysInfo?.displayWidth ?? 800,
       nativeHeight: sysInfo?.displayHeight ?? 480,
       orientation: config?.displayOrientation,
@@ -1033,194 +872,15 @@ class _PreviewScreenState extends State<PreviewScreen> {
           ],
           const SizedBox(height: 16),
 
-          // Preset selector
-          Text('Preset', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: [
-              // Show every preset regardless of panel type (matching the web
-              // app): grayscale frames just default to the grayscale preset, but
-              // the others stay available -- they also differ in contrast, tone,
-              // and exposure, which GC16 panels do render.
-              ...presets.keys.map(
-                (name) => FilterChip(
-                  label: Text(name[0].toUpperCase() + name.substring(1)),
-                  selected: _presetName == name,
-                  onSelected: (_) {
-                    _applyPreset(name);
-                    _processPreview();
-                  },
-                ),
-              ),
-              FilterChip(
-                label: const Text('Custom'),
-                selected: _presetName == 'custom',
-                onSelected: null,
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          // Dithering algorithm
-          _buildDropdown<DitherAlgorithm>(
-            'Dithering',
-            _ditherAlgorithm,
-            {
-              DitherAlgorithm.floydSteinberg: 'Floyd-Steinberg',
-              DitherAlgorithm.stucki: 'Stucki',
-              DitherAlgorithm.burkes: 'Burkes',
-              DitherAlgorithm.sierra: 'Sierra',
-            },
-            (v) {
-              setState(() => _ditherAlgorithm = v);
-              _onParamChanged();
-            },
-          ),
-          const SizedBox(height: 8),
-
-          // Color method
-          _buildDropdown<ColorMethod>(
-            'Color matching',
-            _colorMethod,
-            {ColorMethod.rgb: 'RGB', ColorMethod.lab: 'LAB'},
-            (v) {
-              setState(() => _colorMethod = v);
-              _onParamChanged();
-            },
-          ),
-          const SizedBox(height: 16),
-
-          // Exposure
-          _buildSlider('Exposure', _exposure, 0.5, 2.0, (v) {
-            setState(() => _exposure = v);
-            _onParamChanged();
-          }),
-
-          // Saturation (hidden on grayscale panels — has no effect)
-          if (!_isGrayscale)
-            _buildSlider('Saturation', _saturation, 0.0, 2.0, (v) {
-              setState(() => _saturation = v);
-              _onParamChanged();
-            }),
-
-          // Tone mode
-          _buildDropdown<ToneMode>(
-            'Tone mapping',
-            _toneMode,
-            {ToneMode.contrast: 'Contrast', ToneMode.scurve: 'S-Curve'},
-            (v) {
-              setState(() => _toneMode = v);
-              _onParamChanged();
-            },
-          ),
-          const SizedBox(height: 8),
-
-          // Contrast (only in contrast mode)
-          if (_toneMode == ToneMode.contrast)
-            _buildSlider('Contrast', _contrast, 0.5, 2.0, (v) {
-              setState(() => _contrast = v);
-              _onParamChanged();
-            }),
-
-          // S-curve params (only in scurve mode)
-          if (_toneMode == ToneMode.scurve) ...[
-            _buildSlider('Strength', _strength, 0.0, 1.0, (v) {
-              setState(() => _strength = v);
-              _onParamChanged();
-            }),
-            _buildSlider('Shadow boost', _shadowBoost, -1.0, 1.0, (v) {
-              setState(() => _shadowBoost = v);
-              _onParamChanged();
-            }),
-            _buildSlider(
-              'Highlight compression',
-              _highlightCompress,
-              0.5,
-              5.0,
-              (v) {
-                setState(() => _highlightCompress = v);
-                _onParamChanged();
-              },
-            ),
-            _buildSlider('Midpoint', _midpoint, 0.3, 0.7, (v) {
-              setState(() => _midpoint = v);
-              _onParamChanged();
-            }),
-          ],
-
-          // Compress dynamic range
-          SwitchListTile(
-            title: const Text('Compress dynamic range'),
-            subtitle: const Text(
-              'Fit the brightness to what the panel can show',
-            ),
-            value: _compressDynamicRange,
-            contentPadding: EdgeInsets.zero,
-            onChanged: (v) {
-              setState(() => _compressDynamicRange = v);
-              _onParamChanged();
-            },
+          ProcessingControls(
+            params: _params,
+            grayscale: _isGrayscale,
+            onChanged: _onParamsChanged,
           ),
 
           const SizedBox(height: 32),
         ],
       ),
-    );
-  }
-
-  Widget _buildSlider(
-    String label,
-    double value,
-    double min,
-    double max,
-    ValueChanged<double> onChanged,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(label, style: Theme.of(context).textTheme.bodyMedium),
-            Text(
-              value.toStringAsFixed(2),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        ),
-        Slider(
-          value: value,
-          min: min,
-          max: max,
-          onChanged: onChanged,
-          onChangeEnd: (_) {}, // debounce handles reprocess
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDropdown<T>(
-    String label,
-    T value,
-    Map<T, String> options,
-    ValueChanged<T> onChanged,
-  ) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.bodyMedium),
-        DropdownButton<T>(
-          value: value,
-          underline: const SizedBox(),
-          items: options.entries
-              .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
-              .toList(),
-          onChanged: (v) {
-            if (v != null) onChanged(v);
-          },
-        ),
-      ],
     );
   }
 }

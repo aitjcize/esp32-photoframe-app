@@ -1,3 +1,4 @@
+import '../services/epaper/panel.dart';
 import 'bluetooth_wake.dart';
 
 /// Where a frame in standalone hotspot mode (esp32-photoframe #90) serves its
@@ -181,13 +182,8 @@ class SystemInfo {
   bool get isGrayscale => grayLevels != null;
 
   /// Number of gray levels the panel shows: 16 on "gc16", 4 on "gc4", 2 on
-  /// "bw", null on a color panel. Mirrors the firmware's display type table.
-  int? get grayLevels => switch (displayType) {
-    'gc16' => 16,
-    'gc4' => 4,
-    'bw' => 2,
-    _ => null,
-  };
+  /// "bw", null on a color panel.
+  int? get grayLevels => grayLevelsOf(displayType);
 
   factory SystemInfo.fromJson(Map<String, dynamic> json) {
     return SystemInfo(

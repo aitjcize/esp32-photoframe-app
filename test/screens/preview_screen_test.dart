@@ -168,6 +168,21 @@ void main() {
     expect(find.text('-0.50'), findsOneWidget);
   });
 
+  testWidgets('no highlight compression is where its slider begins', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      settings: {'toneMode': 'scurve', 'highlightCompress': 0},
+    );
+    final slider = tester.widget<Slider>(
+      find.byWidgetPredicate(
+        (w) => w is Slider && w.label == 'Highlight compression',
+      ),
+    );
+    expect((slider.min, slider.value), (0, 0));
+  });
+
   testWidgets('settings stored as 32-bit floats still match their preset', (
     tester,
   ) async {
@@ -177,6 +192,9 @@ void main() {
         'exposure': 1.100000023841858,
         'saturation': 1.600000023841858,
         'toneMode': 'scurve',
+        'strength': 0.699999988079071,
+        'shadowBoost': 0.10000000149011612,
+        'highlightCompress': 1.2999999523162842,
         'colorMethod': 'rgb',
         'ditherAlgorithm': 'floyd-steinberg',
         'compressDynamicRange': false,

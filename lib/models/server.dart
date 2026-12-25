@@ -28,6 +28,7 @@ class ServerFrame {
     this.height = 0,
     this.orientation = '',
     this.board = '',
+    this.displayType = '',
     this.firmware = '',
     this.battery,
     this.hasPassword = false,
@@ -72,6 +73,9 @@ class ServerFrame {
   final String orientation;
 
   final String board;
+
+  /// The kind of panel, as the frame calls it
+  final String displayType;
   final String firmware;
 
   /// In percent, as it last said. Null if it never did or has none
@@ -117,6 +121,7 @@ class ServerFrame {
     height: (json['height'] as num?)?.toInt() ?? 0,
     orientation: json['orientation'] as String? ?? '',
     board: json['board_name'] as String? ?? '',
+    displayType: json['display_type'] as String? ?? '',
     firmware: json['firmware_version'] as String? ?? '',
     battery: switch (json['battery_level']) {
       final num level when level >= 0 => level.toInt(),
