@@ -44,7 +44,7 @@ class ServerQuestionDialog extends StatelessWidget {
     scrollable: true,
     content: const Text(
       '$_whatItDoes\n\nIt is optional but recommended. You can connect to one '
-      'later with the server button on the Devices screen.',
+      'later with the server button on the Frames page.',
     ),
     actionsOverflowButtonSpacing: 4,
     actions: [

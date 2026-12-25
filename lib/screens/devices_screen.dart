@@ -29,19 +29,28 @@ import 'server_screen.dart';
 import 'wifi_qr_scan_screen.dart';
 
 class DevicesScreen extends StatefulWidget {
-  const DevicesScreen({super.key, this.createDiscovery});
+  const DevicesScreen({
+    super.key,
+    this.createDiscovery,
+    this.active = true,
+    this.bottomBar,
+  });
 
   /// Makes the mDNS discovery this screen runs. Tests swap in a fake.
   final DeviceDiscovery Function()? createDiscovery;
 
+  /// Whether it is on screen, rather than behind another tab
+  final bool active;
+  final Widget? bottomBar;
+
   @override
-  State<DevicesScreen> createState() => _DevicesScreenState();
+  State<DevicesScreen> createState() => DevicesScreenState();
 }
 
 /// What came of connecting to a frame: one of the two is set
 typedef _Attempt = ({SystemInfo? info, Object? error});
 
-class _DevicesScreenState extends State<DevicesScreen>
+class DevicesScreenState extends State<DevicesScreen>
     with WidgetsBindingObserver {
   // Another one each time the list comes back from an open frame
   late DeviceDiscovery _discovery;
@@ -73,7 +82,26 @@ class _DevicesScreenState extends State<DevicesScreen>
     _startLooking();
   }
 
+  @override
+  void didUpdateWidget(DevicesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active == oldWidget.active || _frameOpen != null) return;
+    if (!widget.active) return _restUnseen();
+    if (_searching) return;
+    _asked.clear();
+    _startLooking();
+  }
+
+  /// Ends the search while nobody sees it: its checks keep frames awake. A
+  /// frame just set up is still waited for.
+  void _restUnseen() {
+    if (!widget.active && _searching && _starting == null) _quitLooking();
+  }
+
+  bool _searching = false;
+
   void _startLooking() {
+    _searching = true;
     _discovery = widget.createDiscovery?.call() ?? DeviceDiscovery();
     _sub = _discovery.devices.listen((devices) {
       setState(() => _discoveredDevices = devices);
@@ -88,6 +116,7 @@ class _DevicesScreenState extends State<DevicesScreen>
   }
 
   void _quitLooking() {
+    _searching = false;
     if (!_stopLooking.isCompleted) _stopLooking.complete();
     _sub?.cancel();
     _onlineSub?.cancel();
@@ -99,8 +128,8 @@ class _DevicesScreenState extends State<DevicesScreen>
 
   /// Shows the connected frame. The list stays below it, but looks for
   /// nothing meanwhile: its checks would keep the other frames awake.
-  Future<void> _showFrame(DeviceProvider provider) async {
-    _quitLooking();
+  Future<void> _showFrame(DeviceProvider provider, Uint8List? picture) async {
+    if (_searching) _quitLooking();
     // The search for a frame just set up ended too
     _setups++;
     _starting = null;
@@ -109,7 +138,7 @@ class _DevicesScreenState extends State<DevicesScreen>
     _frameOpen = done.future;
     final route = ModalRoute.of(context);
     try {
-      await context.push('/frame');
+      await context.push('/frame', extra: picture);
       // It shows the frame until it has slid away, or another page covers it
       final covered = route?.secondaryAnimation;
       if (covered != null && !covered.isDismissed) {
@@ -126,7 +155,7 @@ class _DevicesScreenState extends State<DevicesScreen>
       provider.disconnect();
       _frameOpen = null;
       done.complete();
-      if (mounted) _startLooking();
+      if (mounted && widget.active) _startLooking();
     }
   }
 
@@ -205,7 +234,7 @@ class _DevicesScreenState extends State<DevicesScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed || _frameOpen != null) return;
+    if (state != AppLifecycleState.resumed || !_searching) return;
     _searchAgain();
     _lookForRadios();
     _askServerForPictures();
@@ -356,9 +385,11 @@ class _DevicesScreenState extends State<DevicesScreen>
     // Another setup may have replaced it
     if (!mounted || setup != _setups) return;
     setState(() => _starting = null);
-    if (frame != null) return _askAboutServer();
     // It may have come up under another address
-    _searchAgain();
+    if (frame == null) await _searchAgain();
+    if (!mounted) return;
+    _restUnseen();
+    if (frame != null) return _askAboutServer();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('$name is not online yet. Check what its screen says.'),
@@ -403,7 +434,7 @@ class _DevicesScreenState extends State<DevicesScreen>
         _pictures.removeWhere((device, _) => !devices.contains(device));
         _pictured.removeWhere((device, _) => !devices.contains(device));
       });
-      if (_frameOpen == null) _discovery.startOnlineCheck(devices);
+      if (_searching) _discovery.startOnlineCheck(devices);
       for (final device in devices) {
         final saved = await FramePictures.load(device);
         if (!mounted) return;
@@ -413,8 +444,9 @@ class _DevicesScreenState extends State<DevicesScreen>
     }
   }
 
-  /// Opens a saved frame, waking it first if it sleeps and has a radio.
-  Future<void> _open(Device device) async {
+  /// Opens a saved frame, waking it first if it sleeps and has a radio, and
+  /// there [picture] to be put on it.
+  Future<void> open(Device device, {Uint8List? picture}) async {
     await _frameOpen;
     final target = _targets[device];
     _Attempt? first;
@@ -453,7 +485,7 @@ class _DevicesScreenState extends State<DevicesScreen>
         return;
       }
     }
-    await _connectToDevice(device, first: first);
+    await _connectToDevice(device, first: first, picture: picture);
   }
 
   /// Connects to a frame that has just started. It may miss requests while its
@@ -495,7 +527,11 @@ class _DevicesScreenState extends State<DevicesScreen>
   }
 
   /// [first] is an attempt already made.
-  Future<void> _connectToDevice(Device device, {_Attempt? first}) async {
+  Future<void> _connectToDevice(
+    Device device, {
+    _Attempt? first,
+    Uint8List? picture,
+  }) async {
     await _frameOpen;
     // A frame may require a password on its own HTTP API
     // (esp32-photoframe #130). We only learn that from the 401, so connect,
@@ -588,7 +624,7 @@ class _DevicesScreenState extends State<DevicesScreen>
         ),
       );
       if (!mounted) return;
-      return _showFrame(provider);
+      return _showFrame(provider, picture);
     }
   }
 
@@ -714,7 +750,7 @@ class _DevicesScreenState extends State<DevicesScreen>
         ? -1
         : _savedDevices.indexWhere((d) => d.host == host);
     if (saved >= 0 && _targets.containsKey(_savedDevices[saved])) {
-      _open(_savedDevices[saved]);
+      open(_savedDevices[saved]);
       return;
     }
     _connectToDevice(
@@ -777,8 +813,7 @@ class _DevicesScreenState extends State<DevicesScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    // An open frame ended the search already
-    if (_frameOpen == null) _quitLooking();
+    if (_searching) _quitLooking();
     super.dispose();
   }
 
@@ -924,6 +959,7 @@ class _DevicesScreenState extends State<DevicesScreen>
           ],
         ),
       ),
+      bottomNavigationBar: widget.bottomBar,
     );
   }
 
@@ -1004,7 +1040,7 @@ class _DevicesScreenState extends State<DevicesScreen>
           : FrameStatus.away,
       picture: _pictures[device],
       heroTag: framePictureTag(device),
-      onTap: () => _open(device),
+      onTap: () => open(device),
       onOptions: () => _showOptions(device),
     );
   }

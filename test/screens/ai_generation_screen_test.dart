@@ -257,6 +257,11 @@ void main() {
       'OpenAI API error: 429',
     ),
     (
+      'what the service says',
+      http.Response('{"error":{"message":"Out of credits."}}', 429),
+      'OpenAI API error: 429 - Out of credits.',
+    ),
+    (
       'a reply without an image',
       http.Response('{"data":[{}]}', 200),
       'No image data in response',

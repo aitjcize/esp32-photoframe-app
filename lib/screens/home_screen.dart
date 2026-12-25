@@ -1,0 +1,138 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../providers/server_provider.dart';
+import '../services/device_discovery.dart';
+import 'create_screen.dart';
+import 'devices_screen.dart';
+import 'server_gallery.dart';
+import 'server_screen.dart';
+
+enum _Tab { frames, photos, create }
+
+/// Where the app opens: the frames, the photos on the server if there is one,
+/// and making pictures. Each keeps its place while another shows.
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key, this.createDiscovery});
+
+  final DeviceDiscovery Function()? createDiscovery;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  final _frames = GlobalKey<DevicesScreenState>();
+  _Tab _tab = _Tab.frames;
+
+  /// Those opened so far: the others ask the server for nothing yet
+  final _opened = {_Tab.frames};
+
+  void _select(_Tab tab) => setState(() {
+    _tab = tab;
+    _opened.add(tab);
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasServer = context.watch<ServerProvider?>()?.address != null;
+    final tabs = [_Tab.frames, if (hasServer) _Tab.photos, _Tab.create];
+    // The server was forgotten
+    if (!tabs.contains(_tab)) _tab = _Tab.frames;
+    if (!hasServer) _opened.remove(_Tab.photos);
+    final bar = NavigationBar(
+      selectedIndex: tabs.indexOf(_tab),
+      onDestinationSelected: (i) => _select(tabs[i]),
+      destinations: [
+        for (final tab in tabs)
+          switch (tab) {
+            _Tab.frames => const NavigationDestination(
+              icon: Icon(Icons.filter_frames_outlined),
+              selectedIcon: Icon(Icons.filter_frames),
+              label: 'Frames',
+            ),
+            _Tab.photos => const NavigationDestination(
+              icon: Icon(Icons.photo_library_outlined),
+              selectedIcon: Icon(Icons.photo_library),
+              label: 'Photos',
+            ),
+            _Tab.create => const NavigationDestination(
+              icon: Icon(Icons.auto_awesome_outlined),
+              selectedIcon: Icon(Icons.auto_awesome),
+              label: 'Create',
+            ),
+          },
+      ],
+    );
+    return PopScope(
+      canPop: _tab == _Tab.frames,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _select(_Tab.frames);
+      },
+      child: IndexedStack(
+        index: _tab.index,
+        children: [
+          for (final tab in _Tab.values)
+            // Each has messages and photos whose heroes would clash
+            HeroMode(
+              enabled: tab == _tab,
+              child: !_opened.contains(tab)
+                  ? const SizedBox.shrink()
+                  : switch (tab) {
+                      _Tab.frames => DevicesScreen(
+                        key: _frames,
+                        createDiscovery: widget.createDiscovery,
+                        active: tab == _tab,
+                        bottomBar: bar,
+                      ),
+                      _Tab.photos => _PhotosScreen(bottomBar: bar),
+                      _Tab.create => CreateScreen(
+                        active: tab == _tab,
+                        bottomBar: bar,
+                        onShow: (frame, picture) {
+                          _select(_Tab.frames);
+                          // Once the list looks for frames again
+                          WidgetsBinding.instance.addPostFrameCallback(
+                            (_) => _frames.currentState?.open(
+                              frame,
+                              picture: picture,
+                            ),
+                          );
+                        },
+                      ),
+                    },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The photos of every source on the server.
+class _PhotosScreen extends StatelessWidget {
+  const _PhotosScreen({required this.bottomBar});
+
+  final Widget bottomBar;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      toolbarHeight: 72,
+      title: const Text('Photos'),
+      titleTextStyle: Theme.of(context).textTheme.headlineMedium,
+      actions: [
+        IconButton(
+          icon: const Icon(Icons.dns_outlined),
+          tooltip: 'PhotoFrame server',
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const ServerScreen()),
+          ),
+        ),
+        const SizedBox(width: 4),
+      ],
+    ),
+    body: const ServerGallery(),
+    bottomNavigationBar: bottomBar,
+  );
+}

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -9,7 +11,10 @@ import 'settings_screen.dart';
 /// An open frame: its gallery and its settings, side by side so that each
 /// keeps its place while the other shows.
 class FrameScreen extends StatefulWidget {
-  const FrameScreen({super.key});
+  const FrameScreen({super.key, this.picture});
+
+  /// One to put on the frame, once it is open
+  final Uint8List? picture;
 
   @override
   State<FrameScreen> createState() => _FrameScreenState();
@@ -56,7 +61,11 @@ class _FrameScreenState extends State<FrameScreen> {
         // Both show the same messages, whose heroes would clash
         HeroMode(
           enabled: _tab == 0,
-          child: GalleryScreen(bottomBar: bar, active: _tab == 0),
+          child: GalleryScreen(
+            bottomBar: bar,
+            active: _tab == 0,
+            picture: widget.picture,
+          ),
         ),
         HeroMode(
           enabled: _tab == 1,

@@ -1,0 +1,368 @@
+import 'dart:convert';
+
+import 'package:esp32_photoframe_app/main.dart';
+import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/providers/device_provider.dart';
+import 'package:esp32_photoframe_app/providers/server_provider.dart';
+import 'package:esp32_photoframe_app/screens/create_screen.dart';
+import 'package:esp32_photoframe_app/screens/devices_screen.dart';
+import 'package:esp32_photoframe_app/screens/frame_screen.dart';
+import 'package:esp32_photoframe_app/screens/preview_screen.dart';
+import 'package:esp32_photoframe_app/services/picture_services.dart';
+import 'package:esp32_photoframe_app/services/saved_devices.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:provider/provider.dart';
+
+import '../support/fake_discovery.dart';
+import '../support/fake_frame.dart';
+import '../support/fake_server.dart';
+import '../support/harness.dart';
+
+/// The app's first page: its tabs, and what leads from one to another.
+void main() {
+  late FakeFrame frame;
+  late FakeServer server;
+  late DeviceProvider provider;
+  late ServerProvider signedIn;
+  late List<FakeDiscovery> searches;
+  late List<http.Request> asked;
+
+  setUp(() {
+    resetStorage();
+    frame = FakeFrame(deviceName: 'Study');
+    searches = [];
+    asked = [];
+    server = FakeServer()
+      ..frames = [
+        {'id': 4, 'name': 'Study', 'host': 'frame'},
+      ]
+      ..connections = [
+        {'id': 3, 'source': 'immich', 'name': 'Home'},
+        {'id': 9, 'source': 'google_calendar', 'name': 'Work'},
+      ]
+      ..albums = [
+        {'id': 1, 'name': 'Trips', 'source': 'gallery'},
+        {
+          'id': 2,
+          'name': 'Family',
+          'source': 'immich',
+          'connection_id': 3,
+          'sync_enabled': true,
+          'asset_count': 1,
+        },
+      ]
+      ..photos = [
+        {'id': 11, 'source': 'gallery', 'album': 1},
+        {'id': 12, 'source': 'immich', 'album': 2, 'connection_id': 3},
+      ];
+  });
+
+  Future<void> run(
+    WidgetTester tester,
+    Future<void> Function() body, {
+    bool connect = true,
+    List<Device> frames = const [frameDevice],
+  }) => http.runWithClient(
+    () async {
+      await SavedDevices.save(frames);
+      // For its size and image cache
+      await pumpScreen(tester, providerFor(frame), const SizedBox());
+      await tester.pumpWidget(const SizedBox());
+      provider = providerFor(frame);
+      signedIn = ServerProvider(client: server.client, now: () => server.now);
+      if (connect) await signedIn.connect('nas.local', 'admin', 'pw');
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<DeviceProvider>(create: (_) => provider),
+            ChangeNotifierProvider<ServerProvider>(create: (_) => signedIn),
+          ],
+          child: MaterialApp.router(
+            routerConfig: buildRouter(
+              createDiscovery: () {
+                searches.add(FakeDiscovery(online: {'frame'}));
+                return searches.last;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await body();
+    },
+    () => MockClient((request) async {
+      asked.add(request);
+      return http.Response(
+        jsonEncode({
+          'data': [
+            {'b64_json': base64Encode(tinyPng)},
+          ],
+        }),
+        200,
+      );
+    }),
+  );
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
+  Finder tab(String name) => find.descendant(
+    of: find.byType(NavigationBar),
+    matching: find.text(name),
+  );
+  Finder photo(int id) => find.byKey(ValueKey(id));
+
+  Future<void> create(WidgetTester tester, String prompt) async {
+    await tap(tester, tab('Create'));
+    await tester.enterText(find.byType(TextField), prompt);
+    await tap(tester, find.widgetWithText(FilledButton, 'Create'));
+  }
+
+  testWidgets('without a server there are no photos of it', (tester) async {
+    await run(tester, connect: false, () async {
+      expect(tab('Frames'), findsOneWidget);
+      expect(tab('Photos'), findsNothing);
+      expect(tab('Create'), findsOneWidget);
+    });
+  });
+
+  testWidgets('the photos of every source, and of each', (tester) async {
+    await run(tester, () async {
+      await tap(tester, tab('Photos'));
+      expect(photo(11), findsOneWidget);
+      expect(photo(12), findsOneWidget);
+      // Albums only once there is a source to have them
+      expect(find.text('Trips'), findsNothing);
+      expect(find.text('Fractal'), findsNothing);
+      await tap(tester, find.text('Immich · Home'));
+      expect(photo(11), findsNothing);
+      expect(photo(12), findsOneWidget);
+      expect(find.text('Family'), findsOneWidget);
+      expect(find.text('Trips'), findsNothing);
+      expect(find.text('Add photos'), findsNothing);
+      await tap(tester, find.text('Gallery'));
+      expect(find.text('Trips'), findsOneWidget);
+      expect(find.text('Add photos'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a photo of the server goes to the frame chosen', (tester) async {
+    await run(tester, () async {
+      server.frames = [
+        ...server.frames,
+        {'id': 5, 'name': 'Hall', 'host': 'hall'},
+      ];
+      await tap(tester, tab('Photos'));
+      await tap(tester, photo(12));
+      await tap(tester, find.text('Show on frame'));
+      await tap(tester, find.widgetWithText(ListTile, 'Hall'));
+      expect(server.calls.last, 'POST /api/devices/5/push');
+      expect(server.bodies.last, {'image_id': 12});
+      expect(find.text('Hall shows the new picture'), findsOneWidget);
+    });
+  });
+
+  testWidgets('back leads to the frames, and disconnecting does too', (
+    tester,
+  ) async {
+    await run(tester, () async {
+      await tap(tester, tab('Photos'));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Frames'), findsOneWidget);
+      await tap(tester, tab('Photos'));
+      await signedIn.disconnect();
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Frames'), findsOneWidget);
+      expect(tab('Photos'), findsNothing);
+    });
+  });
+
+  testWidgets('frames are not kept awake behind another tab', (tester) async {
+    await run(tester, () async {
+      await tap(tester, tab('Create'));
+      expect(searches.single.disposed, isTrue);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(searches.single.searches, 0);
+      await tap(tester, tab('Frames'));
+      expect(searches, hasLength(2));
+      expect(searches.last.onlineChecks.last, [frameDevice]);
+      expect(find.text('Online'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('pictures', () {
+    testWidgets('are made with the key on the server', (tester) async {
+      server
+        ..makers = {'google'}
+        ..onMake = () => http.Response.bytes(tinyPng, 200);
+      await run(tester, () async {
+        await tap(tester, tab('Create'));
+        expect(find.textContaining('key on your PhotoFrame'), findsOneWidget);
+        expect(find.byTooltip('API keys'), findsNothing);
+        await tap(tester, find.text('Portrait'));
+        await create(tester, ' a fox ');
+        expect(server.bodies.last, {
+          'provider': 'google',
+          'model': 'gemini-nano-banana-2.1',
+          'prompt': 'a fox',
+          'orientation': 'portrait',
+        });
+        expect(asked, isEmpty);
+
+        await tap(tester, find.text('Add to your server'));
+        final sent = server.bodies.last as String;
+        expect(sent, contains('.png"'));
+        // Once is enough
+        expect(find.text('Added to your server'), findsOneWidget);
+        expect(
+          tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+          isNull,
+        );
+      });
+    });
+
+    testWidgets('stay when the login ends, for another frame', (tester) async {
+      server
+        ..makers = {'openai'}
+        ..onMake = () => http.Response.bytes(tinyPng, 200);
+      await run(tester, () async {
+        await create(tester, 'a fox');
+        await signedIn.disconnect();
+        await tester.pumpAndSettle();
+        expect(find.text('Show on a frame'), findsOneWidget);
+        expect(find.text('Add to your server'), findsNothing);
+        await tap(tester, find.widgetWithText(FilledButton, 'Create'));
+        expect(find.textContaining('add an API key first'), findsOneWidget);
+        expect(find.text('Add an API key'), findsOneWidget);
+      });
+    });
+
+    testWidgets('can be added to another server too', (tester) async {
+      server
+        ..makers = {'openai'}
+        ..onMake = () => http.Response.bytes(tinyPng, 200);
+      await run(tester, () async {
+        await create(tester, 'a fox');
+        await tap(tester, find.text('Add to your server'));
+        expect(find.text('Added to your server'), findsOneWidget);
+        await signedIn.connect('nas.local:9999', 'admin', 'pw');
+        await tester.pumpAndSettle();
+        expect(find.text('Add to your server'), findsOneWidget);
+      });
+    });
+
+    testWidgets('are not asked of a server for what another one can', (
+      tester,
+    ) async {
+      server.makers = {'openai'};
+      await run(tester, () async {
+        await tap(tester, tab('Create'));
+        expect(find.textContaining('key on your PhotoFrame'), findsOneWidget);
+        server.failing.add('GET /api/settings');
+        await signedIn.connect('nas.local:9999', 'admin', 'pw');
+        await tester.pumpAndSettle();
+        expect(find.text('Add an API key'), findsOneWidget);
+      });
+    });
+
+    testWidgets('need a newer server than some have', (tester) async {
+      server.makers = {'openai'};
+      await run(tester, () async {
+        await create(tester, 'a fox');
+        expect(find.textContaining('server needs an update'), findsOneWidget);
+      });
+    });
+
+    testWidgets('are made with a key on the phone', (tester) async {
+      await run(tester, connect: false, () async {
+        await tap(tester, tab('Create'));
+        await tap(tester, find.text('Add an API key'));
+        await tester.enterText(
+          find.widgetWithText(TextField, 'OpenAI API key'),
+          ' sk-mine ',
+        );
+        await tap(tester, find.text('Save'));
+        expect(await PictureKeys.load(), {'openai': 'sk-mine'});
+        await create(tester, 'a fox');
+        expect(asked.single.headers['authorization'], 'Bearer sk-mine');
+        expect(find.text('Add to your server'), findsNothing);
+
+        // Emptying the field forgets it
+        await tap(tester, find.byTooltip('API keys'));
+        await tester.enterText(
+          find.widgetWithText(TextField, 'OpenAI API key'),
+          '',
+        );
+        await tap(tester, find.text('Save'));
+        expect(await PictureKeys.load(), isEmpty);
+        // The picture was paid for, and stays
+        expect(find.text('Show on a frame'), findsOneWidget);
+        expect(find.byTooltip('API keys'), findsOneWidget);
+      });
+    });
+
+    testWidgets('go to the frame chosen, to be cropped there', (tester) async {
+      server
+        ..makers = {'openai'}
+        ..onMake = () => http.Response.bytes(tinyPng, 200);
+      await run(
+        tester,
+        frames: const [
+          Device(name: 'Hall', host: 'hall'),
+          frameDevice,
+        ],
+        () async {
+          // The editor needs the room in the test font
+          tester.view.physicalSize = const Size(700, 1200);
+          await create(tester, 'a fox');
+          await tap(tester, find.text('Show on a frame'));
+          final before = searches.length;
+          await tester.tap(find.widgetWithText(ListTile, 'Study'));
+          // The editor works on the picture for real, which never settles here
+          for (var i = 0; i < 20; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+          // The list was back at its search before the frame was opened
+          expect(searches, hasLength(before + 1));
+          expect(provider.device?.host, 'frame');
+          final editor = tester.widget<PreviewScreen>(
+            find.byType(PreviewScreen),
+          );
+          expect(editor.imageBytes, tinyPng);
+          expect(editor.album, 'Default');
+          Navigator.of(tester.element(find.byType(PreviewScreen))).pop();
+          await tester.pumpAndSettle();
+          expect(find.byType(FrameScreen), findsOneWidget);
+          await tap(tester, find.byType(BackButton));
+          expect(find.byType(DevicesScreen), findsOneWidget);
+          // Still there for another frame
+          await tap(tester, tab('Create'));
+          expect(find.text('Show on a frame'), findsOneWidget);
+        },
+      );
+    });
+
+    testWidgets('need a frame to go to', (tester) async {
+      server
+        ..makers = {'openai'}
+        ..onMake = () => http.Response.bytes(tinyPng, 200);
+      await run(tester, frames: const [], () async {
+        await create(tester, 'a fox');
+        await tap(tester, find.text('Show on a frame'));
+        expect(find.textContaining('Set up a frame first'), findsOneWidget);
+        expect(find.byType(CreateScreen), findsOneWidget);
+      });
+    });
+  });
+}

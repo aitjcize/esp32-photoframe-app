@@ -18,12 +18,20 @@ import 'preview_screen.dart';
 import 'server_gallery.dart';
 
 class GalleryScreen extends StatefulWidget {
-  const GalleryScreen({super.key, this.bottomBar, this.active = true});
+  const GalleryScreen({
+    super.key,
+    this.bottomBar,
+    this.active = true,
+    this.picture,
+  });
 
   final Widget? bottomBar;
 
   /// Whether it is on screen, rather than behind the settings
   final bool active;
+
+  /// One to put on the frame, once it is open
+  final Uint8List? picture;
 
   @override
   State<GalleryScreen> createState() => _GalleryScreenState();
@@ -53,6 +61,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
       }
       if (provider.albums.isNotEmpty) {
         _selectAlbum(provider.albums.first.name);
+      }
+      if (widget.picture case final picture? when mounted) {
+        await _editPicture(picture, provider.albums.firstOrNull?.name);
       }
     });
   }
@@ -143,8 +154,11 @@ class _GalleryScreenState extends State<GalleryScreen> {
       MaterialPageRoute(builder: (_) => const AiGenerationScreen()),
     );
     if (imageBytes == null || !mounted) return;
+    await _editPicture(imageBytes, _selectedAlbum);
+  }
 
-    // Open the image editor with the generated image
+  /// Opens a generated picture in the editor.
+  Future<void> _editPicture(Uint8List imageBytes, String? album) async {
     final processingSettings = context
         .read<DeviceProvider>()
         .processingSettings;
@@ -155,7 +169,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
         builder: (_) => PreviewScreen(
           imageBytes: imageBytes,
           filename: 'ai-generated-${DateTime.now().millisecondsSinceEpoch}.png',
-          album: _selectedAlbum,
+          album: album,
           initialSettings: processingSettings,
         ),
       ),

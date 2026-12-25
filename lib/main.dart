@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -5,8 +7,8 @@ import 'package:provider/provider.dart';
 import 'providers/device_provider.dart';
 import 'providers/server_provider.dart';
 import 'screens/bluetooth_wake_dialog.dart';
-import 'screens/devices_screen.dart';
 import 'screens/frame_screen.dart';
+import 'screens/home_screen.dart';
 import 'services/device_discovery.dart';
 import 'theme.dart';
 
@@ -21,10 +23,17 @@ GoRouter buildRouter({DeviceDiscovery Function()? createDiscovery}) => GoRouter(
   routes: [
     GoRoute(
       path: '/devices',
-      builder: (context, state) =>
-          DevicesScreen(createDiscovery: createDiscovery),
+      builder: (context, state) => HomeScreen(createDiscovery: createDiscovery),
     ),
-    GoRoute(path: '/frame', builder: (context, state) => const FrameScreen()),
+    GoRoute(
+      path: '/frame',
+      builder: (context, state) => FrameScreen(
+        picture: switch (state.extra) {
+          final Uint8List picture => picture,
+          _ => null,
+        },
+      ),
+    ),
   ],
 );
 

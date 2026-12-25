@@ -71,7 +71,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
       );
       _noServer = _server == null
           ? 'To use photos from your PhotoFrame server here, add this frame '
-                'to it first, with the server button on the Devices screen.'
+                'to it first, with the server button on the Frames page.'
           : null;
       _server?.adopt(_cards);
     } catch (e) {
