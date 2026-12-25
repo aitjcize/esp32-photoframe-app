@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:convert';
 
 import 'package:esp32_photoframe_app/models/album.dart';
@@ -654,7 +655,7 @@ void main() {
       final next = FakeFrame.pictureOf('Default/b.epdgz');
       expect(provider.picture, next);
       // For the list of frames, and for next time
-      expect(await FramePictures.load(provider.device!), next);
+      expect((await FramePictures.load(provider.device!))?.picture, next);
       frame.failures['POST /api/rotate'] = 503;
       await expectLater(provider.rotateImage(), throwsA(isA<ApiException>()));
       frame.failures['GET /api/current_image'] = 404;
@@ -796,6 +797,32 @@ void main() {
         'The frame is refusing requests for 30 seconds after wrong passwords.',
       );
     });
+  });
+
+  test('a frame opened while it draws the next picture does not bring back '
+      'the last', () async {
+    final next = Uint8List.fromList([1, 2, 3]);
+    final now = DateTime.now();
+    await FramePictures.save(
+      frameDevice,
+      next,
+      at: now.subtract(const Duration(seconds: 20)),
+    );
+    final provider = await connectedProvider(frame);
+    await provider.refreshAll();
+    expect(provider.picture, next);
+    expect((await FramePictures.load(frameDevice))?.picture, next);
+
+    // Sent long ago, it is on the panel or was replaced there
+    await FramePictures.save(
+      frameDevice,
+      next,
+      at: now.subtract(const Duration(minutes: 5)),
+    );
+    await provider.refreshAll();
+    final own = FakeFrame.pictureOf('Default/a.epdgz');
+    expect(provider.picture, own);
+    expect((await FramePictures.load(frameDevice))?.picture, own);
   });
 
   test('a frame never shows the picture of the one before', () async {

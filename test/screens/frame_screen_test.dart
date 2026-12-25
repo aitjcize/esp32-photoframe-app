@@ -254,7 +254,7 @@ void main() {
   testWidgets('a frame online shows its picture', (tester) async {
     pictures['frame'] = tinyPng;
     await openList(tester);
-    expect(await FramePictures.load(frameDevice), tinyPng);
+    expect((await FramePictures.load(frameDevice))?.picture, tinyPng);
   });
 
   testWidgets('a frame reset and set up again starts without a picture', (
@@ -285,7 +285,7 @@ void main() {
     late.complete(tinyPng);
     await tester.pumpAndSettle();
     expect(
-      await FramePictures.load(frameDevice),
+      (await FramePictures.load(frameDevice))?.picture,
       FakeFrame.pictureOf(frame.currentImage),
     );
   });
@@ -306,8 +306,8 @@ void main() {
   test('pictures of frames on one address are told apart', () async {
     const one = Device(name: 'A', host: kHotspotHost, hotspotSsid: 'P - 1');
     const two = Device(name: 'B', host: kHotspotHost, hotspotSsid: 'P - 2');
-    await FramePictures.save(one, tinyPng);
-    expect(await FramePictures.load(one), tinyPng);
+    await FramePictures.save(one, tinyPng, at: DateTime.now());
+    expect((await FramePictures.load(one))?.picture, tinyPng);
     expect(await FramePictures.load(two), isNull);
   });
 }

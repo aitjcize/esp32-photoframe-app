@@ -118,6 +118,21 @@ class ServerClient {
             as Map<String, dynamic>,
       );
 
+  /// The picture the server last sent to [frame], if it kept one.
+  Future<Uint8List?> picture(ServerFrame frame) async {
+    try {
+      final body = await _authed(
+        'GET',
+        'devices/${frame.id}/picture',
+        bytes: true,
+      );
+      return (body! as Uint8List).isEmpty ? null : body as Uint8List;
+    } on ServerException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
   /// Has the server send [frame] its wake signal.
   Future<void> wake(ServerFrame frame) =>
       _authed('POST', 'devices/${frame.id}/wake', timeout: _wakeTimeout);
@@ -294,6 +309,7 @@ class ServerClient {
     http.MultipartFile? file,
     Map<String, String> fields = const {},
     Duration timeout = _timeout,
+    bool bytes = false,
   }) async {
     await (_refreshing ??= _refreshIfDue().whenComplete(
       () => _refreshing = null,
@@ -307,6 +323,7 @@ class ServerClient {
         file: file,
         fields: fields,
         timeout: timeout,
+        bytes: bytes,
       );
     } on ServerException catch (e) {
       if (e.status == 401) throw const ServerSignedOutException();
@@ -342,6 +359,7 @@ class ServerClient {
     http.MultipartFile? file,
     Map<String, String> fields = const {},
     Duration timeout = _timeout,
+    bool bytes = false,
   }) async {
     final http.BaseRequest request;
     if (file != null) {
@@ -368,13 +386,15 @@ class ServerClient {
         'Your PhotoFrame server at $_shown did not answer.',
       );
     }
+    final ok = response.statusCode >= 200 && response.statusCode < 300;
+    if (ok && bytes) return response.bodyBytes;
     Object? json;
     try {
       json = jsonDecode(utf8.decode(response.bodyBytes));
     } on FormatException {
       json = null;
     }
-    if (response.statusCode >= 200 && response.statusCode < 300) return json;
+    if (ok) return json;
     final error = json is Map ? json['error'] : null;
     throw ServerException(
       error is String && error.isNotEmpty

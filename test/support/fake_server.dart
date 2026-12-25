@@ -32,6 +32,12 @@ class FakeServer {
   (int, String)? wakeError;
   void Function()? onWake;
 
+  /// What it sent to frames last, by its number for them
+  Map<int, List<int>> pictures = {};
+
+  /// Holds back those pictures while set
+  Future<void>? picturesGate;
+
   /// The gallery, newest first
   List<Map<String, Object?>> photos = [];
   List<Map<String, Object?>> albums = [];
@@ -101,6 +107,13 @@ class FakeServer {
     }
     if (failing.contains(call)) return json({'error': 'it broke'}, 500);
     if (call == 'GET /api/devices') return json(frames);
+    if (url.path.endsWith('/picture')) {
+      await picturesGate;
+      return switch (pictures[int.parse(url.pathSegments[2])]) {
+        null => json({'error': 'no picture'}, 404),
+        final bytes => http.Response.bytes(bytes, 200),
+      };
+    }
     if (call == 'GET /api/connections') return json(connections);
     if (call == 'GET /api/settings') {
       await settingsGate;

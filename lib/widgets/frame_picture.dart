@@ -4,14 +4,30 @@ import 'package:flutter/material.dart';
 
 /// A picture as it hangs on the wall: a moulding, a white mat, the picture.
 /// It takes the shape of [image] within the space it is given, so a portrait
-/// frame looks like one. Without an image the panel is blank.
+/// frame looks like one. Without an image the panel is blank, but for [note].
 class FramePicture extends StatelessWidget {
-  const FramePicture({super.key, this.image, this.semanticLabel});
+  const FramePicture({
+    super.key,
+    this.image,
+    this.note,
+    this.shrinkWrap = false,
+    this.semanticLabel,
+  });
 
-  FramePicture.bytes(Uint8List? bytes, {super.key, this.semanticLabel})
-    : image = bytes == null ? null : MemoryImage(bytes);
+  FramePicture.bytes(
+    Uint8List? bytes, {
+    super.key,
+    this.note,
+    this.shrinkWrap = false,
+    this.semanticLabel,
+  }) : image = bytes == null ? null : MemoryImage(bytes);
 
   final ImageProvider? image;
+  final String? note;
+
+  /// Whether it is only as high as the picture, rather than centered in the
+  /// height it is given
+  final bool shrinkWrap;
   final String? semanticLabel;
 
   @override
@@ -21,18 +37,30 @@ class FramePicture extends StatelessWidget {
       final short = box.biggest.shortestSide;
       final mat = (short * 0.07).clamp(3.0, 18.0);
       final moulding = (short * 0.025).clamp(1.5, 6.0);
-      final blank = AspectRatio(
+      Widget blank([String? note]) => AspectRatio(
         aspectRatio: 5 / 3,
         child: ColoredBox(
           color: const Color(0xFFD9DCDA),
-          child: Icon(
-            Icons.image_outlined,
-            size: (short * 0.22).clamp(16, 44),
-            color: const Color(0xFF9AA19E),
-          ),
+          child: note == null
+              ? null
+              : FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    note,
+                    textAlign: TextAlign.center,
+                    // In full: it also flies between screens, outside a page
+                    style: const TextStyle(
+                      color: Color(0xFF5F6663),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w400,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ),
         ),
       );
       return Center(
+        heightFactor: shrinkWrap ? 1 : null,
         child: Container(
           padding: EdgeInsets.all(moulding),
           decoration: BoxDecoration(
@@ -51,7 +79,7 @@ class FramePicture extends StatelessWidget {
             padding: EdgeInsets.all(mat),
             color: dark ? const Color(0xFFCFD1CE) : const Color(0xFFFBFBF9),
             child: switch (image) {
-              null => blank,
+              null => blank(note),
               final image => Image(
                 image: image,
                 fit: BoxFit.contain,
@@ -59,8 +87,8 @@ class FramePicture extends StatelessWidget {
                 semanticLabel: semanticLabel,
                 // The panel stays blank rather than shrink to nothing
                 frameBuilder: (_, child, frame, _) =>
-                    frame == null ? blank : child,
-                errorBuilder: (_, _, _) => blank,
+                    frame == null ? blank() : child,
+                errorBuilder: (_, _, _) => blank(note),
               ),
             },
           ),

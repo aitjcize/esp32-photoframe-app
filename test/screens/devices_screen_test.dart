@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:esp32_photoframe_app/models/bluetooth_wake.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
@@ -9,9 +11,11 @@ import 'package:esp32_photoframe_app/screens/devices_screen.dart';
 import 'package:esp32_photoframe_app/screens/provisioning_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/screens/wifi_qr_scan_screen.dart';
+import 'package:esp32_photoframe_app/services/frame_pictures.dart';
 import 'package:esp32_photoframe_app/services/hotspot_wifi.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:esp32_photoframe_app/services/wifi_qr.dart';
+import 'package:esp32_photoframe_app/widgets/frame_picture.dart';
 import 'package:esp32_photoframe_app/widgets/frame_tile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -102,6 +106,178 @@ void main() {
     saved([const Device(name: 'Study', host: 'study.local')]);
     await open(tester);
     expect(find.text('Asleep or offline'), findsOneWidget);
+  });
+
+  group('pictures', () {
+    const study = Device(name: 'Study', host: 'study.local', id: 'aabbcc');
+    final served = DateTime.utc(2026, 1, 1, 8);
+    final sent = Uint8List.fromList([...tinyPng, 1]);
+    late FakeServer fake;
+
+    Uint8List? shown(WidgetTester tester, String name) =>
+        tester.widget<FrameTile>(find.widgetWithText(FrameTile, name)).picture;
+
+    setUp(() {
+      saved([study]);
+      fake = FakeServer()
+        ..frames = [
+          {
+            'id': 4,
+            'name': 'Study',
+            'host': '10.0.0.4',
+            'frame_id': 'aabbcc',
+            // Finer than the time a file is kept with
+            'picture_at': served
+                .add(const Duration(milliseconds: 123, microseconds: 456))
+                .toIso8601String(),
+          },
+        ]
+        ..pictures = {4: sent};
+    });
+
+    Future<void> openSignedIn(WidgetTester tester) async {
+      server = ServerProvider(client: fake.client);
+      await server!.connect('nas.local', 'admin', 'pw');
+      await open(tester);
+    }
+
+    testWidgets('that were never seen are said to be missing', (tester) async {
+      await open(tester);
+      expect(find.text(noPictureYet), findsOneWidget);
+    });
+
+    testWidgets('of sleeping frames come from the server', (tester) async {
+      await openSignedIn(tester);
+      expect(shown(tester, 'Study'), sent);
+      expect(find.text(noPictureYet), findsNothing);
+      final kept = await FramePictures.load(study);
+      expect(kept?.picture, sent);
+      expect(kept?.at.toUtc(), served);
+      // Not fetched again while the server has no newer one
+      fake.calls.clear();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(fake.calls, ['GET /api/devices']);
+    });
+
+    testWidgets('seen since the server sent one stay', (tester) async {
+      await FramePictures.save(
+        study,
+        tinyPng,
+        at: served.add(const Duration(minutes: 1)),
+      );
+      await openSignedIn(tester);
+      expect(shown(tester, 'Study'), tinyPng);
+      expect(fake.calls, isNot(contains('GET /api/devices/4/picture')));
+    });
+
+    testWidgets('of the frame itself win over a late one from the server', (
+      tester,
+    ) async {
+      final late = Completer<void>();
+      fake.picturesGate = late.future;
+      discovery.online = {'study.local'};
+      final own = Completer<Uint8List>();
+      discovery.pictures['study.local'] = own.future;
+      await openSignedIn(tester);
+      expect(fake.calls, contains('GET /api/devices/4/picture'));
+      own.complete(tinyPng);
+      await tester.pumpAndSettle();
+      expect(shown(tester, 'Study'), tinyPng);
+      late.complete();
+      await tester.pumpAndSettle();
+      expect(shown(tester, 'Study'), tinyPng);
+      expect((await FramePictures.load(study))?.picture, tinyPng);
+    });
+
+    for (final frameFirst in [true, false]) {
+      testWidgets('are not the last ones of a frame still drawing the next, '
+          'told ${frameFirst ? 'before' : 'after'} the server', (tester) async {
+        final at = DateTime.now().subtract(const Duration(seconds: 20));
+        fake.frames.single['picture_at'] = at.toUtc().toIso8601String();
+        final late = Completer<void>(), own = Completer<Uint8List>();
+        fake.picturesGate = late.future;
+        discovery.online = {'study.local'};
+        discovery.pictures['study.local'] = own.future;
+        await openSignedIn(tester);
+        void tellOwn() => own.complete(tinyPng);
+        for (final tell in [
+          if (frameFirst) tellOwn,
+          late.complete,
+          if (!frameFirst) tellOwn,
+        ]) {
+          tell();
+          await tester.pumpAndSettle();
+        }
+        expect(shown(tester, 'Study'), sent);
+        expect((await FramePictures.load(study))?.picture, sent);
+      });
+    }
+
+    testWidgets('are done without when the server fails', (tester) async {
+      fake.failing.add('GET /api/devices');
+      await openSignedIn(tester);
+      expect(shown(tester, 'Study'), isNull);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('upright pictures hang as wide as the others, and taller', (
+    tester,
+  ) async {
+    Future<Uint8List> png(int width, int height) async {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawColor(Colors.teal, BlendMode.src);
+      final image = await recorder.endRecording().toImage(width, height);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      return data!.buffer.asUint8List();
+    }
+
+    const names = ['Wide', 'Upright', 'Tall', 'A name that takes two lines'];
+    saved([for (final n in names) Device(name: n, host: '$n.local')]);
+    final pngs = (await tester.runAsync(
+      () => Future.wait([
+        png(500, 300),
+        png(300, 400),
+        png(300, 500),
+        png(500, 300),
+      ]),
+    ))!;
+    for (final (i, n) in names.indexed) {
+      await FramePictures.save(
+        Device(name: n, host: '$n.local'),
+        pngs[i],
+        at: DateTime.now(),
+      );
+    }
+    await open(tester);
+    await tester.runAsync(() async {
+      for (final e in find.byType(Image).evaluate()) {
+        await precacheImage((e.widget as Image).image, e);
+      }
+    });
+    await tester.pumpAndSettle();
+    Rect framed(String name) => tester.getRect(
+      find
+          .descendant(
+            of: find.descendant(
+              of: find.widgetWithText(FrameTile, name),
+              matching: find.byType(FramePicture),
+            ),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    final wide = framed('Wide'), upright = framed('Upright');
+    expect(upright.width, closeTo(wide.width, 1));
+    expect(upright.height, greaterThan(wide.height * 1.8));
+    expect(upright.top, wide.top);
+    // Not without end
+    expect(framed('Tall').height, lessThan(wide.width * 1.4));
+    // Each hangs right below the one above it
+    expect(framed('Tall').left, closeTo(wide.left, 40));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('tapping a found frame connects, saves it under its own name '

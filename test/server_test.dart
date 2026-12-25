@@ -78,6 +78,47 @@ void main() {
     );
   });
 
+  test('a name tells a frame only without an ID or address in its way', () {
+    const known = ServerFrame(id: 1, name: 'Hall', host: '10.0.0.1');
+    const other = ServerFrame(id: 2, name: 'Den', host: '10.0.0.2');
+    const named = ServerFrame(id: 3, name: 'Hall', host: 'x', frameId: 'c');
+    int? match(List<ServerFrame> frames, {String id = '', String? name}) =>
+        matchServerFrame(
+          frames,
+          frameId: id,
+          host: 'hall.local',
+          name: name ?? 'Hall',
+        )?.id;
+    expect(match([known, other]), 1);
+    expect(match([known, other], name: ''), isNull);
+    expect(match([known, named]), isNull);
+    expect(match([other, named]), 3);
+    expect(match([other, named], id: 'a'), isNull);
+    expect(match([known, other], id: 'a'), 1);
+  });
+
+  test('the picture last sent to a frame is read, if one was kept', () async {
+    server.frames = [
+      {'id': 1, 'name': 'A', 'host': 'a', 'picture_at': '2027-01-01T08:00:00Z'},
+      {'id': 2, 'name': 'B', 'host': 'b'},
+    ];
+    server.pictures = {
+      1: [1, 2, 3],
+    };
+    final provider = await connected();
+    final [a, b] = await provider.frames();
+    expect(a.pictureAt, DateTime.utc(2027, 1, 1, 8));
+    expect(b.pictureAt, isNull);
+    expect(await provider.use((c) => c.picture(a)), [1, 2, 3]);
+    expect(await provider.use((c) => c.picture(b)), isNull);
+    server.tokens.clear();
+    await expectLater(
+      provider.use((c) => c.picture(a)),
+      throwsA(isA<ServerSignedOutException>()),
+    );
+    expect(provider.needsSignIn, isTrue);
+  });
+
   test('signing in is remembered, the token in secure storage only', () async {
     final provider = await connected();
     expect(provider.isConnected, isTrue);

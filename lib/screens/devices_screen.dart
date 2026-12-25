@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/bluetooth_wake.dart';
 import '../models/device.dart';
+import '../models/server.dart';
 import '../providers/device_provider.dart';
 import '../providers/server_provider.dart';
 import '../services/api_client.dart';
@@ -15,6 +17,7 @@ import '../services/bluetooth_wake.dart';
 import '../services/device_discovery.dart';
 import '../services/frame_pictures.dart';
 import '../services/saved_devices.dart';
+import '../services/server_client.dart';
 import '../services/wifi_qr.dart';
 import '../widgets/frame_picture.dart';
 import '../widgets/frame_tile.dart';
@@ -56,6 +59,8 @@ class _DevicesScreenState extends State<DevicesScreen>
   final _targets = <Device, WakeTarget>{};
   Set<String> _onlineHosts = {};
   final _pictures = <Device, Uint8List>{};
+  // From when each of them is
+  final _pictured = <Device, DateTime>{};
   // Whose picture was asked for since the list was opened
   final _asked = <Device>{};
   StreamSubscription<List<Device>>? _sub;
@@ -134,17 +139,68 @@ class _DevicesScreenState extends State<DevicesScreen>
         final discovery = _discovery;
         final picture = await discovery.picture(device);
         // An opened frame has shown newer ones, a removed one needs none
-        if (picture == null ||
-            !mounted ||
-            _frameOpen != null ||
-            discovery != _discovery ||
-            !_savedDevices.contains(device)) {
+        if (picture == null || discovery != _discovery) {
           return;
         }
-        setState(() => _pictures[device] = picture);
-        await FramePictures.save(device, picture);
+        final at = DateTime.now().subtract(FramePictures.drawing);
+        if (!_showIfNewer(device, picture, at)) return;
+        await FramePictures.save(device, picture, at: at);
       }());
     }
+  }
+
+  /// Shows [picture] of [device] unless there is one at least as new.
+  bool _showIfNewer(Device device, Uint8List picture, DateTime at) {
+    if (!mounted || _frameOpen != null || !_savedDevices.contains(device)) {
+      return false;
+    }
+    if (!at.isAfter(_pictured[device] ?? DateTime(0))) return false;
+    setState(() {
+      _pictures[device] = picture;
+      _pictured[device] = at;
+    });
+    return true;
+  }
+
+  /// Fills in what the server sent to frames since this phone last saw them.
+  Future<void> _askServerForPictures() async {
+    final server = context.read<ServerProvider?>();
+    await server?.ready;
+    if (server == null || !server.isConnected || !mounted) return;
+    try {
+      await server.use((client) async {
+        final frames = await client.frames();
+        await Future.wait([
+          for (final device in _savedDevices)
+            if (_onServer(frames, device) case final frame?
+                when frame.pictureAt?.isAfter(
+                      _pictured[device] ?? DateTime(0),
+                    ) ??
+                    false)
+              () async {
+                final picture = await client.picture(frame);
+                final at = frame.pictureAt!;
+                if (picture != null && _showIfNewer(device, picture, at)) {
+                  await FramePictures.save(device, picture, at: at);
+                }
+              }(),
+        ]);
+      });
+    } on ServerException catch (e) {
+      debugPrint('Pictures from the server: $e');
+    }
+  }
+
+  ServerFrame? _onServer(List<ServerFrame> frames, Device device) {
+    if (device.isHotspot) return null;
+    final known = device.id.isEmpty ? _targets[device]?.frameId : device.id;
+    final alone = _savedDevices.where((d) => d.name == device.name).length == 1;
+    return matchServerFrame(
+      frames,
+      frameId: known ?? '',
+      host: device.host,
+      name: alone ? device.name : '',
+    );
   }
 
   @override
@@ -152,6 +208,7 @@ class _DevicesScreenState extends State<DevicesScreen>
     if (state != AppLifecycleState.resumed || _frameOpen != null) return;
     _searchAgain();
     _lookForRadios();
+    _askServerForPictures();
   }
 
   /// Looks for frames over Bluetooth, which finds sleeping ones too. Asks for
@@ -324,10 +381,13 @@ class _DevicesScreenState extends State<DevicesScreen>
     if (connect == true && mounted) await _openServer();
   }
 
-  Future<void> _openServer() => Navigator.push(
-    context,
-    MaterialPageRoute<void>(builder: (_) => const ServerScreen()),
-  );
+  Future<void> _openServer() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => const ServerScreen()),
+    );
+    if (mounted) await _askServerForPictures();
+  }
 
   Future<void> _loadSavedDevices() async {
     final devices = await SavedDevices.load();
@@ -341,13 +401,15 @@ class _DevicesScreenState extends State<DevicesScreen>
       setState(() {
         _savedDevices = devices;
         _pictures.removeWhere((device, _) => !devices.contains(device));
+        _pictured.removeWhere((device, _) => !devices.contains(device));
       });
       if (_frameOpen == null) _discovery.startOnlineCheck(devices);
       for (final device in devices) {
-        final picture = await FramePictures.load(device);
+        final saved = await FramePictures.load(device);
         if (!mounted) return;
-        if (picture != null) setState(() => _pictures[device] = picture);
+        if (saved != null) _showIfNewer(device, saved.picture, saved.at);
       }
+      unawaited(_askServerForPictures());
     }
   }
 
@@ -706,6 +768,7 @@ class _DevicesScreenState extends State<DevicesScreen>
           if (d != device) d,
       ];
       _pictures.remove(device);
+      _pictured.remove(device);
     });
     await SavedDevices.removeDevice(device);
     await _loadSavedDevices();
@@ -890,34 +953,59 @@ class _DevicesScreenState extends State<DevicesScreen>
     final count = _savedDevices.length + (_starting == null ? 0 : 1);
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      sliver: SliverGrid.builder(
-        itemCount: count,
-        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: count == 1 ? 480 : 240,
-          mainAxisExtent: count == 1 ? 300 : 206,
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 8,
-        ),
-        itemBuilder: (context, index) {
-          if (index == _savedDevices.length) {
-            return FrameTile(name: _starting!, status: FrameStatus.starting);
-          }
-          final device = _savedDevices[index];
-          return FrameTile(
-            key: ValueKey(device),
-            name: device.name,
-            status: _onlineHosts.contains(device.onlineKey)
-                ? FrameStatus.online
-                : _targets.containsKey(device)
-                ? FrameStatus.canWake
-                : FrameStatus.away,
-            picture: _pictures[device],
-            heroTag: framePictureTag(device),
-            onTap: () => _open(device),
-            onOptions: () => _showOptions(device),
+      sliver: SliverLayoutBuilder(
+        builder: (context, sliver) {
+          // In columns, not rows: upright and wide pictures hang at one width
+          final columns = count == 1
+              ? 1
+              : math.max(2, (sliver.crossAxisExtent / 240).ceil());
+          return SliverToBoxAdapter(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: count == 1 ? 480 : double.infinity,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
+                  children: [
+                    for (var column = 0; column < columns; column++)
+                      Expanded(
+                        child: Column(
+                          spacing: 12,
+                          children: [
+                            for (var i = column; i < count; i += columns)
+                              _tile(i),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           );
         },
       ),
+    );
+  }
+
+  Widget _tile(int index) {
+    if (index == _savedDevices.length) {
+      return FrameTile(name: _starting!, status: FrameStatus.starting);
+    }
+    final device = _savedDevices[index];
+    return FrameTile(
+      key: ValueKey(device),
+      name: device.name,
+      status: _onlineHosts.contains(device.onlineKey)
+          ? FrameStatus.online
+          : _targets.containsKey(device)
+          ? FrameStatus.canWake
+          : FrameStatus.away,
+      picture: _pictures[device],
+      heroTag: framePictureTag(device),
+      onTap: () => _open(device),
+      onOptions: () => _showOptions(device),
     );
   }
 

@@ -8,6 +8,7 @@ class ServerFrame {
     this.canWake = false,
     this.source = '',
     this.bindings = const [],
+    this.pictureAt,
   });
 
   /// The server's own number for it
@@ -28,6 +29,10 @@ class ServerFrame {
   /// The schedules with their own photo source on this server
   final List<ServerBinding> bindings;
 
+  /// When the server last sent it a picture. Null if it kept none, as older
+  /// servers do.
+  final DateTime? pictureAt;
+
   factory ServerFrame.fromJson(Map<String, dynamic> json) => ServerFrame(
     id: (json['id'] as num).toInt(),
     name: json['name'] as String? ?? '',
@@ -39,6 +44,16 @@ class ServerFrame {
       for (final b in json['schedule_bindings'] as List? ?? const [])
         ServerBinding.fromJson(b as Map<String, dynamic>),
     ],
+    pictureAt: _toTheSecond(json['picture_at']),
+  );
+}
+
+/// As precise as a file's time, which the picture is kept with: a finer one
+/// would always seem newer.
+DateTime? _toTheSecond(Object? json) {
+  final at = json is String ? DateTime.tryParse(json) : null;
+  return at?.subtract(
+    Duration(milliseconds: at.millisecond, microseconds: at.microsecond),
   );
 }
 
@@ -151,11 +166,12 @@ String _plainHost(String host) =>
 
 /// Which of the server's [frames] is the one with [frameId], or at [host] if
 /// either side doesn't know the ID. An address can move to another frame, so
-/// it never overrules two known IDs.
+/// it never overrules two known IDs. [name], if given, is tried last.
 ServerFrame? matchServerFrame(
   List<ServerFrame> frames, {
   required String frameId,
   required String host,
+  String name = '',
 }) {
   if (frameId.isNotEmpty) {
     final same = frames.where((f) => f.frameId == frameId).firstOrNull;
@@ -167,7 +183,13 @@ ServerFrame? matchServerFrame(
         _plainHost(f.host) == _plainHost(host) &&
         (f.frameId.isEmpty || frameId.isEmpty),
   );
-  return here.length == 1 ? here.first : null;
+  if (here.isNotEmpty || name.isEmpty) {
+    return here.length == 1 ? here.first : null;
+  }
+  final named = frames.where((f) => f.name == name);
+  return named.length == 1 && (named.first.frameId.isEmpty || frameId.isEmpty)
+      ? named.first
+      : null;
 }
 
 /// The address of a server as typed, or null if it isn't one. A bare host

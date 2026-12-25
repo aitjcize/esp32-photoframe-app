@@ -1497,17 +1497,24 @@ class DeviceProvider extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> _refreshPicture() async {
+  /// [drawn]: the frame has just finished with it, and can't mean the last.
+  Future<void> _refreshPicture({bool drawn = false}) async {
     final client = _apiClient, device = _device;
     if (client == null || device == null) return;
     try {
-      final saved = _picture ?? await FramePictures.load(device);
+      final saved = await FramePictures.load(device);
       if (!_isCurrent(client)) return;
-      _picture = saved;
+      _picture ??= saved?.picture;
       final picture = await client.getCurrentImage();
       if (!_isCurrent(client) || picture.isEmpty) return;
+      final now = DateTime.now();
+      final at = drawn ? now : now.subtract(FramePictures.drawing);
+      if (!drawn && saved != null && saved.at.isAfter(at)) {
+        _picture = saved.picture;
+        return;
+      }
       _picture = picture;
-      await FramePictures.save(device, picture);
+      await FramePictures.save(device, picture, at: at);
     } catch (_) {
       // Asleep, or nothing to show: the last one stays
     }
@@ -1515,7 +1522,7 @@ class DeviceProvider extends ChangeNotifier {
 
   /// Reads the picture again, after something changed what the frame shows.
   Future<void> refreshPicture() async {
-    await _refreshPicture();
+    await _refreshPicture(drawn: true);
     if (!_disposed) notifyListeners();
   }
 

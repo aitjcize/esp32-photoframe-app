@@ -21,7 +21,7 @@ class NowShowing extends StatelessWidget {
     final device = provider.device;
     final picture = Padding(
       padding: const EdgeInsets.all(6),
-      child: FramePicture.bytes(provider.picture),
+      child: FramePicture.bytes(provider.picture, note: noPictureYet),
     );
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 16, 8),

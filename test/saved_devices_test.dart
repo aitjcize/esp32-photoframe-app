@@ -147,10 +147,13 @@ void main() {
     );
     final picture = Uint8List.fromList([1, 2]);
     await SavedDevices.addDevice(lan);
-    await FramePictures.save(lan, picture);
+    final at = DateTime.utc(2027, 1, 2, 3, 4, 5);
+    await FramePictures.save(lan, picture, at: at);
     await SavedDevices.moveDevice(lan, moved, '');
     expect(await FramePictures.load(lan), isNull);
-    expect(await FramePictures.load(moved), picture);
+    final kept = await FramePictures.load(moved);
+    expect(kept?.picture, picture);
+    expect(kept?.at.toUtc(), at);
     await SavedDevices.removeDevice(moved);
     expect(await FramePictures.load(moved), isNull);
   });

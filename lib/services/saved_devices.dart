@@ -301,7 +301,9 @@ class SavedDevices {
     final picture = await FramePictures.load(old);
     await removeDevice(old);
     await addDevice(next);
-    if (picture != null) await FramePictures.save(next, picture);
+    if (picture case (:final picture, :final at)?) {
+      await FramePictures.save(next, picture, at: at);
+    }
     if (target != null && frameId.isNotEmpty && target.frameId == frameId) {
       await prefs.setStringList(_wakeKey(next), _targetValues(target));
     } else {

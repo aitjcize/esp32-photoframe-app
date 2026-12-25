@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -15,6 +14,10 @@ class FramePictures {
   static Future<Directory> Function() cacheDirectory =
       getApplicationCacheDirectory;
 
+  /// How long a frame may still answer with its last picture after it was sent
+  /// the next: until its panel is drawn. What it answers may be this old.
+  static const drawing = Duration(minutes: 2);
+
   static Future<File> _file(Device device) async {
     final name = base64Url.encode(
       utf8.encode('${device.onlineKey}:${device.port}'),
@@ -22,21 +25,28 @@ class FramePictures {
     return File('${(await cacheDirectory()).path}/frame_pictures/$name');
   }
 
-  static Future<Uint8List?> load(Device device) async {
+  /// The picture kept for [device], and from when it is.
+  static Future<({Uint8List picture, DateTime at})?> load(Device device) async {
     try {
       final file = await _file(device);
-      return await file.exists() ? await file.readAsBytes() : null;
+      if (!await file.exists()) return null;
+      return (picture: await file.readAsBytes(), at: await file.lastModified());
     } catch (e) {
       debugPrint('Frame picture: $e');
       return null;
     }
   }
 
-  static Future<void> save(Device device, Uint8List picture) async {
+  static Future<void> save(
+    Device device,
+    Uint8List picture, {
+    required DateTime at,
+  }) async {
     try {
       final file = await _file(device);
       await file.parent.create(recursive: true);
       await file.writeAsBytes(picture);
+      await file.setLastModified(at);
     } catch (e) {
       debugPrint('Frame picture: $e');
     }
