@@ -16,6 +16,7 @@ import '../services/stored_settings.dart';
 import '../widgets/add_sheet.dart';
 import '../widgets/picture_maker_fields.dart';
 import 'photo_view.dart';
+import 'picture_style_screen.dart';
 import 'schedule_editing.dart';
 import 'server_screen.dart';
 
@@ -1123,6 +1124,17 @@ class ServerGalleryState extends State<ServerGallery> {
             FilledButton.tonal(
               onPressed: _binding ? null : _use,
               child: Text('Use for ${who.toLowerCase().substring(5)}'),
+            )
+          else if (_frame case final frame?)
+            OutlinedButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => PictureStyleScreen(frame: frame.frame),
+                ),
+              ),
+              icon: const Icon(Icons.style_outlined, size: 18),
+              label: const Text('Picture style'),
             ),
         ],
       ),

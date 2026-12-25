@@ -196,6 +196,29 @@ void main() {
     expect(server.calls, isEmpty);
   });
 
+  test('an account of the server that ended is not our login', () async {
+    final provider = await connected();
+    server.remoteError = (401, 'Session expired.');
+    await expectLater(
+      provider.use(
+        (c) => c.remoteAlbums(
+          const ServerConnection(id: 3, source: 'immich', name: ''),
+        ),
+      ),
+      throwsA(
+        isA<ServerException>()
+            .having((e) => e is ServerSignedOutException, 'ours', isFalse)
+            .having((e) => e.message, 'message', 'Session expired.'),
+      ),
+    );
+    expect(provider.isConnected, isTrue);
+    server.tokens.clear();
+    await expectLater(
+      provider.use((c) => c.syncStatus(3)),
+      throwsA(isA<ServerSignedOutException>()),
+    );
+  });
+
   test('an ended login is still ended after a restart', () async {
     final provider = await connected();
     server.tokens.clear();

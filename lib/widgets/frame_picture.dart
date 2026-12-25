@@ -12,6 +12,7 @@ class FramePicture extends StatelessWidget {
     this.note,
     this.shrinkWrap = false,
     this.semanticLabel,
+    this.child,
   });
 
   FramePicture.bytes(
@@ -20,7 +21,8 @@ class FramePicture extends StatelessWidget {
     this.note,
     this.shrinkWrap = false,
     this.semanticLabel,
-  }) : image = bytes == null ? null : MemoryImage(bytes);
+  }) : image = bytes == null ? null : MemoryImage(bytes),
+       child = null;
 
   final ImageProvider? image;
   final String? note;
@@ -29,6 +31,9 @@ class FramePicture extends StatelessWidget {
   /// height it is given
   final bool shrinkWrap;
   final String? semanticLabel;
+
+  /// Drawn on the panel in place of an image
+  final Widget? child;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -79,6 +84,7 @@ class FramePicture extends StatelessWidget {
             padding: EdgeInsets.all(mat),
             color: dark ? const Color(0xFFCFD1CE) : const Color(0xFFFBFBF9),
             child: switch (image) {
+              _ when child != null => child,
               null => blank(note),
               final image => Image(
                 image: image,

@@ -62,10 +62,31 @@ class FakeServer {
   String pushResult = 'offline';
   Future<void>? pushGate;
 
-  /// The services it has an API key for, and what it answers a picture with
   /// Whether a schedule can have an AI picture of its own
   bool schedulePrompts = true;
 
+  /// The calendars of its Google accounts, by connection. Null: signed in
+  /// without them
+  Map<int, List<Map<String, Object?>>?> calendars = {};
+
+  /// The towns it finds, null if it is too old to look
+  List<Map<String, Object?>>? places = [];
+
+  /// The albums of its accounts, by connection, the error it gives for others,
+  /// and the folders of any
+  Map<int, List<Map<String, Object?>>> remoteAlbums = {};
+  (int, String) remoteError = (500, 'no route to the photo source');
+  List<Map<String, Object?>> remoteFolders = [];
+
+  /// Refuses to stop copying what a frame shows, saying so
+  String? inUse;
+  List<String> topics = [];
+
+  /// Whether it is copying photos, and what went wrong last
+  bool syncing = false;
+  String syncError = '';
+
+  /// The services it has an API key for, and what it answers a picture with
   Set<String> makers = {};
   http.Response Function()? onMake;
   Map<String, List<int>> scheduleAlbums = {};
@@ -142,6 +163,42 @@ class FakeServer {
       };
     }
     if (call == 'GET /api/connections') return json(connections);
+    if (url.path.endsWith('/remote-albums')) {
+      return switch (remoteAlbums[int.parse(url.pathSegments[2])]) {
+        null => json({'error': remoteError.$2}, remoteError.$1),
+        final all => json(all),
+      };
+    }
+    if (url.path.endsWith('/remote-folders')) return json(remoteFolders);
+    if (call.startsWith('POST') &&
+        (url.path.endsWith('/sync-albums') || url.path.endsWith('/topics'))) {
+      if (inUse != null) return json({'error': inUse, 'code': 'in_use'}, 409);
+      if (url.path.endsWith('/topics')) {
+        topics = ((jsonDecode(request.body) as Map)['topics'] as List).cast();
+      }
+      return json({'status': 'ok', 'topics': topics});
+    }
+    if (url.path.endsWith('/topics')) return json({'topics': topics});
+    if (url.path.endsWith('/sync')) {
+      syncing = true;
+      return json({'status': 'synced'});
+    }
+    if (url.path.endsWith('/sync-status')) {
+      return json({'running': syncing, 'last_error': syncError});
+    }
+    if (url.path.endsWith('/calendars')) {
+      return switch (calendars[int.parse(url.pathSegments[2])]) {
+        null => json({'error': 'calendar_not_authorized'}, 403),
+        final all => json(all),
+      };
+    }
+    if (call == 'GET /api/weather/places' && places != null) {
+      final name = url.queryParameters['q']!.toLowerCase();
+      return json([
+        for (final p in places!)
+          if ('${p['name']}'.toLowerCase().startsWith(name)) p,
+      ]);
+    }
     if (call == 'GET /api/settings') {
       await settingsGate;
       return json({

@@ -23,6 +23,10 @@ class ServerFrame {
     this.bindings = const [],
     this.pictureAt,
     this.prompt = noPrompt,
+    this.style = const PictureStyle(),
+    this.width = 0,
+    this.height = 0,
+    this.orientation = '',
   });
 
   /// The server's own number for it
@@ -54,6 +58,26 @@ class ServerFrame {
   /// What the server makes with AI for a schedule without its own
   final FramePrompt prompt;
 
+  /// How the server lays out its pictures
+  final PictureStyle style;
+
+  /// Of its panel, 0 if not known yet
+  final int width;
+  final int height;
+  final String orientation;
+
+  /// Whether it hangs upright
+  bool get portrait =>
+      orientation.isEmpty ? height > width : orientation == 'portrait';
+
+  /// Of a picture on it, as it hangs
+  double get aspectRatio {
+    if (width <= 0 || height <= 0) return portrait ? 3 / 5 : 5 / 3;
+    final long = width > height ? width : height;
+    final short = width > height ? height : width;
+    return portrait ? short / long : long / short;
+  }
+
   factory ServerFrame.fromJson(Map<String, dynamic> json) => ServerFrame(
     id: (json['id'] as num).toInt(),
     name: json['name'] as String? ?? '',
@@ -72,6 +96,10 @@ class ServerFrame {
     ],
     pictureAt: _toTheSecond(json['picture_at']),
     prompt: _promptIn(json),
+    style: PictureStyle.fromJson(json),
+    width: (json['width'] as num?)?.toInt() ?? 0,
+    height: (json['height'] as num?)?.toInt() ?? 0,
+    orientation: json['orientation'] as String? ?? '',
   );
 }
 
@@ -146,11 +174,15 @@ class ServerAlbum {
     this.count = 0,
     this.synced = false,
     this.newest,
+    this.remote = '',
   });
 
   final int id;
   final String name;
   final String source;
+
+  /// Its ID at the photo source
+  final String remote;
 
   /// The date of its latest photo. Null if it has none, or the server is too
   /// old to say.
@@ -174,6 +206,7 @@ class ServerAlbum {
     count: (json['asset_count'] as num?)?.toInt() ?? 0,
     synced: json['sync_enabled'] == true,
     newest: DateTime.tryParse(json['newest_photo_at'] as String? ?? ''),
+    remote: json['external_id'] as String? ?? '',
   );
 
   /// The one with the latest photo first, then by name
@@ -279,3 +312,107 @@ Uri? parseServerAddress(String typed) {
     path: uri.path.replaceFirst(RegExp(r'/+$'), ''),
   );
 }
+
+/// How the server lays out the pictures of a frame.
+class PictureStyle {
+  const PictureStyle({
+    this.collage = false,
+    this.date = false,
+    this.photoDate = false,
+    this.dateFormat = '',
+    this.weather = false,
+    this.latitude = 0,
+    this.longitude = 0,
+    this.events = false,
+    this.calendarAccount,
+    this.calendar = '',
+    this.maxEvents = 0,
+    this.layout = overlay,
+  });
+
+  static const overlay = 'photo_overlay';
+  static const infoStrip = 'photo_info';
+  static const sidePanel = 'side_panel';
+
+  /// Two photos of the other orientation side by side
+  final bool collage;
+  final bool date;
+  final bool photoDate;
+
+  /// As Go writes one; empty for the server's own
+  final String dateFormat;
+  final bool weather;
+  final double latitude;
+  final double longitude;
+
+  /// Of a Google calendar
+  final bool events;
+
+  /// The account it is of. Null: the first one
+  final int? calendarAccount;
+  final String calendar;
+
+  /// 0: as many as the layout has room for
+  final int maxEvents;
+  final String layout;
+
+  /// The server shows no weather for 0, 0
+  bool get hasPlace => latitude != 0 && longitude != 0;
+
+  /// Whether anything is written on the pictures, which a layout is for
+  bool get hasInfo => date || photoDate || weather || events;
+
+  factory PictureStyle.fromJson(Map<String, dynamic> json) => PictureStyle(
+    collage: json['enable_collage'] == true,
+    date: json['show_date'] == true,
+    photoDate: json['show_photo_date'] == true,
+    dateFormat: json['date_format'] as String? ?? '',
+    weather: json['show_weather'] == true,
+    latitude: (json['weather_lat'] as num?)?.toDouble() ?? 0,
+    longitude: (json['weather_lon'] as num?)?.toDouble() ?? 0,
+    events: json['show_calendar'] == true,
+    calendarAccount: (json['calendar_connection_id'] as num?)?.toInt(),
+    calendar: json['calendar_id'] as String? ?? '',
+    maxEvents: (json['max_calendar_events'] as num?)?.toInt() ?? 0,
+    layout: switch (json['layout']) {
+      final String layout when layout.isNotEmpty => layout,
+      _ => overlay,
+    },
+  );
+
+  /// This with [changes], of the server's own keys.
+  PictureStyle changed(Map<String, Object?> changes) => PictureStyle.fromJson({
+    'enable_collage': collage,
+    'show_date': date,
+    'show_photo_date': photoDate,
+    'date_format': dateFormat,
+    'show_weather': weather,
+    'weather_lat': latitude,
+    'weather_lon': longitude,
+    'show_calendar': events,
+    'calendar_connection_id': calendarAccount,
+    'calendar_id': calendar,
+    'max_calendar_events': maxEvents,
+    'layout': layout,
+    ...changes,
+  });
+}
+
+/// A calendar of a Google account the server is signed in to.
+typedef ServerCalendar = ({String id, String name, bool primary});
+
+/// Somewhere to show the weather of.
+typedef WeatherPlace = ({
+  String name,
+  String region,
+  String country,
+  double latitude,
+  double longitude,
+});
+
+/// An album at a photo source, which the server may copy or not.
+typedef RemoteAlbum = ({String id, String name, int? count, String note});
+
+/// What a photo source has besides albums, by the ID the server gives it
+const everyPhoto = '__all__', favorites = '__favorites__';
+const memories = '__memories__';

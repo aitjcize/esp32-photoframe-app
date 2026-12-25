@@ -59,6 +59,9 @@ class ServerClient {
 
   static const _timeout = Duration(seconds: 15);
 
+  /// For what the server has to ask another service
+  static const _slow = Duration(seconds: 45);
+
   /// The server looks for the frame's radio, maybe through several proxies.
   static const _wakeTimeout = Duration(seconds: 90);
 
@@ -300,9 +303,11 @@ class ServerClient {
     };
   }
 
-  /// Sets what the server makes with AI for the schedules of [frame] without
-  /// their own.
-  Future<void> setPrompt(ServerFrame frame, FramePrompt prompt) async {
+  /// Changes [settings] of [frame] on the server, and nothing else.
+  Future<ServerFrame> updateFrame(
+    ServerFrame frame,
+    Map<String, Object?> settings,
+  ) async {
     // The server replaces all of a frame's settings, so send the latest back
     final all = await _authed('GET', 'devices') as List? ?? const [];
     final now = all.cast<Map<String, dynamic>>().firstWhere(
@@ -311,10 +316,142 @@ class ServerClient {
         'this frame is no longer on your PhotoFrame server.',
       ),
     );
-    await _authed(
-      'PUT',
-      'devices/${frame.id}',
-      body: {...now, ..._promptJson(prompt)},
+    final next = {...now, ...settings};
+    await _authed('PUT', 'devices/${frame.id}', body: next);
+    return ServerFrame.fromJson(next);
+  }
+
+  /// Sets what the server makes with AI for the schedules of [frame] without
+  /// their own.
+  Future<void> setPrompt(ServerFrame frame, FramePrompt prompt) =>
+      updateFrame(frame, _promptJson(prompt));
+
+  /// The calendars of a Google [account].
+  Future<List<ServerCalendar>> calendars(int account) async {
+    try {
+      final json = await _authed(
+        'GET',
+        'connections/$account/calendars',
+        timeout: _slow,
+      );
+      return [
+        for (final c in json as List? ?? const [])
+          (
+            id: '${(c as Map)['id'] ?? ''}',
+            name: '${c['summary'] ?? c['id'] ?? ''}',
+            primary: c['primary'] == true,
+          ),
+      ];
+    } on ServerException catch (e) {
+      if (e.status != 403) rethrow;
+      throw const ServerException(
+        'This Google account has to be signed in again, on the web page of '
+        'your PhotoFrame server.',
+        status: 403,
+      );
+    }
+  }
+
+  /// The towns called [name]. Null if the server is too old to look.
+  Future<List<WeatherPlace>?> places(String name) async {
+    try {
+      final json = await _authed(
+        'GET',
+        'weather/places',
+        query: {'q': name},
+        timeout: _slow,
+      );
+      return [
+        for (final p in json as List? ?? const [])
+          (
+            name: '${(p as Map)['name'] ?? ''}',
+            region: '${p['region'] ?? ''}',
+            country: '${p['country'] ?? ''}',
+            latitude: (p['lat'] as num).toDouble(),
+            longitude: (p['lon'] as num).toDouble(),
+          ),
+      ];
+    } on ServerException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// The albums at the photo source [account], copied to the server or not.
+  Future<List<RemoteAlbum>> remoteAlbums(ServerConnection account) async {
+    Future<List<Map<String, dynamic>>> read(String what) async {
+      final json = await _authed(
+        'GET',
+        'connections/${account.id}/$what',
+        timeout: _slow,
+      );
+      return (json as List? ?? const []).cast();
+    }
+
+    final folders = account.source == 'synology_photos'
+        ? read('remote-folders')
+        : Future.value(const <Map<String, dynamic>>[]);
+    final albums = read('remote-albums');
+    await Future.wait([albums, folders]);
+    return [
+      for (final a in await albums)
+        (
+          id: '${a['id']}',
+          name: '${a['name'] ?? a['albumName'] ?? ''}',
+          count: ((a['count'] ?? a['assetCount']) as num?)?.toInt(),
+          note: a['shared_with_me'] == true ? 'Shared with you' : '',
+        ),
+      for (final f in await folders)
+        (
+          id: '${f['id']}',
+          name: '${f['name'] ?? ''}',
+          count: null,
+          note: 'Folder',
+        ),
+    ];
+  }
+
+  /// Has the server copy those [albums] of [account], and drop its copies of
+  /// others.
+  Future<void> setSyncedAlbums(ServerConnection account, Set<String> albums) =>
+      _authed(
+        'POST',
+        'connections/${account.id}/sync-albums',
+        body: {
+          'album_ids': [
+            for (final id in albums)
+              if (!const {everyPhoto, favorites, memories}.contains(id)) id,
+          ],
+          'all': albums.contains(everyPhoto),
+          'favorites': albums.contains(favorites),
+          'memories': albums.contains(memories),
+        },
+        timeout: _slow,
+      );
+
+  /// What the server searches [account] for.
+  Future<List<String>> topics(ServerConnection account) async {
+    final json = await _authed('GET', 'connections/${account.id}/topics');
+    return ((json as Map)['topics'] as List? ?? const []).cast();
+  }
+
+  Future<void> setTopics(ServerConnection account, List<String> topics) =>
+      _authed(
+        'POST',
+        'connections/${account.id}/topics',
+        body: {'topics': topics},
+      );
+
+  /// Starts copying the photos of [account], which goes on by itself.
+  Future<void> sync(int account) =>
+      _authed('POST', 'connections/$account/sync');
+
+  /// Whether they are being copied, and what went wrong last if anything.
+  Future<({bool running, String error})> syncStatus(int account) async {
+    final json = await _authed('GET', 'connections/$account/sync-status');
+    return (
+      running: (json as Map)['running'] == true,
+      error: json['last_error'] as String? ?? '',
     );
   }
 
@@ -468,7 +605,12 @@ class ServerClient {
         bytes: bytes,
       );
     } on ServerException catch (e) {
-      if (e.status == 401) throw const ServerSignedOutException();
+      // An account's login may have expired instead of ours
+      if (e.status == 401 &&
+          (!path.startsWith('connections/') ||
+              e.message.contains('authentication token'))) {
+        throw const ServerSignedOutException();
+      }
       rethrow;
     }
   }

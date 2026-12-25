@@ -5,6 +5,7 @@ import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/gallery_screen.dart';
+import 'package:esp32_photoframe_app/screens/picture_style_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/services/server_sources.dart';
@@ -246,6 +247,62 @@ void main() {
       expect(photo(11), findsNothing);
       await tap(tester, find.text('At 8:00 AM · Immich · Home'));
       expect(photo(12), findsOneWidget);
+    });
+
+    testWidgets('and follows it again once it was given a source here', (
+      tester,
+    ) async {
+      final active = ValueNotifier(true);
+      final provider = ServerProvider(
+        client: server.client,
+        now: () => server.now,
+      );
+      await provider.connect('nas.local', 'admin', 'pw');
+      frame.config['rotate_schedules'] = [schedule('00000001', '0 8 *')];
+      frames = await connectedProvider(frame);
+      await pumpScreen(
+        tester,
+        frames,
+        ValueListenableBuilder(
+          valueListenable: active,
+          builder: (_, active, _) => GalleryScreen(active: active),
+        ),
+        server: provider,
+      );
+      await tap(tester, find.text('Server'));
+      await tap(tester, find.widgetWithIcon(InkWell, Icons.expand_more));
+      await tap(tester, find.widgetWithText(ListTile, 'Gallery'));
+      await tap(tester, find.text('Use for frame'));
+      expect(find.text('Shown by this frame'), findsOneWidget);
+
+      active.value = false;
+      await tester.pumpAndSettle();
+      await frames.updateConfig({
+        'rotate_schedules': [
+          {
+            'id': '00000001',
+            'cron': ['0 8 *'],
+            'source': 'storage',
+          },
+        ],
+      });
+      active.value = true;
+      await tester.pumpAndSettle();
+      expect(find.textContaining("the frame's own storage"), findsOneWidget);
+      expect(photo(11), findsNothing);
+    });
+
+    testWidgets('and a frame without schedules shows none', (tester) async {
+      server.frameConfig = {'rotate_schedules': <Object?>[]};
+      await openServer(tester);
+      expect(find.textContaining("frame's own storage"), findsNothing);
+      expect(find.textContaining('does not know yet'), findsOneWidget);
+    });
+
+    testWidgets('and leads to how its pictures look', (tester) async {
+      await openServer(tester);
+      await tap(tester, find.text('Picture style'));
+      expect(find.byType(PictureStyleScreen), findsOneWidget);
     });
 
     testWidgets('and says why it stays when the server refuses', (
