@@ -600,22 +600,32 @@ class _GalleryScreenState extends State<GalleryScreen> {
       },
       child: Scaffold(
         appBar: _isSelecting ? _selectionBar(albums) : _frameBar(provider),
-        body: Column(
-          children: [
-            NowShowing(onNext: _offline ? null : _nextPicture, busy: _updating),
-            if (hasServer) _placeSwitch(onServer),
-            if (onServer)
-              Expanded(
-                child: ServerGallery(forFrame: true, active: widget.active),
-              )
-            else if (_offline)
-              const Expanded(child: _OfflineNote())
-            else ...[
-              _albumChips(albums),
-              if (album != null) _albumLine(album),
-              Expanded(child: _grid(provider)),
-            ],
+        // The picture makes room for the photos on the way down
+        body: NestedScrollView(
+          headerSliverBuilder: (_, _) => [
+            SliverToBoxAdapter(
+              child: NowShowing(
+                onNext: _offline ? null : _nextPicture,
+                busy: _updating,
+              ),
+            ),
           ],
+          body: Column(
+            children: [
+              if (hasServer) _placeSwitch(onServer),
+              if (onServer)
+                Expanded(
+                  child: ServerGallery(forFrame: true, active: widget.active),
+                )
+              else if (_offline)
+                const Expanded(child: _OfflineNote())
+              else ...[
+                _albumChips(albums),
+                if (album != null) _albumLine(album),
+                Expanded(child: _grid(provider)),
+              ],
+            ],
+          ),
         ),
         // The server's photos have their own
         floatingActionButton: onServer || _offline || _isSelecting
