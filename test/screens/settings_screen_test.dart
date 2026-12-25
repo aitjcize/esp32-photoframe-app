@@ -171,12 +171,12 @@ void main() {
 
   testWidgets('cancelling an edit sends nothing', (tester) async {
     await open(tester);
-    await tapTile(tester, 'Timezone');
-    await tester.enterText(find.byType(TextField), 'CET-1');
+    await tapTile(tester, 'Frame name');
+    await tester.enterText(find.byType(TextField), 'Kitchen');
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(frame.patches, isEmpty);
-    expect(find.text('UTC'), findsOneWidget);
+    expect(find.text('Study'), findsOneWidget);
   });
 
   testWidgets(
@@ -514,6 +514,17 @@ void main() {
     expect(frame.patches.last, {'sd_rotation_mode': 'random'});
   });
 
+  testWidgets('the time zone of a city is saved', (tester) async {
+    await open(tester);
+    await tapTile(tester, 'Time zone');
+    await tester.enterText(find.byType(TextField), 'Taipei');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Taipei').last);
+    await tester.pumpAndSettle();
+    expect(frame.patches.single, {'timezone': 'CST-8'});
+    expect(find.text('UTC+8'), findsOne);
+  });
+
   testWidgets('switches send their new state', (tester) async {
     frame.config['auto_update'] = false;
     await open(tester);
@@ -554,7 +565,7 @@ void main() {
       final tops = [
         for (final title in [
           'General',
-          'Timezone',
+          'Time zone',
           'Network',
           'WiFi network',
           'IP address',

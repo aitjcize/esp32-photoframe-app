@@ -25,6 +25,7 @@ import 'ip_address_dialog.dart';
 import 'rotation_schedule_screen.dart';
 import 'schedule_editing.dart';
 import 'tailscale_screen.dart';
+import 'timezone_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, this.bottomBar});
@@ -114,20 +115,14 @@ class SettingsScreen extends StatelessWidget {
                       }),
                     ),
                     ListTile(
-                      title: const Text('Timezone'),
+                      title: const Text('Time zone'),
                       subtitle: Text(
                         config.timezone.isEmpty
                             ? 'Not set'
                             : timezoneLabel(config.timezone) ?? config.timezone,
                       ),
                       trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _editText(
-                        context,
-                        provider,
-                        'Timezone',
-                        config.timezone,
-                        'timezone',
-                      ),
+                      onTap: () => _editTimezone(context, provider, config),
                     ),
                   ],
                 ),
@@ -857,6 +852,21 @@ class SettingsScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _editTimezone(
+    BuildContext context,
+    DeviceProvider provider,
+    DeviceConfig config,
+  ) async {
+    final rule = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TimezoneScreen(current: config.timezone),
+      ),
+    );
+    if (rule == null || rule == config.timezone || !context.mounted) return;
+    await saveSettings(context, provider, {'timezone': rule});
   }
 
   Future<void> _editAddress(

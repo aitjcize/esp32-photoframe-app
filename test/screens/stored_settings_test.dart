@@ -128,7 +128,7 @@ void main() {
     expect(find.textContaining('asleep or offline'), findsOneWidget);
     for (final here in [
       'Orientation',
-      'Timezone',
+      'Time zone',
       'Home Assistant URL',
       'Rotation schedule',
       'Deep sleep',
