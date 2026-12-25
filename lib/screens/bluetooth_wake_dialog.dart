@@ -26,6 +26,7 @@ class BluetoothWakeDialog extends StatefulWidget {
     required this.onWoken,
     this.connect,
     this.wakeByServer,
+    this.onOpenAsleep,
   });
 
   final Device device;
@@ -34,6 +35,10 @@ class BluetoothWakeDialog extends StatefulWidget {
   /// Has the PhotoFrame server wake the frame, when this phone couldn't signal
   /// it. False if there is no server that can.
   final Future<bool> Function()? wakeByServer;
+
+  /// Called when the owner would rather change the settings on the PhotoFrame
+  /// server, before this pops false. Offered only if given.
+  final VoidCallback? onOpenAsleep;
 
   /// Whether the frame answers now, or null when this phone can't tell.
   final Future<bool?> Function() isReachable;
@@ -306,13 +311,29 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
       onPressed: _radio ? null : () => Navigator.pop(context, false),
       child: const Text('Cancel'),
     );
+    final settings = widget.onOpenAsleep == null
+        ? null
+        : TextButton(
+            onPressed: _radio
+                ? null
+                : () {
+                    widget.onOpenAsleep!();
+                    Navigator.pop(context, false);
+                  },
+            child: const Text('Open without waking'),
+          );
     if (_busy case final busy?) {
       return PopScope(
         canPop: !_radio,
         onPopInvokedWithResult: (popped, _) {
           if (popped) _close();
         },
-        child: BusyCard(text: busy, action: cancel),
+        child: BusyCard(
+          text: busy,
+          action: settings == null
+              ? cancel
+              : Wrap(children: [settings, cancel]),
+        ),
       );
     }
     return PopScope(
@@ -374,6 +395,7 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
           ],
         ),
         actions: [
+          ?settings,
           cancel,
           FilledButton(
             onPressed:

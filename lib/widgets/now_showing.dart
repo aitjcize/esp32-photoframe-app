@@ -9,7 +9,8 @@ import 'frame_tile.dart';
 class NowShowing extends StatelessWidget {
   const NowShowing({super.key, required this.onNext, required this.busy});
 
-  final VoidCallback onNext;
+  /// Null for a frame that doesn't answer
+  final VoidCallback? onNext;
 
   /// The panel is being redrawn, which takes it up to half a minute
   final bool busy;
@@ -40,26 +41,31 @@ class NowShowing extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  provider.asleep ? 'Asleep, showing' : 'On the frame now',
+                  onNext == null
+                      ? 'Asleep or offline'
+                      : provider.asleep
+                      ? 'Asleep, showing'
+                      : 'On the frame now',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: busy ? null : onNext,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 40),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                if (onNext != null) const SizedBox(height: 8),
+                if (onNext != null)
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : onNext,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    ),
+                    icon: busy
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.skip_next, size: 20),
+                    label: Text(busy ? 'Updating…' : 'Next picture'),
                   ),
-                  icon: busy
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.skip_next, size: 20),
-                  label: Text(busy ? 'Updating…' : 'Next picture'),
-                ),
               ],
             ),
           ),

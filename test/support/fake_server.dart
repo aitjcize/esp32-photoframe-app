@@ -57,6 +57,11 @@ class FakeServer {
   /// The settings it last had from a frame
   Map<String, Object?>? frameConfig;
 
+  /// What it says of handing changed settings to the frame, and what holds that
+  /// answer back while set
+  String pushResult = 'offline';
+  Future<void>? pushGate;
+
   /// The services it has an API key for, and what it answers a picture with
   Set<String> makers = {};
   http.Response Function()? onMake;
@@ -133,6 +138,12 @@ class FakeServer {
     }
     if (call.startsWith('GET') && url.path.endsWith('/config')) {
       return json({'server_urls': frameUrls, 'config': ?frameConfig});
+    }
+    if (call.startsWith('PUT') && url.path.endsWith('/config')) {
+      final pushed = pushResult;
+      await pushGate;
+      frameConfig = {...(jsonDecode(request.body) as Map)['config'] as Map};
+      return json({'status': 'updated', 'push_result': pushed});
     }
     if (call == 'POST /api/auth/tokens') return json({'token': 'new-token'});
     if (request.method == 'PUT' && url.pathSegments.length == 5) {

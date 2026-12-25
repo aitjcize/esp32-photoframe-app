@@ -34,15 +34,18 @@ class ServerSchedules extends ServerSources {
   String _token;
 
   /// Null if the server doesn't have the frame. Fails rather than leave out a
-  /// selection it couldn't read, which would be saved as everything.
+  /// selection it couldn't read, which would be saved as everything. [number]
+  /// is the frame's on the server, if known.
   static Future<ServerSchedules?> load(
     ServerClient client, {
+    int? number,
     required String frameId,
     required String host,
     required List<Map<String, dynamic>> schedules,
   }) async {
     final frame = matchServerFrame(
       await client.frames(),
+      number: number,
       frameId: frameId,
       host: host,
     );
@@ -175,8 +178,13 @@ class ServerSchedules extends ServerSources {
   }
 
   /// Tells the server what to show, once the frame has the schedules. It must
-  /// read them first: it drops what is set for a schedule at another URL.
-  Future<void> store(ServerClient client, List<ScheduleCard> cards) async {
+  /// read them first, unless it [hasThem]: it drops what is set for a schedule
+  /// at another URL.
+  Future<void> store(
+    ServerClient client,
+    List<ScheduleCard> cards, {
+    bool hasThem = false,
+  }) async {
     final changed = [
       for (final card in cards)
         if (card.pick case final pick?
@@ -186,7 +194,7 @@ class ServerSchedules extends ServerSources {
           (card, pick),
     ];
     if (changed.isEmpty) return;
-    await client.readFrame(frame);
+    if (!hasThem) await client.readFrame(frame);
     for (final (card, pick) in changed) {
       final source = sourceOf(pick.source);
       await client.bindSchedule(

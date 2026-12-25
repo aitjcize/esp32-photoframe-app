@@ -14,6 +14,7 @@ import '../services/api_client.dart';
 import '../services/frame_pictures.dart';
 import '../services/hotspot_wifi.dart';
 import '../services/saved_devices.dart';
+import '../services/stored_settings.dart';
 import '../services/wifi_binding.dart';
 
 /// Builds the client for a frame. Tests swap in one backed by a mock.
@@ -529,6 +530,8 @@ class DeviceProvider extends ChangeNotifier {
       _config = null;
       _picture = null;
     }
+    if (_stored != null) _config = null;
+    _stored = null;
     _device = device;
     _wakeTarget = null;
     _systemInfo = null;
@@ -1016,6 +1019,7 @@ class DeviceProvider extends ChangeNotifier {
     _apiBaseUrl = null;
     _device = null;
     _wakeTarget = null;
+    _stored = null;
     _systemInfo = null;
     _batteryInfo = null;
     _sensorInfo = null;
@@ -1296,8 +1300,55 @@ class DeviceProvider extends ChangeNotifier {
     }
   }
 
+  StoredSettings? _stored;
+
+  /// The server's copy of the settings, which [config] shows while the frame
+  /// itself doesn't answer
+  StoredSettings? get stored => _stored;
+
+  /// Shows [device], which doesn't answer, with the settings in [stored], and
+  /// the [picture] last seen on it.
+  void openStored(Device device, StoredSettings stored, {Uint8List? picture}) {
+    disconnect();
+    _device = device;
+    _stored = stored;
+    _config = DeviceConfig.fromJson(stored.config);
+    _picture = picture;
+    notifyListeners();
+  }
+
+  /// Shows what the server has put on the frame of [stored], if still open.
+  void showStoredPicture(StoredSettings stored, Uint8List picture) {
+    if (_disposed || !identical(stored, _stored)) return;
+    _picture = picture;
+    notifyListeners();
+  }
+
+  Future<Object?> _updateStored(
+    StoredSettings stored,
+    Map<String, dynamic> updates,
+  ) async {
+    void show() {
+      if (_disposed || !identical(stored, _stored)) return;
+      _config = DeviceConfig.fromJson(stored.config);
+      notifyListeners();
+    }
+
+    final saved = stored.save(updates);
+    show();
+    try {
+      await saved;
+      return null;
+    } catch (e) {
+      return e;
+    } finally {
+      show();
+    }
+  }
+
   /// Returns why it failed, or null.
   Future<Object?> updateConfig(Map<String, dynamic> updates) async {
+    if (_stored case final stored?) return _updateStored(stored, updates);
     final client = _apiClient;
     if (client == null) return null;
     try {

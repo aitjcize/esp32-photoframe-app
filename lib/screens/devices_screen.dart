@@ -18,6 +18,7 @@ import '../services/device_discovery.dart';
 import '../services/frame_pictures.dart';
 import '../services/saved_devices.dart';
 import '../services/server_client.dart';
+import '../services/stored_settings.dart';
 import '../services/wifi_qr.dart';
 import '../widgets/frame_picture.dart';
 import '../widgets/frame_tile.dart';
@@ -456,7 +457,7 @@ class DevicesScreenState extends State<DevicesScreen>
       final server = context.read<ServerProvider?>();
       await server?.ready;
       if (!mounted) return;
-      var closed = false;
+      var closed = false, asLeft = false;
       final awake = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -464,6 +465,9 @@ class DevicesScreenState extends State<DevicesScreen>
           device: device,
           target: target,
           wakeByServer: serverWakeFor(server, device, target),
+          onOpenAsleep: picture == null && _mayBeStored(device)
+              ? () => asLeft = true
+              : null,
           isReachable: () => _discovery.isReachable(device),
           onWoken: (id) async {
             // The configured address needs no remembering
@@ -482,10 +486,46 @@ class DevicesScreenState extends State<DevicesScreen>
       closed = true;
       if (awake != true || !mounted) {
         provider.disconnect();
+        if (asLeft && mounted) await _openStored(provider, device);
         return;
       }
     }
     await _connectToDevice(device, first: first, picture: picture);
+  }
+
+  bool _mayBeStored(Device device) =>
+      !device.isHotspot && context.read<ServerProvider?>()?.isConnected == true;
+
+  /// The settings the PhotoFrame server keeps for [device], if any.
+  Future<StoredSettings?> _storedSettings(Device device) async {
+    if (!_mayBeStored(device)) return null;
+    try {
+      return await StoredSettings.load(
+        context.read<ServerProvider>(),
+        (frames) => _onServer(frames, device),
+      );
+    } on ServerException catch (e) {
+      debugPrint('Settings from the server: $e');
+      return null;
+    }
+  }
+
+  /// Opens them without trying the frame.
+  Future<void> _openStored(DeviceProvider provider, Device device) async {
+    _showConnectingDialog();
+    final stored = await _storedSettings(device);
+    if (!mounted) return;
+    Navigator.pop(context); // dismiss spinner
+    if (stored == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Your server has no settings of this frame.'),
+        ),
+      );
+      return;
+    }
+    provider.openStored(device, stored, picture: _pictures[device]);
+    return _showFrame(provider, null);
   }
 
   /// Connects to a frame that has just started. It may miss requests while its
@@ -555,7 +595,19 @@ class DevicesScreenState extends State<DevicesScreen>
         sysInfo = made?.info ?? await provider.connectToDevice(candidate);
       } catch (e) {
         if (!mounted) return;
+        // Without [picture], which the frame itself has to take
+        final stored =
+            picture == null &&
+                e is! ApiException &&
+                e is! WrongHotspotFrameException
+            ? await _storedSettings(candidate)
+            : null;
+        if (!mounted) return;
         if (made == null) Navigator.pop(context); // dismiss spinner
+        if (stored != null) {
+          provider.openStored(candidate, stored, picture: _pictures[device]);
+          return _showFrame(provider, null);
+        }
         if (e is ApiException && e.isUnauthorized) {
           final password = await _promptForPassword(
             candidate,

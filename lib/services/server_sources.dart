@@ -143,11 +143,17 @@ class FrameSources {
     ServerClient client,
     ServerSources sources, {
     required List<ServerFrame> frames,
+    int? number,
     required String frameId,
     required String host,
     List<Map<String, dynamic>>? own,
   }) async {
-    final frame = matchServerFrame(frames, frameId: frameId, host: host);
+    final frame = matchServerFrame(
+      frames,
+      number: number,
+      frameId: frameId,
+      host: host,
+    );
     if (frame == null) return null;
     final address = client.imageUrl(), told = client.frameConfig(frame);
     await Future.wait<Object?>([address, told]);

@@ -46,13 +46,16 @@ class _GalleryScreenState extends State<GalleryScreen> {
   bool _navigatingAway = false;
   bool _lockoutNoticed = false;
   bool _asleepNoticed = false;
-  bool _onServer = false;
+  // Of a frame that doesn't answer, the server has all there is. Stays so
+  // while the screen slides away, disconnected
+  late final _offline = context.read<DeviceProvider>().stored != null;
+  late bool _onServer = _offline;
 
   @override
   void initState() {
     super.initState();
     Future.microtask(() async {
-      if (!mounted) return;
+      if (!mounted || _offline) return;
       final provider = context.read<DeviceProvider>();
       await provider.refreshAll();
       // Re-save device with real name from system-info
@@ -599,12 +602,14 @@ class _GalleryScreenState extends State<GalleryScreen> {
         appBar: _isSelecting ? _selectionBar(albums) : _frameBar(provider),
         body: Column(
           children: [
-            NowShowing(onNext: _nextPicture, busy: _updating),
+            NowShowing(onNext: _offline ? null : _nextPicture, busy: _updating),
             if (hasServer) _placeSwitch(onServer),
             if (onServer)
               Expanded(
                 child: ServerGallery(forFrame: true, active: widget.active),
               )
+            else if (_offline)
+              const Expanded(child: _OfflineNote())
             else ...[
               _albumChips(albums),
               if (album != null) _albumLine(album),
@@ -613,7 +618,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
           ],
         ),
         // The server's photos have their own
-        floatingActionButton: onServer || _isSelecting
+        floatingActionButton: onServer || _offline || _isSelecting
             ? null
             : FloatingActionButton.extended(
                 onPressed: _add,
@@ -629,7 +634,10 @@ class _GalleryScreenState extends State<GalleryScreen> {
   String _name = '';
 
   AppBar _frameBar(DeviceProvider provider) {
-    _name = provider.systemInfo?.deviceName ?? _name;
+    _name =
+        provider.systemInfo?.deviceName ??
+        (_offline ? provider.device?.name : null) ??
+        _name;
     final battery = provider.batteryInfo;
     return AppBar(
       title: Text(_name.isEmpty ? 'Frame' : _name),
@@ -913,4 +921,32 @@ String describeMoveFailure(Object error) {
     return "update the frame's firmware to move images";
   }
   return error.body.isEmpty ? 'HTTP $status' : error.body;
+}
+
+/// In place of the frame's own photos, which only it has.
+class _OfflineNote extends StatelessWidget {
+  const _OfflineNote();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), quiet = theme.colorScheme.onSurfaceVariant;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          spacing: 12,
+          children: [
+            Icon(Icons.bedtime_outlined, size: 32, color: quiet),
+            Text('This frame is offline', style: theme.textTheme.titleMedium),
+            Text(
+              'The photos stored on it can only be seen while it is awake. '
+              'Go back and open it again then.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(color: quiet),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

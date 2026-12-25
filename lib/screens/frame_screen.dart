@@ -9,7 +9,8 @@ import 'gallery_screen.dart';
 import 'settings_screen.dart';
 
 /// An open frame: its gallery and its settings, side by side so that each
-/// keeps its place while the other shows.
+/// keeps its place while the other shows. Of one that doesn't answer, what the
+/// PhotoFrame server has.
 class FrameScreen extends StatefulWidget {
   const FrameScreen({super.key, this.picture});
 

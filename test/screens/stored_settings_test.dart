@@ -1,0 +1,550 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:esp32_photoframe_app/main.dart';
+import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/providers/device_provider.dart';
+import 'package:esp32_photoframe_app/providers/server_provider.dart';
+import 'package:esp32_photoframe_app/screens/bluetooth_wake_dialog.dart';
+import 'package:esp32_photoframe_app/screens/devices_screen.dart';
+import 'package:esp32_photoframe_app/screens/gallery_screen.dart';
+import 'package:esp32_photoframe_app/screens/server_gallery.dart';
+import 'package:esp32_photoframe_app/screens/settings_screen.dart';
+import 'package:esp32_photoframe_app/services/frame_pictures.dart';
+import 'package:esp32_photoframe_app/services/saved_devices.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:provider/provider.dart';
+import 'package:universal_ble/universal_ble.dart';
+
+import '../support/fake_ble.dart';
+import '../support/fake_discovery.dart';
+import '../support/fake_frame.dart';
+import '../support/fake_server.dart';
+import '../support/harness.dart';
+
+/// Opening a frame that doesn't answer, whose settings the server keeps.
+void main() {
+  const url = 'http://nas.local:9607/image';
+  late FakeFrame frame;
+  late FakeServer server;
+  late DeviceProvider provider;
+  late ServerProvider signedIn;
+
+  setUp(() {
+    resetStorage();
+    frame = FakeFrame()..unreachable = true;
+    server = FakeServer()
+      ..frames = [
+        {'id': 4, 'name': 'Study', 'host': 'frame', 'frame_id': 'aa:bb:cc'},
+      ]
+      ..frameUrls = [url]
+      ..frameConfig = {
+        'device_name': 'Study',
+        'display_orientation': 'landscape',
+        'timezone': 'UTC0',
+        'wifi_ssid': 'HomeNet',
+        'ntp_server': 'pool.ntp.org',
+        'ip_mode': 'dhcp',
+        'http_auth_enabled': false,
+        'ha_url': '',
+        'auto_rotate': true,
+        'deep_sleep_enabled': true,
+        'low_battery_threshold': 15,
+        'rotate_schedules': [
+          {
+            'id': '00000001',
+            'cron': ['0 8 *'],
+            'source': 'url',
+            'url': url,
+            'access_token': 'token',
+          },
+        ],
+      };
+  });
+
+  Future<void> run(
+    WidgetTester tester, {
+    bool connect = true,
+    Device device = frameDevice,
+  }) async {
+    await SavedDevices.save([device]);
+    await pumpScreen(tester, providerFor(frame), const SizedBox());
+    await tester.pumpWidget(const SizedBox());
+    tester.view.physicalSize = const Size(420, 2600);
+    provider = providerFor(frame);
+    signedIn = ServerProvider(client: server.client, now: () => server.now);
+    if (connect) await signedIn.connect('nas.local', 'admin', 'pw');
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<DeviceProvider>(create: (_) => provider),
+          ChangeNotifierProvider<ServerProvider>(create: (_) => signedIn),
+        ],
+        child: MaterialApp.router(
+          routerConfig: buildRouter(createDiscovery: FakeDiscovery.new),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// Spinners never settle.
+  Future<void> wait(WidgetTester tester, [int seconds = 1]) async {
+    for (var i = 0; i < seconds * 5; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+  }
+
+  Future<void> open(WidgetTester tester) async {
+    await tester.tap(find.text('Study'));
+    await wait(tester, 3);
+  }
+
+  Future<void> openSettings(WidgetTester tester) async {
+    await open(tester);
+    await tester.tap(find.text('Settings'));
+    await wait(tester);
+  }
+
+  Future<void> toggle(WidgetTester tester, String name) async {
+    await tester.tap(find.widgetWithText(SwitchListTile, name));
+    await wait(tester);
+  }
+
+  List<Map> saved() => [
+    for (var i = 0; i < server.calls.length; i++)
+      if (server.calls[i] == 'PUT /api/devices/4/config')
+        (server.bodies[i] as Map)['config'] as Map,
+  ];
+
+  testWidgets('has them to change, without what only the frame can do', (
+    tester,
+  ) async {
+    await run(tester);
+    await openSettings(tester);
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.textContaining('asleep or offline'), findsOneWidget);
+    for (final here in [
+      'Orientation',
+      'Timezone',
+      'Home Assistant URL',
+      'Rotation schedule',
+      'Deep sleep',
+    ]) {
+      expect(find.text(here), findsOneWidget, reason: here);
+    }
+    for (final gone in [
+      'Frame name',
+      'WiFi network',
+      'IP configuration',
+      'Time server (NTP)',
+      'Password protection',
+      'Sleep schedule',
+      'Firmware',
+      'Factory reset',
+    ]) {
+      expect(find.text(gone), findsNothing, reason: gone);
+    }
+
+    await toggle(tester, 'Deep sleep');
+    final sent = saved().single;
+    // The server replaces its copy with what it gets
+    expect(sent['deep_sleep_enabled'], false);
+    expect(sent['low_battery_threshold'], 15);
+    expect(sent['rotate_schedules'], hasLength(1));
+    expect(
+      sent.keys,
+      isNot(
+        anyElement(
+          isIn(['wifi_ssid', 'ntp_server', 'ip_mode', 'http_auth_enabled']),
+        ),
+      ),
+    );
+    expect(
+      find.text(
+        'Saved on your server. The frame gets it when it next fetches a '
+        'picture.',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(DevicesScreen), findsOneWidget);
+    expect(provider.stored, isNull);
+    expect(provider.device, isNull);
+  });
+
+  testWidgets('opens the frame itself again once it answers', (tester) async {
+    await run(tester);
+    await open(tester);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    frame.unreachable = false;
+    await open(tester);
+    expect(find.byType(GalleryScreen), findsOneWidget);
+    expect(provider.stored, isNull);
+    expect(provider.config?.wifiSsid, 'HomeNet');
+  });
+
+  testWidgets('says when the frame has a change already', (tester) async {
+    server.pushResult = 'synced';
+    await run(tester);
+    await openSettings(tester);
+    await toggle(tester, 'Auto rotate');
+    expect(find.text('Saved on the frame.'), findsOneWidget);
+  });
+
+  testWidgets('sends changes made meanwhile together, after the first', (
+    tester,
+  ) async {
+    await run(tester);
+    await openSettings(tester);
+    final gate = Completer<void>();
+    server.pushGate = gate.future;
+    await toggle(tester, 'Deep sleep');
+    await toggle(tester, 'Auto rotate');
+    await toggle(tester, 'Deep sleep');
+    expect(find.text('Saving…'), findsOneWidget);
+    expect(provider.config?.deepSleepEnabled, true);
+    expect(saved(), hasLength(1));
+    gate.complete();
+    await wait(tester);
+    expect(saved(), hasLength(2));
+    expect(saved().last['deep_sleep_enabled'], true);
+    expect(saved().last['auto_rotate'], false);
+    expect(find.textContaining('Saved on your server'), findsOneWidget);
+  });
+
+  testWidgets('keeps what else changed on the server meanwhile', (
+    tester,
+  ) async {
+    await run(tester);
+    await openSettings(tester);
+    server.frameConfig!['timezone'] = 'JST-9';
+    await toggle(tester, 'Deep sleep');
+    expect(saved().single['timezone'], 'JST-9');
+    expect(provider.config?.timezone, 'JST-9');
+  });
+
+  testWidgets('a change that fails is undone, and offered again', (
+    tester,
+  ) async {
+    server.failing.add('PUT /api/devices/4/config');
+    await run(tester);
+    await openSettings(tester);
+    await toggle(tester, 'Deep sleep');
+    expect(provider.config?.deepSleepEnabled, true);
+    expect(find.text('Not saved: it broke'), findsOneWidget);
+    server.failing.clear();
+    await tester.tap(find.text('Try again'));
+    await wait(tester);
+    expect(provider.config?.deepSleepEnabled, false);
+    expect(server.frameConfig!['deep_sleep_enabled'], false);
+  });
+
+  testWidgets('warns of a frame that gets nothing from the server', (
+    tester,
+  ) async {
+    server.frameUrls = [];
+    await run(tester);
+    await openSettings(tester);
+    expect(find.textContaining('fetches no pictures from'), findsOneWidget);
+  });
+
+  testWidgets('saves another source for a schedule without the frame', (
+    tester,
+  ) async {
+    server
+      ..connections = [
+        {'id': 3, 'source': 'immich', 'name': 'Home'},
+      ]
+      ..frames.single['schedule_bindings'] = [
+        {'schedule_id': '00000001', 'source': 'gallery'},
+      ];
+    await run(tester);
+    // The schedule editor needs the room in the test font
+    tester.platformDispatcher.textScaleFactorTestValue = 0.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openSettings(tester);
+    await tester.tap(find.text('Rotation schedule'));
+    await wait(tester);
+    await tester.tap(find.text('Gallery').last);
+    await wait(tester);
+    await tester.tap(find.text('Immich · Home').last);
+    await wait(tester);
+    await tester.tap(find.text('Save'));
+    await wait(tester, 2);
+    expect(saved(), hasLength(1));
+    expect(server.calls, isNot(contains('POST /api/devices/4/refresh')));
+    final binding = server.calls.indexOf(
+      'PUT /api/devices/4/schedules/00000001',
+    );
+    expect(
+      binding,
+      greaterThan(server.calls.indexOf('PUT /api/devices/4/config')),
+    );
+    expect((server.bodies[binding] as Map)['source'], 'immich');
+  });
+
+  testWidgets('a schedule of old firmware is stored as that knows it', (
+    tester,
+  ) async {
+    server.frameConfig!
+      ..remove('rotate_schedules')
+      ..['rotate_interval'] = 3600;
+    await run(tester);
+    tester.platformDispatcher.textScaleFactorTestValue = 0.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openSettings(tester);
+    expect(find.text('Sleep schedule'), findsWidgets);
+    await tester.tap(find.text('Rotation schedule'));
+    await wait(tester);
+    await tester.tap(find.text('Save'));
+    await wait(tester, 2);
+    expect(saved().single['rotate_interval'], 3600);
+    expect(saved().single, isNot(contains('rotate_cron')));
+    expect(provider.config?.supportsCron, isFalse);
+  });
+
+  testWidgets('a frame the server knows only by name has its photos too', (
+    tester,
+  ) async {
+    server.frames.single
+      ..remove('frame_id')
+      ..['host'] = ''
+      ..['schedule_bindings'] = [
+        {'schedule_id': '00000001', 'source': 'gallery'},
+      ];
+    await run(tester);
+    tester.platformDispatcher.textScaleFactorTestValue = 0.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openSettings(tester);
+    expect(provider.stored, isNotNull);
+    await tester.tap(find.text('Rotation schedule'));
+    await wait(tester);
+    expect(find.text('Gallery'), findsWidgets);
+    expect(find.textContaining('add this frame to it'), findsNothing);
+  });
+
+  testWidgets('a change that fails once they are closed is only said', (
+    tester,
+  ) async {
+    await run(tester);
+    await openSettings(tester);
+    final gate = Completer<void>();
+    server.pushGate = gate.future;
+    await toggle(tester, 'Deep sleep');
+    await tester.tap(find.byType(BackButton));
+    await wait(tester);
+    gate.completeError(http.ClientException('gone'));
+    await wait(tester);
+    expect(find.textContaining('did not confirm the change'), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
+  });
+
+  testWidgets('schedules offered again go the way the frame is open', (
+    tester,
+  ) async {
+    server
+      ..connections = [
+        {'id': 3, 'source': 'immich', 'name': 'Home'},
+      ]
+      ..frames.single['schedule_bindings'] = [
+        {'schedule_id': '00000001', 'source': 'gallery'},
+      ]
+      ..failing.add('PUT /api/devices/4/config');
+    await run(tester);
+    tester.platformDispatcher.textScaleFactorTestValue = 0.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openSettings(tester);
+    await tester.tap(find.text('Rotation schedule'));
+    await wait(tester);
+    await tester.tap(find.text('Gallery').last);
+    await wait(tester);
+    await tester.tap(find.text('Immich · Home').last);
+    await wait(tester);
+    await tester.tap(find.text('Save'));
+    await wait(tester, 2);
+    final again = tester
+        .widget<SnackBarAction>(
+          find.widgetWithText(SnackBarAction, 'Try again'),
+        )
+        .onPressed;
+    // Meanwhile the frame woke up, and was opened itself
+    await tester.tap(find.byType(BackButton));
+    await wait(tester);
+    frame.unreachable = false;
+    await open(tester);
+    expect(provider.stored, isNull);
+    server.calls.clear();
+    again();
+    await wait(tester, 2);
+    expect(frame.patches.last, contains('rotate_schedules'));
+    // The server learns of them from the frame before it is told the photos
+    final read = server.calls.indexOf('POST /api/devices/4/refresh');
+    expect(read, isNonNegative);
+    expect(
+      server.calls.indexOf('PUT /api/devices/4/schedules/00000001'),
+      greaterThan(read),
+    );
+  });
+
+  testWidgets('Bluetooth wake, which a server may not change, is left out', (
+    tester,
+  ) async {
+    server.frameConfig!['bt_wake_pins'] = [6];
+    await run(tester);
+    await openSettings(tester);
+    expect(provider.config?.bluetoothWake, isNotNull);
+    expect(find.text('Bluetooth wake'), findsNothing);
+  });
+
+  group('its usual screen', () {
+    setUp(() {
+      server
+        ..connections = [
+          {'id': 3, 'source': 'immich', 'name': 'Home'},
+        ]
+        ..albums = [
+          {
+            'id': 2,
+            'name': 'Family',
+            'source': 'immich',
+            'connection_id': 3,
+            'sync_enabled': true,
+            'asset_count': 1,
+          },
+        ]
+        ..photos = [
+          {'id': 11, 'source': 'gallery'},
+          {'id': 12, 'source': 'immich', 'album': 2, 'connection_id': 3},
+        ]
+        ..frames.single['source'] = 'gallery';
+    });
+
+    testWidgets('has the photos of the server, and says why not its own', (
+      tester,
+    ) async {
+      await FramePictures.save(frameDevice, tinyPng, at: DateTime(2026));
+      await run(tester);
+      await open(tester);
+      expect(find.widgetWithText(AppBar, 'Study'), findsOneWidget);
+      expect(find.byType(ServerGallery), findsOneWidget);
+      expect(find.byKey(const ValueKey(11)), findsOneWidget);
+      expect(find.text('Asleep or offline'), findsOneWidget);
+      expect(find.text('Next picture'), findsNothing);
+      expect(provider.picture, tinyPng);
+
+      await tester.tap(find.text('On frame'));
+      await wait(tester);
+      expect(find.text('This frame is offline'), findsOneWidget);
+      expect(find.text('Add photo'), findsNothing);
+      expect(find.text('New album'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('gives it another source', (tester) async {
+      // The server knows it by its number alone
+      server.frames.single
+        ..remove('frame_id')
+        ..['host'] = '';
+      await run(tester);
+      await open(tester);
+      expect(find.text('Shown by this frame'), findsOneWidget);
+      await tester.tap(find.widgetWithIcon(InkWell, Icons.expand_more));
+      await wait(tester);
+      await tester.tap(find.text('Immich · Home'));
+      await wait(tester);
+      await tester.tap(find.text('Use for frame'));
+      await wait(tester);
+      final binding = server.calls.indexOf(
+        'PUT /api/devices/4/schedules/00000001',
+      );
+      expect((server.bodies[binding] as Map)['source'], 'immich');
+      // Which would need the frame awake
+      expect(server.calls, isNot(contains('POST /api/devices/4/refresh')));
+    });
+
+    testWidgets('has the server show a photo, and shows it too', (
+      tester,
+    ) async {
+      final sent = Uint8List.fromList([...tinyPng, 1]);
+      server.pictures = {4: sent};
+      await run(tester);
+      await open(tester);
+      await tester.tap(find.byKey(const ValueKey(11)));
+      await wait(tester, 2);
+      await tester.tap(find.text('Show on frame'));
+      await wait(tester, 2);
+      expect(server.calls, contains('POST /api/devices/4/push'));
+      expect(find.text('Study shows the new picture'), findsOneWidget);
+      expect(provider.picture, sent);
+    });
+
+    testWidgets('says when the frame could not be reached for a photo', (
+      tester,
+    ) async {
+      server.failing.add('POST /api/devices/4/push');
+      await run(tester);
+      await open(tester);
+      await tester.tap(find.byKey(const ValueKey(11)));
+      await wait(tester, 2);
+      await tester.tap(find.text('Show on frame'));
+      await wait(tester, 2);
+      expect(find.text('Failed: it broke'), findsOneWidget);
+    });
+  });
+
+  testWidgets('without a server the frame is just offline', (tester) async {
+    await run(tester, connect: false);
+    await open(tester);
+    expect(find.text('Device is offline or unreachable'), findsOneWidget);
+    expect(find.byType(SettingsScreen), findsNothing);
+  });
+
+  testWidgets('nor with one that has not read its settings', (tester) async {
+    server.frameConfig = null;
+    await run(tester);
+    await open(tester);
+    expect(find.text('Device is offline or unreachable'), findsOneWidget);
+  });
+
+  testWidgets('a frame with a radio need not be woken for them', (
+    tester,
+  ) async {
+    final ble = FakeBle();
+    UniversalBle.setInstance(ble);
+    // Once, awake: the app learns of its radio
+    frame
+      ..unreachable = false
+      ..systemInfo.addAll(fakeRadioInfo);
+    server.frames.single['frame_id'] = fakeRadioInfo['device_id'];
+    await run(tester);
+    await open(tester);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    frame.unreachable = true;
+    await open(tester);
+    expect(find.byType(BluetoothWakeDialog), findsOneWidget);
+    await wait(tester, 60);
+    await tester.tap(find.text('Open without waking'));
+    await wait(tester, 2);
+    expect(find.byType(GalleryScreen), findsOneWidget);
+    expect(provider.stored, isNotNull);
+
+    // Not when there is a picture to put on the frame
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    unawaited(
+      tester
+          .state<DevicesScreenState>(find.byType(DevicesScreen))
+          .open(frameDevice, picture: tinyPng),
+    );
+    await wait(tester, 60);
+    expect(find.byType(BluetoothWakeDialog), findsOneWidget);
+    expect(find.text('Open without waking'), findsNothing);
+  });
+}

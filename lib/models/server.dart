@@ -177,13 +177,16 @@ String _plainHost(String host) =>
 
 /// Which of the server's [frames] is the one with [frameId], or at [host] if
 /// either side doesn't know the ID. An address can move to another frame, so
-/// it never overrules two known IDs. [name], if given, is tried last.
+/// it never overrules two known IDs. [name], if given, is tried last. With
+/// [number], the server's own for the frame, nothing else counts.
 ServerFrame? matchServerFrame(
   List<ServerFrame> frames, {
   required String frameId,
   required String host,
   String name = '',
+  int? number,
 }) {
+  if (number != null) return frames.where((f) => f.id == number).firstOrNull;
   if (frameId.isNotEmpty) {
     final same = frames.where((f) => f.frameId == frameId).firstOrNull;
     if (same != null) return same;

@@ -18,6 +18,7 @@ import '../services/hostname.dart';
 import '../services/saved_devices.dart';
 import '../services/server_client.dart';
 import '../services/server_schedules.dart';
+import '../services/stored_settings.dart';
 import '../services/timezone_label.dart';
 import '../widgets/settings_group.dart';
 import 'bluetooth_wake_dialog.dart';
@@ -37,6 +38,9 @@ class SettingsScreen extends StatelessWidget {
     final config = provider.config;
     final sysInfo = provider.systemInfo;
     final battery = provider.batteryInfo;
+    // From the server, while the frame doesn't answer: without what only the
+    // frame can do or say
+    final stored = provider.stored;
 
     return Scaffold(
       appBar: AppBar(
@@ -66,21 +70,24 @@ class SettingsScreen extends StatelessWidget {
           : ListView(
               padding: const EdgeInsets.only(top: 8),
               children: [
+                if (stored != null) _StoredNote(stored),
                 SettingsGroup(
                   title: 'General',
                   children: [
-                    ListTile(
-                      title: const Text('Frame name'),
-                      subtitle: Text(config.deviceName),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _editText(
-                        context,
-                        provider,
-                        'Frame name',
-                        config.deviceName,
-                        'device_name',
+                    // Changes its address too
+                    if (stored == null)
+                      ListTile(
+                        title: const Text('Frame name'),
+                        subtitle: Text(config.deviceName),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _editText(
+                          context,
+                          provider,
+                          'Frame name',
+                          config.deviceName,
+                          'device_name',
+                        ),
                       ),
-                    ),
                     ListTile(
                       title: const Text('Orientation'),
                       subtitle: Text(
@@ -132,179 +139,187 @@ class SettingsScreen extends StatelessWidget {
                     ),
                   ],
                 ),
-                SettingsGroup(
-                  title: 'Network',
-                  children: [
-                    if (config.isHotspot)
-                      ListTile(
-                        title: const Text('WiFi: Hotspot'),
-                        subtitle: const Text(
-                          'Tap to put the frame on your WiFi',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _switchToHomeWifi(context, provider),
-                      )
-                    else ...[
-                      ListTile(
-                        title: const Text('WiFi network'),
-                        subtitle: Text(
-                          config.wifiSsid.isEmpty ? 'Not set' : config.wifiSsid,
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _editWifi(context, provider),
-                      ),
-                      if (config.supportsWifiMode)
+                if (stored == null || stored.config.containsKey('ha_url'))
+                  SettingsGroup(
+                    title: 'Network',
+                    children: [
+                      if (stored != null)
+                        ...[]
+                      else if (config.isHotspot)
                         ListTile(
-                          title: const Text('Hotspot'),
+                          title: const Text('WiFi: Hotspot'),
                           subtitle: const Text(
-                            'For a place without WiFi: the frame makes its own',
+                            'Tap to put the frame on your WiFi',
                           ),
                           trailing: const Icon(Icons.chevron_right),
-                          onTap: () => _switchToHotspot(context, provider),
-                        ),
-                    ],
-                    // Static IP and DNS (#43) render only when the firmware reports ip_mode.
-                    if (config.supportsStaticIp) ...[
-                      ListTile(
-                        title: const Text('IP configuration'),
-                        subtitle: Text(
-                          config.ipMode == 'static'
-                              ? 'Static IP'
-                              : 'Automatic (DHCP)',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _showPicker(
-                          context,
-                          provider,
-                          'IP configuration',
-                          'ip_mode',
-                          {'dhcp': 'Automatic (DHCP)', 'static': 'Static IP'},
-                        ),
-                      ),
-                      if (config.ipMode == 'static') ...[
+                          onTap: () => _switchToHomeWifi(context, provider),
+                        )
+                      else ...[
                         ListTile(
-                          title: const Text('IP address'),
+                          title: const Text('WiFi network'),
                           subtitle: Text(
-                            config.staticIp.isEmpty
+                            config.wifiSsid.isEmpty
                                 ? 'Not set'
-                                : config.staticIp,
+                                : config.wifiSsid,
                           ),
                           trailing: const Icon(Icons.chevron_right),
-                          onTap: () => _editText(
-                            context,
-                            provider,
-                            'IP address',
-                            config.staticIp,
-                            'static_ip',
-                          ),
+                          onTap: () => _editWifi(context, provider),
                         ),
-                        ListTile(
-                          title: const Text('Netmask'),
-                          subtitle: Text(config.staticNetmask),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => _editText(
-                            context,
-                            provider,
-                            'Netmask',
-                            config.staticNetmask,
-                            'static_netmask',
+                        if (config.supportsWifiMode)
+                          ListTile(
+                            title: const Text('Hotspot'),
+                            subtitle: const Text(
+                              'For a place without WiFi: the frame makes its own',
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => _switchToHotspot(context, provider),
                           ),
-                        ),
+                      ],
+                      // Static IP and DNS (#43) render only when the firmware reports ip_mode.
+                      if (stored == null && config.supportsStaticIp) ...[
                         ListTile(
-                          title: const Text('Gateway'),
+                          title: const Text('IP configuration'),
                           subtitle: Text(
-                            config.staticGateway.isEmpty
-                                ? 'Not set'
-                                : config.staticGateway,
+                            config.ipMode == 'static'
+                                ? 'Static IP'
+                                : 'Automatic (DHCP)',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _showPicker(
+                            context,
+                            provider,
+                            'IP configuration',
+                            'ip_mode',
+                            {'dhcp': 'Automatic (DHCP)', 'static': 'Static IP'},
+                          ),
+                        ),
+                        if (config.ipMode == 'static') ...[
+                          ListTile(
+                            title: const Text('IP address'),
+                            subtitle: Text(
+                              config.staticIp.isEmpty
+                                  ? 'Not set'
+                                  : config.staticIp,
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => _editText(
+                              context,
+                              provider,
+                              'IP address',
+                              config.staticIp,
+                              'static_ip',
+                            ),
+                          ),
+                          ListTile(
+                            title: const Text('Netmask'),
+                            subtitle: Text(config.staticNetmask),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => _editText(
+                              context,
+                              provider,
+                              'Netmask',
+                              config.staticNetmask,
+                              'static_netmask',
+                            ),
+                          ),
+                          ListTile(
+                            title: const Text('Gateway'),
+                            subtitle: Text(
+                              config.staticGateway.isEmpty
+                                  ? 'Not set'
+                                  : config.staticGateway,
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => _editText(
+                              context,
+                              provider,
+                              'Gateway',
+                              config.staticGateway,
+                              'static_gateway',
+                            ),
+                          ),
+                        ],
+                        ListTile(
+                          title: const Text('DNS server'),
+                          subtitle: Text(
+                            config.dnsServer.isEmpty
+                                ? (config.ipMode == 'static'
+                                      ? 'Gateway (default)'
+                                      : 'Automatic (DHCP)')
+                                : config.dnsServer,
                           ),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => _editText(
                             context,
                             provider,
-                            'Gateway',
-                            config.staticGateway,
-                            'static_gateway',
+                            'DNS server',
+                            config.dnsServer,
+                            'dns_server',
                           ),
                         ),
                       ],
+                      if (stored == null)
+                        ListTile(
+                          title: const Text('Time server (NTP)'),
+                          subtitle: Text(
+                            config.ntpServer.isEmpty
+                                ? 'Not set'
+                                : config.ntpServer,
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _editText(
+                            context,
+                            provider,
+                            'Time server (NTP)',
+                            config.ntpServer,
+                            'ntp_server',
+                          ),
+                        ),
+                      // Only firmware that has the setting reports it.
+                      if (stored == null && config.httpAuthEnabled != null)
+                        ListTile(
+                          title: const Text('Password protection'),
+                          subtitle: Text(
+                            '${config.httpAuthEnabled! ? 'On' : 'Off'} \u2022 '
+                            '${provider.hasPassword ? 'password saved in this app' : 'no password saved in this app'}',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _passwordProtection(
+                            context,
+                            provider,
+                            config.httpAuthEnabled!,
+                          ),
+                        ),
+                      if (sysInfo?.tailscaleSupported == true)
+                        ListTile(
+                          title: const Text('Tailscale'),
+                          subtitle: const Text(
+                            'Reach the frame from anywhere (experimental)',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => const TailscaleScreen(),
+                            ),
+                          ),
+                        ),
                       ListTile(
-                        title: const Text('DNS server'),
+                        title: const Text('Home Assistant URL'),
                         subtitle: Text(
-                          config.dnsServer.isEmpty
-                              ? (config.ipMode == 'static'
-                                    ? 'Gateway (default)'
-                                    : 'Automatic (DHCP)')
-                              : config.dnsServer,
+                          config.haUrl.isEmpty ? 'Not set' : config.haUrl,
                         ),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => _editText(
                           context,
                           provider,
-                          'DNS server',
-                          config.dnsServer,
-                          'dns_server',
+                          'Home Assistant URL',
+                          config.haUrl,
+                          'ha_url',
                         ),
                       ),
                     ],
-                    ListTile(
-                      title: const Text('Time server (NTP)'),
-                      subtitle: Text(
-                        config.ntpServer.isEmpty ? 'Not set' : config.ntpServer,
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _editText(
-                        context,
-                        provider,
-                        'Time server (NTP)',
-                        config.ntpServer,
-                        'ntp_server',
-                      ),
-                    ),
-                    // Only firmware that has the setting reports it.
-                    if (config.httpAuthEnabled != null)
-                      ListTile(
-                        title: const Text('Password protection'),
-                        subtitle: Text(
-                          '${config.httpAuthEnabled! ? 'On' : 'Off'} \u2022 '
-                          '${provider.hasPassword ? 'password saved in this app' : 'no password saved in this app'}',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _passwordProtection(
-                          context,
-                          provider,
-                          config.httpAuthEnabled!,
-                        ),
-                      ),
-                    if (sysInfo?.tailscaleSupported == true)
-                      ListTile(
-                        title: const Text('Tailscale'),
-                        subtitle: const Text(
-                          'Reach the frame from anywhere (experimental)',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => const TailscaleScreen(),
-                          ),
-                        ),
-                      ),
-                    ListTile(
-                      title: const Text('Home Assistant URL'),
-                      subtitle: Text(
-                        config.haUrl.isEmpty ? 'Not set' : config.haUrl,
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _editText(
-                        context,
-                        provider,
-                        'Home Assistant URL',
-                        config.haUrl,
-                        'ha_url',
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
                 SettingsGroup(
                   title: 'Auto rotate',
                   children: [
@@ -426,7 +441,7 @@ class SettingsScreen extends StatelessWidget {
 
                 // Quiet hours of firmware before cron schedules, which bound
                 // the active hours themselves
-                if (!config.supportsCron)
+                if (!config.supportsCron && config.rotateSchedules == null)
                   SettingsGroup(
                     title: 'Sleep schedule',
                     children: [
@@ -486,7 +501,8 @@ class SettingsScreen extends StatelessWidget {
                           _save(context, provider, {'deep_sleep_enabled': v}),
                     ),
 
-                    if (config.bluetoothWake case final wake?)
+                    if (config.bluetoothWake case final wake?
+                        when stored == null)
                       ListTile(
                         title: const Text('Bluetooth wake'),
                         subtitle: Text(
@@ -554,90 +570,92 @@ class SettingsScreen extends StatelessWidget {
                     ),
                   ],
                 ),
-                SettingsGroup(
-                  title: 'Firmware',
-                  children: [
-                    if (provider.verifiedApiClient case final api?)
-                      _OtaSection(key: ObjectKey(api), api: api),
-                    // Only firmware that has the setting reports it.
-                    if (config.autoUpdate != null)
-                      SwitchListTile(
-                        title: const Text('Update firmware automatically'),
-                        subtitle: const Text(
-                          'Checks daily and installs eligible firmware updates automatically.',
+                if (stored == null || config.autoUpdate != null)
+                  SettingsGroup(
+                    title: 'Firmware',
+                    children: [
+                      if (provider.verifiedApiClient case final api?)
+                        _OtaSection(key: ObjectKey(api), api: api),
+                      // Only firmware that has the setting reports it.
+                      if (config.autoUpdate != null)
+                        SwitchListTile(
+                          title: const Text('Update firmware automatically'),
+                          subtitle: const Text(
+                            'Checks daily and installs eligible firmware updates automatically.',
+                          ),
+                          value: config.autoUpdate!,
+                          onChanged: (v) =>
+                              _save(context, provider, {'auto_update': v}),
                         ),
-                        value: config.autoUpdate!,
-                        onChanged: (v) =>
-                            _save(context, provider, {'auto_update': v}),
-                      ),
-                  ],
-                ),
-                SettingsGroup(
-                  title: 'This frame',
-                  children: [
-                    if (battery != null && battery.batteryConnected)
+                    ],
+                  ),
+                if (stored == null)
+                  SettingsGroup(
+                    title: 'This frame',
+                    children: [
+                      if (battery != null && battery.batteryConnected)
+                        ListTile(
+                          leading: Icon(
+                            battery.charging
+                                ? Icons.battery_charging_full
+                                : battery.level > 75
+                                ? Icons.battery_full
+                                : battery.level > 50
+                                ? Icons.battery_5_bar
+                                : battery.level > 25
+                                ? Icons.battery_3_bar
+                                : Icons.battery_1_bar,
+                            color: battery.level <= 20
+                                ? Theme.of(context).colorScheme.error
+                                : null,
+                          ),
+                          title: Text('Battery ${battery.level}%'),
+                          subtitle: Text(
+                            '${(battery.voltage / 1000).toStringAsFixed(2)}V'
+                            '${battery.charging ? ' \u2022 Charging' : ''}'
+                            '${battery.usbConnected ? ' \u2022 USB' : ''}',
+                          ),
+                        ),
+                      if (sysInfo != null)
+                        ListTile(
+                          leading: const Icon(Icons.info_outline),
+                          title: Text(sysInfo.board),
+                          subtitle: Text(
+                            'Firmware: ${sysInfo.firmwareVersion}\n'
+                            'Display: ${sysInfo.displayWidth}\u00D7${sysInfo.displayHeight}\n'
+                            'ID: ${sysInfo.deviceId}',
+                          ),
+                        ),
                       ListTile(
+                        title: const Text('Export settings'),
+                        leading: const Icon(Icons.download),
+                        onTap: () => _exportConfig(context, provider),
+                      ),
+                      ListTile(
+                        title: const Text('Import settings'),
+                        leading: const Icon(Icons.upload),
+                        onTap: () => _importConfig(context, provider),
+                      ),
+                      ListTile(
+                        title: const Text('Put the frame to sleep'),
+                        leading: const Icon(Icons.bedtime),
+                        onTap: () => _sleepDevice(context, provider),
+                      ),
+                      ListTile(
+                        title: Text(
+                          'Factory reset',
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
                         leading: Icon(
-                          battery.charging
-                              ? Icons.battery_charging_full
-                              : battery.level > 75
-                              ? Icons.battery_full
-                              : battery.level > 50
-                              ? Icons.battery_5_bar
-                              : battery.level > 25
-                              ? Icons.battery_3_bar
-                              : Icons.battery_1_bar,
-                          color: battery.level <= 20
-                              ? Theme.of(context).colorScheme.error
-                              : null,
-                        ),
-                        title: Text('Battery ${battery.level}%'),
-                        subtitle: Text(
-                          '${(battery.voltage / 1000).toStringAsFixed(2)}V'
-                          '${battery.charging ? ' \u2022 Charging' : ''}'
-                          '${battery.usbConnected ? ' \u2022 USB' : ''}',
-                        ),
-                      ),
-                    if (sysInfo != null)
-                      ListTile(
-                        leading: const Icon(Icons.info_outline),
-                        title: Text(sysInfo.board),
-                        subtitle: Text(
-                          'Firmware: ${sysInfo.firmwareVersion}\n'
-                          'Display: ${sysInfo.displayWidth}\u00D7${sysInfo.displayHeight}\n'
-                          'ID: ${sysInfo.deviceId}',
-                        ),
-                      ),
-                    ListTile(
-                      title: const Text('Export settings'),
-                      leading: const Icon(Icons.download),
-                      onTap: () => _exportConfig(context, provider),
-                    ),
-                    ListTile(
-                      title: const Text('Import settings'),
-                      leading: const Icon(Icons.upload),
-                      onTap: () => _importConfig(context, provider),
-                    ),
-                    ListTile(
-                      title: const Text('Put the frame to sleep'),
-                      leading: const Icon(Icons.bedtime),
-                      onTap: () => _sleepDevice(context, provider),
-                    ),
-                    ListTile(
-                      title: Text(
-                        'Factory reset',
-                        style: TextStyle(
+                          Icons.restore,
                           color: Theme.of(context).colorScheme.error,
                         ),
+                        onTap: () => _factoryReset(context, provider),
                       ),
-                      leading: Icon(
-                        Icons.restore,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                      onTap: () => _factoryReset(context, provider),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
               ],
             ),
       bottomNavigationBar: bottomBar,
@@ -693,13 +711,14 @@ class SettingsScreen extends StatelessWidget {
       return;
     }
 
-    final updates = <String, dynamic>{'rotate_cron': result};
-    // Also send a derived rotate_interval (when the schedule is a simple
-    // every-day interval) so older firmware that predates rotate_cron still
-    // applies it; newer firmware ignores it in favour of rotate_cron.
-    if (legacyInterval != null) {
-      updates['rotate_interval'] = legacyInterval;
-    }
+    // A frame ignores the one its firmware doesn't know, but a server would
+    // store both, and then take the frame for a newer one.
+    final stored = provider.stored != null;
+    final updates = <String, dynamic>{
+      if (config.supportsCron || !stored) 'rotate_cron': result,
+      if (legacyInterval != null && !(config.supportsCron && stored))
+        'rotate_interval': legacyInterval,
+    };
     if (!context.mounted) return;
     _save(context, provider, updates);
   }
@@ -713,6 +732,7 @@ class SettingsScreen extends StatelessWidget {
     final device = provider.device;
     final address = server?.address;
     final schedules = config.rotateSchedules ?? const [];
+    final stored = provider.stored;
     final result = await Navigator.of(context).push<Object>(
       MaterialPageRoute(
         builder: (_) => RotationScheduleScreen(
@@ -723,8 +743,12 @@ class SettingsScreen extends StatelessWidget {
               : () => server!.use(
                   (client) => ServerSchedules.load(
                     client,
-                    frameId: provider.systemInfo?.deviceId ?? '',
-                    host: device.host,
+                    number: stored?.frameAt(address)?.id,
+                    frameId:
+                        stored?.frame.frameId ??
+                        provider.systemInfo?.deviceId ??
+                        '',
+                    host: stored?.frame.host ?? device.host,
                     schedules: schedules,
                   ),
                 ),
@@ -750,33 +774,36 @@ class SettingsScreen extends StatelessWidget {
   ) async {
     final messenger = ScaffoldMessenger.of(context);
     final device = provider.device;
+    // The offer outlives this screen, but is never for another frame
     void offer(String text, Future<void> Function() again) {
       if (!messenger.mounted) return;
       messenger.showSnackBar(
         SnackBar(
           content: Text(text),
-          action: SnackBarAction(label: 'Try again', onPressed: again),
+          action: provider.device == device
+              ? SnackBarAction(label: 'Try again', onPressed: again)
+              : null,
         ),
       );
     }
 
-    Future<void> store() async {
+    Future<void> store({required bool onServer}) async {
       try {
         await server.use(
           at: address,
-          (client) => edit.server.store(client, edit.cards),
+          (client) => edit.server.store(client, edit.cards, hasThem: onServer),
         );
       } on ServerException catch (e) {
         offer(
-          'The frame has the schedules, but your server does not know which '
-          'photos they show: ${e.message}',
-          store,
+          '${onServer ? 'The schedules are saved' : 'The frame has the schedules'}, '
+          'but your server does not know which photos they show: '
+          '${e.message}',
+          () => store(onServer: onServer),
         );
       }
     }
 
     Future<void> send() async {
-      // The offer outlives this screen: never for another frame
       if (provider.device != device) return;
       try {
         await server.use(
@@ -787,9 +814,17 @@ class SettingsScreen extends StatelessWidget {
         return offer('Not saved: ${e.message}', send);
       }
       if (provider.device != device) return;
+      // By now the frame may have been opened itself
+      final onServer = provider.stored != null;
       final error = await provider.updateConfig({
         'rotate_schedules': schedulesFromCards(edit.cards),
       });
+      if (onServer) {
+        // Which may take the server a while: also once the page is closed
+        return error == null
+            ? store(onServer: true)
+            : offer(_notStored(error), send);
+      }
       if (provider.device != device) return;
       if (error is FrameAsleepException) {
         return offer('Not saved: $error', send);
@@ -798,7 +833,7 @@ class SettingsScreen extends StatelessWidget {
       if (error != null) {
         return offer('The frame did not confirm the schedules: $error', send);
       }
-      await store();
+      await store(onServer: false);
     }
 
     await send();
@@ -809,6 +844,12 @@ class SettingsScreen extends StatelessWidget {
     final m = minutesFromMidnight % 60;
     return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
   }
+
+  /// Without an answer the server may have it all the same
+  static String _notStored(Object error) =>
+      error is ServerException && error.status == null
+      ? 'Your server did not confirm the change: ${error.message}'
+      : 'Not saved: $error';
 
   /// Offers again what a frame that stayed asleep didn't get
   Future<void> _save(
@@ -821,12 +862,16 @@ class SettingsScreen extends StatelessWidget {
     Future<void> send() async {
       // The offer outlives this screen: never for another frame
       if (provider.device != device) return;
+      final stored = provider.stored != null;
       final error = await provider.updateConfig(updates);
-      if (error is! FrameAsleepException || !messenger.mounted) return;
+      if (error == null || !messenger.mounted) return;
+      if (!stored && error is! FrameAsleepException) return;
       messenger.showSnackBar(
         SnackBar(
-          content: Text('Not saved: $error'),
-          action: SnackBarAction(label: 'Try again', onPressed: send),
+          content: Text(stored ? _notStored(error) : 'Not saved: $error'),
+          action: provider.device == device
+              ? SnackBarAction(label: 'Try again', onPressed: send)
+              : null,
         ),
       );
     }
@@ -1462,6 +1507,52 @@ class SettingsScreen extends StatelessWidget {
         ).showSnackBar(SnackBar(content: Text('Failed: $e')));
       }
     }
+  }
+}
+
+/// Says why a frame's settings come from the server, and where changes are.
+class _StoredNote extends StatelessWidget {
+  const _StoredNote(this.stored);
+
+  final StoredSettings stored;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final later = stored.delivers
+        ? 'when it next fetches a picture.'
+        : 'only if your server can reach it when you save, as it fetches no '
+              'pictures from there.';
+    final (icon, text) = switch (stored.state) {
+      StoredState.untouched => (
+        Icons.bedtime_outlined,
+        'This frame is asleep or offline. You can change the settings on your '
+            'server, and the frame gets them $later',
+      ),
+      StoredState.saving => (Icons.sync, 'Saving…'),
+      StoredState.onServer => (
+        Icons.cloud_done_outlined,
+        'Saved on your server. The frame gets it $later',
+      ),
+      StoredState.onFrame => (Icons.check, 'Saved on the frame.'),
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+      child: Row(
+        spacing: 12,
+        children: [
+          Icon(icon, color: theme.colorScheme.onSurfaceVariant),
+          Expanded(
+            child: Text(
+              text,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

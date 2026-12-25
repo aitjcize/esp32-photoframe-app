@@ -10,6 +10,7 @@ import '../providers/device_provider.dart';
 import '../providers/server_provider.dart';
 import '../services/server_client.dart';
 import '../services/server_sources.dart';
+import '../services/stored_settings.dart';
 import '../widgets/add_sheet.dart';
 import 'photo_view.dart';
 import 'server_screen.dart';
@@ -93,6 +94,7 @@ class _ServerGalleryState extends State<ServerGallery> {
     ServerClient client, {
     required String frameId,
     required String host,
+    int? number,
     List<Map<String, dynamic>>? schedules,
   }) async {
     final accounts = client.connections(), albums = client.allAlbums();
@@ -112,6 +114,7 @@ class _ServerGalleryState extends State<ServerGallery> {
         frames: await frames,
         frameId: frameId,
         host: host,
+        number: number,
         own: schedules,
       ),
     );
@@ -129,13 +132,15 @@ class _ServerGalleryState extends State<ServerGallery> {
     try {
       if (again || _sources == null) {
         final frames = context.read<DeviceProvider>();
-        final device = frames.device;
+        final device = frames.device, stored = frames.stored;
         final (sources, frame) = await server.use(
           (c) => _survey(
             c,
             frameId: frames.systemInfo?.deviceId ?? device?.id ?? '',
             host: device?.host ?? '',
-            schedules: frames.config?.rotateSchedules,
+            number: stored?.frameAt(server.address)?.id,
+            // Those stored are the server's own
+            schedules: stored == null ? frames.config?.rotateSchedules : null,
           ),
         );
         if (!mounted || view != _view) return;
@@ -494,6 +499,11 @@ class _ServerGalleryState extends State<ServerGallery> {
     final device = frames.device, api = frames.apiClient;
     final navigator = Navigator.of(context);
     final address = server.address;
+    if (frames.stored case final stored?) {
+      final frame = stored.frameAt(address);
+      if (frame == null) return _say('This frame is on another server.');
+      return _showOn(frame, photo, stored: stored);
+    }
     if (device == null || api == null) return;
     // Another frame may be opened, or this one left, during any wait
     bool current() => identical(frames.apiClient, api);
@@ -553,7 +563,6 @@ class _ServerGalleryState extends State<ServerGallery> {
   /// Shows [photo] on one of the server's frames.
   Future<void> _showOnOne(ServerPhoto photo) async {
     final server = context.read<ServerProvider>();
-    final messenger = ScaffoldMessenger.of(context);
     try {
       final frames = await server.frames();
       if (!mounted) return;
@@ -575,30 +584,53 @@ class _ServerGalleryState extends State<ServerGallery> {
               ],
             );
       if (frame == null || !mounted) return;
-      final name = frame.name.isEmpty ? frame.host : frame.name;
-      messenger
-        ..clearSnackBars()
-        ..removeCurrentSnackBar();
-      final progress = messenger.showSnackBar(
-        SnackBar(
-          content: Text('Updating $name…'),
-          duration: const Duration(minutes: 4),
-        ),
-      );
-      var busy = true;
-      unawaited(progress.closed.then((_) => busy = false));
-      String said;
-      try {
-        await server.use(at: _address, (c) => c.show(frame, photo.id));
-        said = '$name shows the new picture';
-      } catch (e) {
-        said = 'Failed: ${_reason(e)}';
-      }
-      if (!messenger.mounted) return;
-      if (busy) progress.close();
-      messenger.showSnackBar(SnackBar(content: Text(said)));
+      await _showOn(frame, photo);
     } catch (e) {
       _say(_reason(e));
+    }
+  }
+
+  /// Has the server put [photo] on [frame], waking it if it can. [stored] is
+  /// given if that frame is open.
+  Future<void> _showOn(
+    ServerFrame frame,
+    ServerPhoto photo, {
+    StoredSettings? stored,
+  }) async {
+    final server = context.read<ServerProvider>();
+    final open = context.read<DeviceProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final address = _address;
+    final name = frame.name.isEmpty ? frame.host : frame.name;
+    messenger
+      ..clearSnackBars()
+      ..removeCurrentSnackBar();
+    final progress = messenger.showSnackBar(
+      SnackBar(
+        content: Text('Updating $name…'),
+        duration: const Duration(minutes: 4),
+      ),
+    );
+    var busy = true;
+    unawaited(progress.closed.then((_) => busy = false));
+    String said;
+    try {
+      await server.use(at: address, (c) => c.show(frame, photo.id));
+      said = '$name shows the new picture';
+    } catch (e) {
+      said = 'Failed: ${_reason(e)}';
+      stored = null;
+    }
+    if (messenger.mounted) {
+      if (busy) progress.close();
+      messenger.showSnackBar(SnackBar(content: Text(said)));
+    }
+    if (stored == null) return;
+    try {
+      final picture = await server.use(at: address, (c) => c.picture(frame));
+      if (picture != null) open.showStoredPicture(stored, picture);
+    } catch (e) {
+      debugPrint('Picture of $name: $e');
     }
   }
 

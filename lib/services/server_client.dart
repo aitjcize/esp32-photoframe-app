@@ -239,20 +239,48 @@ class ServerClient {
     ({Set<String> urls, List<Map<String, dynamic>>? schedules, String imageUrl})
   >
   frameConfig(ServerFrame frame) async {
+    final (:config, :urls) = await storedConfig(frame);
+    final schedules = config['rotate_schedules'];
+    return (
+      urls: urls,
+      schedules: schedules is List
+          ? [...schedules.whereType<Map<String, dynamic>>()]
+          : null,
+      imageUrl: config['rotation_mode'] == 'url'
+          ? '${config['image_url'] ?? ''}'
+          : '',
+    );
+  }
+
+  /// The settings the server keeps for [frame], empty if it has none yet, and
+  /// the URLs in them that are its own.
+  Future<({Map<String, dynamic> config, Set<String> urls})> storedConfig(
+    ServerFrame frame,
+  ) async {
     final json =
         await _authed('GET', 'devices/${frame.id}/config')
             as Map<String, dynamic>;
     final config = json['config'];
-    final schedules = config is Map ? config['rotate_schedules'] : null;
     return (
+      config: config is Map<String, dynamic> ? config : <String, dynamic>{},
       urls: {for (final u in json['server_urls'] as List? ?? const []) '$u'},
-      schedules: schedules is List
-          ? [...schedules.whereType<Map<String, dynamic>>()]
-          : null,
-      imageUrl: config is Map && config['rotation_mode'] == 'url'
-          ? '${config['image_url'] ?? ''}'
-          : '',
     );
+  }
+
+  /// Replaces them with [config], and says whether the frame has it already:
+  /// 'synced' if so.
+  Future<String> saveConfig(
+    ServerFrame frame,
+    Map<String, dynamic> config,
+  ) async {
+    final json = await _authed(
+      'PUT',
+      'devices/${frame.id}/config',
+      body: {'config': config},
+      // It may wake the frame first
+      timeout: const Duration(minutes: 3),
+    );
+    return json is Map ? '${json['push_result']}' : '';
   }
 
   /// The services the server can make pictures with, those it has a key for:
