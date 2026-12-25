@@ -253,6 +253,200 @@ void main() {
       expect(find.text('Shown by this frame'), findsOneWidget);
     });
 
+    group('has its albums marked', () {
+      const albums = 'PUT /api/devices/4/schedules/00000001/albums';
+      Finder chip(String name) => find.widgetWithText(FilterChip, name);
+      bool marked(WidgetTester tester, String name) =>
+          tester.widget<FilterChip>(chip(name)).selected;
+      List<Object?> sent(String call) => [
+        for (var i = 0; i < server.calls.length; i++)
+          if (server.calls[i] == call) server.bodies[i],
+      ];
+
+      setUp(() {
+        server
+          ..albums = [
+            for (final (id, name, account, year) in [
+              (2, 'Family', 3, '2025'),
+              (4, 'Pets', 3, '2026'),
+              (6, 'Office', 7, '2024'),
+            ])
+              {
+                'id': id,
+                'name': name,
+                'source': 'immich',
+                'connection_id': account,
+                'sync_enabled': true,
+                'asset_count': 1,
+                'newest_photo_at': '$year-01-01T00:00:00Z',
+              },
+          ]
+          ..connections = [
+            ...server.connections,
+            {'id': 7, 'source': 'immich', 'name': 'Work'},
+          ]
+          ..photos = [
+            for (final (id, album, day) in [
+              (24, 8, '04'),
+              (22, 4, '03'),
+              (23, 2, '02'),
+              (21, 2, '01'),
+            ])
+              {
+                'id': id,
+                'source': 'immich',
+                'album': album,
+                'connection_id': 3,
+                // Synced the other way round
+                'created_at': '2026-02-0${5 - int.parse(day)}T08:00:00Z',
+                'photo_taken_at': '2026-01-${day}T08:00:00Z',
+              },
+          ]
+          ..scheduleAlbums = {
+            '00000001': [2, 6],
+          };
+      });
+
+      testWidgets('and only their photos; a tap changes them', (tester) async {
+        await openServer(tester);
+        expect(find.text('This frame shows the marked albums'), findsOneWidget);
+        expect(marked(tester, 'Family'), isTrue);
+        expect(marked(tester, 'Pets'), isFalse);
+        expect(marked(tester, 'All photos'), isFalse);
+        expect(photo(21), findsOneWidget);
+        expect(photo(22), findsNothing);
+        expect(photo(24), findsNothing);
+        // The one with the latest photo first
+        expect(
+          tester.getTopLeft(chip('Pets')).dx,
+          lessThan(tester.getTopLeft(chip('Family')).dx),
+        );
+
+        await tap(tester, chip('Pets'));
+        // With the one of another account, kept for when it returns to that
+        expect(sent(albums), [
+          {
+            'source': 'immich',
+            'album_ids': [6, 2, 4],
+          },
+        ]);
+        // Newest first across them
+        final left = [
+          for (final id in [22, 23, 21]) tester.getTopLeft(photo(id)).dx,
+        ];
+        expect(left, [...left]..sort());
+        expect(photo(24), findsNothing);
+
+        await tap(tester, chip('Family'));
+        await tap(tester, chip('Pets'));
+        expect((sent(albums).last as Map)['album_ids'], [6]);
+        expect(marked(tester, 'All photos'), isTrue);
+        expect(photo(24), findsOneWidget);
+        expect(find.text('Shown by this frame'), findsOneWidget);
+      });
+
+      testWidgets('as they were if the server refuses', (tester) async {
+        server.failing.add(albums);
+        await openServer(tester);
+        await tap(tester, chip('Pets'));
+        expect(find.text('Not changed: it broke'), findsOneWidget);
+        expect(marked(tester, 'Pets'), isFalse);
+        expect(photo(22), findsNothing);
+        expect(photo(21), findsOneWidget);
+      });
+
+      testWidgets('of its usual source for all schedules without their own', (
+        tester,
+      ) async {
+        server
+          ..frames.single.addAll({
+            'source': 'immich',
+            'image_connection_id': 3,
+            'schedule_bindings': <Object?>[],
+          })
+          ..scheduleAlbums = {
+            '': [4],
+          }
+          ..frameConfig = {
+            'rotate_schedules': [
+              schedule('00000001', '0 8 *'),
+              schedule('00000002', '0 20 *'),
+            ],
+          };
+        await openServer(tester);
+        expect(marked(tester, 'Pets'), isTrue);
+        await tap(tester, chip('Family'));
+        expect(server.calls.where((c) => c.startsWith('PUT')), [
+          'PUT /api/devices/4/albums',
+        ]);
+        expect(sent('PUT /api/devices/4/albums').single, {
+          'source': 'immich',
+          'album_ids': [4, 2],
+        });
+      });
+
+      testWidgets('of one schedule at a time where they differ', (
+        tester,
+      ) async {
+        server
+          ..frames.single['schedule_bindings'] = [
+            for (final id in ['00000001', '00000002'])
+              {'schedule_id': id, 'source': 'immich', 'image_connection_id': 3},
+          ]
+          ..scheduleAlbums = {
+            '00000001': [2],
+            '00000002': [4],
+          }
+          ..frameConfig = {
+            'rotate_schedules': [
+              schedule('00000001', '0 8 *'),
+              schedule('00000002', '0 20 *'),
+            ],
+          };
+        await openServer(tester);
+        expect(marked(tester, 'Family'), isTrue);
+        await tap(tester, find.textContaining('8:00 AM'));
+        await tap(tester, find.widgetWithText(ListTile, 'Pets'));
+        expect(marked(tester, 'Family'), isFalse);
+        expect(marked(tester, 'Pets'), isTrue);
+        expect(photo(22), findsOneWidget);
+        await tap(tester, chip('Family'));
+        await tap(tester, chip('Pets'));
+        expect(server.calls.where((c) => c.startsWith('PUT')).toSet(), {
+          'PUT /api/devices/4/schedules/00000002/albums',
+        });
+        // Alike now, and changed together from here on
+        expect(find.textContaining('8:00 PM'), findsNothing);
+        await tap(tester, chip('Pets'));
+        expect((sent(albums).single as Map)['album_ids'], [2, 4]);
+      });
+
+      testWidgets('and gets those marked with another source', (tester) async {
+        server
+          ..frames.single['schedule_bindings'] = [
+            {'schedule_id': '00000001', 'source': 'gallery'},
+          ]
+          ..scheduleAlbums = {
+            '00000001': [6],
+          };
+        await openServer(tester);
+        await tap(tester, find.widgetWithIcon(InkWell, Icons.expand_more));
+        await tap(tester, find.text('Immich · Home'));
+        await tap(tester, chip('Pets'));
+        // Looking changes nothing
+        expect(server.calls.where((c) => c.startsWith('PUT')), isEmpty);
+        expect(photo(22), findsOneWidget);
+        expect(photo(21), findsNothing);
+        await tap(tester, find.text('Use for frame'));
+        expect(server.calls.where((c) => c.startsWith('PUT')), [
+          'PUT /api/devices/4/schedules/00000001',
+          albums,
+        ]);
+        expect((sent(albums).single as Map)['album_ids'], [6, 4]);
+        expect(marked(tester, 'Pets'), isTrue);
+      });
+    });
+
     testWidgets('and nothing is offered when it shows other pictures', (
       tester,
     ) async {
@@ -433,8 +627,12 @@ void main() {
     server.photos = [
       {'id': 13, 'source': 'gallery'},
     ];
-    await tester.fling(photo(11), const Offset(0, 400), 1000);
-    await tester.pumpAndSettle();
+    // Once for the frame's picture, scrolled away, and once to refresh
+    for (var i = 0; i < 2; i++) {
+      await tester.fling(photo(11), const Offset(0, 400), 1000);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('All photos'), findsOneWidget);
     expect(find.text('Trips'), findsNothing);
     expect(photo(13), findsOneWidget);
   });
@@ -538,14 +736,16 @@ void main() {
     expect(photo(11), findsNothing);
   });
 
-  testWidgets('makes an album and opens it', (tester) async {
+  testWidgets('makes an album, for the frame only once marked', (tester) async {
     server.albums = [];
     await openServer(tester);
     await tap(tester, find.text('New album'));
     await tester.enterText(find.byType(TextField), ' Pets ');
     await tap(tester, find.text('Create'));
     expect(server.bodies, contains(equals({'name': 'Pets'})));
-    expect(find.widgetWithText(ChoiceChip, 'Pets'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, 'Pets'), findsOneWidget);
+    expect(photo(11), findsOneWidget);
+    await tap(tester, find.text('Pets'));
     expect(find.text('No photos here yet'), findsOneWidget);
   });
 

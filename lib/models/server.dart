@@ -123,11 +123,16 @@ class ServerAlbum {
     this.connectionId,
     this.count = 0,
     this.synced = false,
+    this.newest,
   });
 
   final int id;
   final String name;
   final String source;
+
+  /// The date of its latest photo. Null if it has none, or the server is too
+  /// old to say.
+  final DateTime? newest;
 
   /// The name of the account it is synced from
   final String connection;
@@ -146,13 +151,24 @@ class ServerAlbum {
     connectionId: (json['connection_id'] as num?)?.toInt(),
     count: (json['asset_count'] as num?)?.toInt() ?? 0,
     synced: json['sync_enabled'] == true,
+    newest: DateTime.tryParse(json['newest_photo_at'] as String? ?? ''),
   );
+
+  /// The one with the latest photo first, then by name
+  static int newestFirst(ServerAlbum a, ServerAlbum b) {
+    final none = DateTime(0);
+    final order = (b.newest ?? none).compareTo(a.newest ?? none);
+    return order != 0
+        ? order
+        : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  }
 }
 
 class ServerPhoto {
   const ServerPhoto({
     required this.id,
     required this.source,
+    required this.date,
     this.caption = '',
   });
 
@@ -161,6 +177,10 @@ class ServerPhoto {
 
   final int id;
   final String source;
+
+  /// When it was taken, or added if that is unknown
+  final DateTime date;
+
   final String caption;
 
   bool get isGallery => source == gallerySource;
@@ -168,6 +188,11 @@ class ServerPhoto {
   factory ServerPhoto.fromJson(Map<String, dynamic> json) => ServerPhoto(
     id: (json['id'] as num).toInt(),
     source: json['source'] as String? ?? '',
+    date:
+        DateTime.tryParse(
+          (json['photo_taken_at'] ?? json['created_at']) as String? ?? '',
+        ) ??
+        DateTime(0),
     caption: json['caption'] as String? ?? '',
   );
 }

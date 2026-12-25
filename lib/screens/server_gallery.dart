@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -9,6 +10,7 @@ import '../models/server.dart';
 import '../providers/device_provider.dart';
 import '../providers/server_provider.dart';
 import '../services/server_client.dart';
+import '../services/server_photo_pages.dart';
 import '../services/server_sources.dart';
 import '../services/stored_settings.dart';
 import '../widgets/add_sheet.dart';
@@ -25,7 +27,8 @@ class ServerGallery extends StatefulWidget {
 
   final bool forFrame;
 
-  /// Whether it is on screen, rather than behind the frame's settings
+  /// Whether it is on screen, rather than behind the frame's settings or
+  /// another tab
   final bool active;
 
   @override
@@ -54,11 +57,21 @@ class ServerGalleryState extends State<ServerGallery> {
 
   /// Null shows every photo of the source.
   ServerAlbum? _album;
-  List<ServerPhoto> _photos = const [];
-  int _total = 0;
 
-  /// How many the server has handed out, those shown twice included
-  int _offset = 0;
+  /// With a frame: the albums marked of a source it doesn't show, to look at
+  /// or to be shown with it
+  Set<int> _marked = const {};
+
+  /// Which of the frame's picks of albums is shown, where they differ
+  int _pick = 0;
+
+  /// The changes to the frame's albums under way, the last of them, and
+  /// whether one failed
+  int _saves = 0;
+  Future<void> _saving = Future.value();
+  String? _notSaved;
+  List<ServerPhoto> _photos = const [];
+  ServerPhotoPages? _pages;
   bool _loading = true;
   bool _loadingMore = false;
   String? _error;
@@ -86,6 +99,8 @@ class ServerGalleryState extends State<ServerGallery> {
     _chosen = false;
     _covers = const {};
     _album = null;
+    _marked = const {};
+    _pick = 0;
     _photos = const [];
     if (address != null) unawaited(_load());
   }
@@ -93,7 +108,7 @@ class ServerGalleryState extends State<ServerGallery> {
   @override
   void didUpdateWidget(ServerGallery oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // The settings can change what the frame shows
+    // The settings can change what the frame shows, another tab add photos
     if (widget.active && !oldWidget.active && _address != null) _load();
   }
 
@@ -139,6 +154,9 @@ class ServerGalleryState extends State<ServerGallery> {
     try {
       if (again || _sources == null) {
         final frames = context.read<DeviceProvider>();
+        // Or it would read what is about to change
+        await _saving;
+        if (!mounted || view != _view) return;
         final device = frames.device, stored = frames.stored;
         final (sources, frame) = await server.use(
           (c) => _survey(
@@ -162,14 +180,12 @@ class ServerGalleryState extends State<ServerGallery> {
         });
         return;
       }
-      final page = _browsable
-          ? await server.use((c) => _page(c, 0))
-          : (photos: const <ServerPhoto>[], total: 0);
+      final pages = _browsable ? _newPages() : null;
+      final photos = pages == null ? null : await server.use(pages.next);
       if (!mounted || view != _view) return;
       setState(() {
-        _photos = page.photos;
-        _offset = page.photos.length;
-        _total = page.total;
+        _pages = pages;
+        _photos = photos ?? const [];
         _loading = false;
       });
     } catch (e) {
@@ -198,7 +214,7 @@ class ServerGalleryState extends State<ServerGallery> {
   }
 
   void _adopt(ServerSources sources, FrameSources? frame) => setState(() {
-    final source = _source, album = _album;
+    final source = _source, album = _album, shown = _shownAlbums;
     _sources = sources;
     _frame = frame;
     if (!_chosen || !_choices(sources).containsKey(source)) {
@@ -208,11 +224,15 @@ class ServerGalleryState extends State<ServerGallery> {
                 ServerSources.gallery
           : _none;
     }
+    if (_source != source || _pick >= _picks.length) _pick = 0;
+    _marked = _source == source ? sources.pickedOf(source, _marked) : const {};
     _album = _source == source
         ? sources.albumsOf(source).where((a) => a.id == album?.id).firstOrNull
         : null;
     // These were of what is gone
-    if (_source != source || _album?.id != album?.id) {
+    if (_source != source ||
+        _album?.id != album?.id ||
+        !setEquals(_shownAlbums, shown)) {
       _photos = const [];
       _loading = true;
     }
@@ -251,40 +271,98 @@ class ServerGalleryState extends State<ServerGallery> {
     return true;
   }
 
-  Future<({List<ServerPhoto> photos, int total})> _page(
-    ServerClient client,
-    int offset,
-  ) => client.photos(
-    album: _album?.id,
+  ServerPhotoPages _newPages() => ServerPhotoPages(
     source: _source == _none ? '' : _sources!.sourceOf(_source),
     connection: _sources!.connectionOf(_source),
-    offset: offset,
+    albums: widget.forFrame ? _shownAlbums : [?_album?.id],
   );
 
+  /// What the frame picked of the source looked at. Empty if it doesn't show
+  /// that.
+  List<AlbumPick> get _picks {
+    final sources = _sources, frame = _frame;
+    if (sources == null || frame == null || !sources.hasPhotos(_source)) {
+      return const [];
+    }
+    return frame.picksOf(sources, _source);
+  }
+
+  /// Whether its schedules show different albums, so that one is to be chosen
+  static bool _differ(List<AlbumPick> picks) =>
+      picks.any((p) => !setEquals(p.albums, picks.first.albums));
+
+  /// The albums marked: those the frame shows, if it shows the source. None
+  /// is all of its photos.
+  Set<int> get _shownAlbums {
+    final picks = _picks;
+    return picks.isEmpty ? _marked : picks[_pick].albums;
+  }
+
+  /// Marks [albums], which the frame shows from then on if it shows the source.
+  void _mark(Set<int> albums) {
+    final picks = _picks;
+    setState(() {
+      if (picks.isEmpty) {
+        _marked = albums;
+      } else {
+        final changed = _differ(picks) ? [picks[_pick]] : picks;
+        final frame = _frame = _frame!.withAlbums(
+          _sources!,
+          _source,
+          changed,
+          albums,
+        );
+        _saveAlbums(frame, {
+          for (final p in changed)
+            for (final s in p.schedules) s.id,
+        });
+      }
+      _photos = const [];
+      _load(again: false);
+    });
+  }
+
+  /// One after another, for the last to win.
+  void _saveAlbums(FrameSources frame, Set<String> ids) {
+    final server = context.read<ServerProvider>();
+    final sources = _sources!, source = _source, address = _address;
+    _saves++;
+    _saving = _saving.then((_) async {
+      try {
+        await server.use(
+          at: address,
+          (c) => frame.saveAlbums(c, sources, source, ids),
+        );
+      } catch (e) {
+        _notSaved = _reason(e);
+      }
+      final problem = _notSaved;
+      if (--_saves > 0 || problem == null) return;
+      _notSaved = null;
+      if (!mounted || address != _address) return;
+      _say('Not changed: $problem');
+      // To what the frame does show
+      unawaited(_load());
+    });
+  }
+
   Future<void> _loadMore() async {
-    if (_loadingMore || _loading || _offset >= _total) return;
+    final pages = _pages;
+    if (_loadingMore || _loading || pages == null || !pages.more) return;
     _loadingMore = true;
-    final view = _view, shown = _photos.length;
+    final view = _view;
     try {
-      final page = await context.read<ServerProvider>().use(
-        (c) => _page(c, _offset),
-      );
+      final photos = await context.read<ServerProvider>().use(pages.next);
       if (!mounted || view != _view) return;
       setState(() {
-        // Photos added meanwhile shift the pages
-        final known = {for (final p in _photos) p.id};
-        _photos = [..._photos, ...page.photos.where((p) => known.add(p.id))];
-        _offset += page.photos.length;
-        _total = page.photos.isEmpty ? _offset : page.total;
+        _photos = [..._photos, ...photos];
         _loadingMore = false;
       });
-      // Nothing new to scroll to would end it here
-      if (_photos.length == shown) unawaited(_loadMore());
     } catch (e) {
       if (!mounted || view != _view) return;
       // Pulling to refresh tries again
       _loadingMore = false;
-      _total = _offset;
+      _pages = null;
       _say('Could not load more: ${_reason(e)}');
     }
   }
@@ -314,6 +392,8 @@ class ServerGalleryState extends State<ServerGallery> {
       _source = source;
       _chosen = source != _none;
       _album = null;
+      _marked = const {};
+      _pick = 0;
       _photos = const [];
       _load(again: false);
     });
@@ -395,12 +475,14 @@ class ServerGalleryState extends State<ServerGallery> {
       if (some == null || !mounted) return;
       ids = some;
     }
+    // As they are marked here, else as it had them last
+    final albums = _picks.isEmpty && _marked.isEmpty ? null : _shownAlbums;
     setState(() => _binding = true);
     String said;
     try {
       await context.read<ServerProvider>().use(
         at: _address,
-        (c) => frame.use(c, sources, source, ids),
+        (c) => frame.use(c, sources, source, ids, albums: albums),
       );
       said = 'The frame shows $name from its next picture on';
     } catch (e) {
@@ -429,7 +511,25 @@ class ServerGalleryState extends State<ServerGallery> {
     }
     if (files.isEmpty || !mounted) return;
     final server = context.read<ServerProvider>();
-    final album = _album?.isGallery == true ? _album : null;
+    final marked = widget.forFrame
+        ? _sources!
+              .albumsOf(ServerSources.gallery)
+              .where((a) => _shownAlbums.contains(a.id))
+              .toList()
+        : [if (_album?.isGallery == true) _album!];
+    final album = marked.length < 2
+        ? marked.firstOrNull
+        : await _choose<ServerAlbum>(
+            'Add to',
+            (context) => [
+              for (final a in marked)
+                ListTile(
+                  title: Text(a.name),
+                  onTap: () => Navigator.pop(context, a),
+                ),
+            ],
+          );
+    if (!mounted || (album == null && marked.isNotEmpty)) return;
     String? problem;
     var sent = 0;
     for (final file in files) {
@@ -493,7 +593,8 @@ class ServerGalleryState extends State<ServerGallery> {
       setState(() {
         _source = ServerSources.gallery;
         _chosen = true;
-        _album = album;
+        // A frame shows it once marked: it is empty now
+        if (!widget.forFrame) _album = album;
         _photos = const [];
         _load();
       });
@@ -875,7 +976,9 @@ class ServerGalleryState extends State<ServerGallery> {
                           ? 'This frame shows nothing from your server. '
                                 'Choose it in Settings, Rotation schedule.'
                           : used && others.isEmpty
-                          ? 'Shown by this frame'
+                          ? _shownAlbums.isEmpty
+                                ? 'Shown by this frame'
+                                : 'This frame shows the marked albums'
                           : used
                           ? 'Shown by some of its schedules'
                           : 'This frame shows '
@@ -956,17 +1059,31 @@ class ServerGalleryState extends State<ServerGallery> {
   Widget _albumChips(ServerSources sources) {
     final several = _source.startsWith('any:');
     final gallery = _source == ServerSources.gallery;
-    final albums = sources.albumsOf(_source);
+    final marked = _shownAlbums, picks = _picks;
+    final albums = sources.albumsOf(_source, also: marked);
     if (albums.isEmpty && !gallery) return const SizedBox.shrink();
-    return _chips([
-      _albumChip('All albums', null),
-      for (final album in albums)
-        _albumChip(
-          several && album.connection.isNotEmpty
-              ? '${album.name} · ${album.connection}'
-              : album.name,
-          album,
+    String nameOf(ServerAlbum album) => several && album.connection.isNotEmpty
+        ? '${album.name} · ${album.connection}'
+        : album.name;
+    final chips = _chips([
+      if (widget.forFrame) ...[
+        FilterChip(
+          label: const Text('All photos'),
+          selected: marked.isEmpty,
+          onSelected: (_) => marked.isEmpty ? null : _mark(const {}),
         ),
+        for (final album in albums)
+          FilterChip(
+            label: Text(nameOf(album)),
+            selected: marked.contains(album.id),
+            onSelected: (on) => _mark(
+              on ? {...marked, album.id} : ({...marked}..remove(album.id)),
+            ),
+          ),
+      ] else ...[
+        _albumChip('All albums', null),
+        for (final album in albums) _albumChip(nameOf(album), album),
+      ],
       if (gallery)
         ActionChip(
           avatar: const Icon(Icons.add),
@@ -974,6 +1091,64 @@ class ServerGalleryState extends State<ServerGallery> {
           onPressed: _createAlbum,
         ),
     ]);
+    if (!_differ(picks)) return chips;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: TextButton(
+            onPressed: _choosePick,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    _whenOf(picks[_pick]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const Icon(Icons.expand_more),
+              ],
+            ),
+          ),
+        ),
+        chips,
+      ],
+    );
+  }
+
+  static String _whenOf(AlbumPick pick) =>
+      pick.schedules.map((s) => s.when).join('; ');
+
+  /// Chooses the schedule whose albums are marked.
+  Future<void> _choosePick() async {
+    final picks = _picks;
+    final names = {for (final a in _sources!.albums) a.id: a.name};
+    final chosen = await _choose<int>(
+      'Albums shown by',
+      (context) => [
+        for (final (i, pick) in picks.indexed)
+          ListTile(
+            title: Text(_whenOf(pick)),
+            subtitle: Text(
+              pick.albums.isEmpty
+                  ? 'All photos'
+                  : pick.albums.map((id) => names[id]).nonNulls.join(', '),
+            ),
+            selected: i == _pick,
+            onTap: () => Navigator.pop(context, i),
+          ),
+      ],
+    );
+    if (chosen == null || chosen == _pick || !mounted) return;
+    if (chosen >= _picks.length) return;
+    setState(() {
+      _pick = chosen;
+      _photos = const [];
+      _load(again: false);
+    });
   }
 
   Widget _albumChip(String label, ServerAlbum? album) => ChoiceChip(
@@ -1073,12 +1248,19 @@ class ServerGalleryState extends State<ServerGallery> {
   Widget _boxes() {
     final theme = Theme.of(context), scheme = theme.colorScheme;
     const gap = 16.0;
-    final labels = MediaQuery.textScalerOf(context).scale(40) + 12;
+    final scaler = MediaQuery.textScalerOf(context);
+    // Each by itself: large text grows less than small
+    double line(TextStyle? s) =>
+        scaler.scale(s?.fontSize ?? 14) * (s?.height ?? 1.5);
+    final labels =
+        12 + line(theme.textTheme.titleSmall) + line(theme.textTheme.bodySmall);
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
       sliver: SliverLayoutBuilder(
         builder: (context, box) {
           final width = box.crossAxisExtent;
+          // While it is laid out there may be no room yet
+          if (width <= 2 * gap) return const SliverToBoxAdapter();
           final columns = (width / 240).ceil().clamp(2, 6);
           final side = (width - gap * (columns - 1)) / columns;
           return SliverGrid.count(

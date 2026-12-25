@@ -349,6 +349,32 @@ class ServerClient {
     ];
   }
 
+  /// The albums of [source] the frame's schedules without a source of their own
+  /// draw from.
+  Future<List<int>> frameAlbums(ServerFrame frame, String source) async {
+    final json =
+        await _authed(
+              'GET',
+              'devices/${frame.id}/albums',
+              query: {'source': source},
+            )
+            as Map<String, dynamic>;
+    return [
+      for (final id in json['album_ids'] as List? ?? const [])
+        (id as num).toInt(),
+    ];
+  }
+
+  Future<void> setFrameAlbums(
+    ServerFrame frame,
+    String source,
+    List<int> albums,
+  ) => _authed(
+    'PUT',
+    'devices/${frame.id}/albums',
+    body: {'source': source, 'album_ids': albums},
+  );
+
   Future<void> bindSchedule(ServerFrame frame, ServerBinding binding) =>
       _authed(
         'PUT',

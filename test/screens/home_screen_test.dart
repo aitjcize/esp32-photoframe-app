@@ -168,6 +168,11 @@ void main() {
       expect(box('conn:3'), findsNothing);
       expect(open('Immich · Home'), isTrue);
       expect(chip('Immich · Home').hitTestable(), findsOneWidget);
+      await tap(tester, find.byTooltip('All sources'));
+      expect(tester.getRect(chip('Immich · Work')).right, greaterThan(420));
+      await tap(tester, box('conn:4'));
+      expect(tester.getRect(chip('Immich · Work')).right, lessThan(420));
+      await tap(tester, chip('Immich · Home'));
       expect(photo(11), findsNothing);
       expect(photo(12), findsOneWidget);
       expect(find.text('Family'), findsOneWidget);
@@ -183,6 +188,25 @@ void main() {
       expect(box('conn:3'), findsOneWidget);
       expect(open('Gallery'), isFalse);
       expect(find.byTooltip('All sources'), findsNothing);
+
+      // Added from another tab meanwhile
+      await tap(tester, tab('Create'));
+      server.photos = [
+        {'id': 14, 'source': 'gallery'},
+        ...server.photos,
+      ];
+      await tap(tester, tab('Photos'));
+      expect(find.text('2 photos'), findsOneWidget);
+    });
+  });
+
+  testWidgets('the boxes have room for large text', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await run(tester, () async {
+      await tap(tester, tab('Photos'));
+      expect(box('gallery'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 

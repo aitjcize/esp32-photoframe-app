@@ -157,9 +157,16 @@ class FakeServer {
         {'schedule_id': id, ...jsonDecode(request.body) as Map},
       ];
     }
-    if (url.path.contains('/schedules/')) {
-      return json({'album_ids': scheduleAlbums[url.pathSegments[4]] ?? []});
+    if (url.path.endsWith('/albums') && url.path.contains('/devices/')) {
+      // Of a schedule, or else the frame's usual ones
+      final of = url.pathSegments.length > 4 ? url.pathSegments[4] : '';
+      if (request.method == 'PUT') {
+        final ids = (jsonDecode(request.body) as Map)['album_ids'] as List;
+        scheduleAlbums = {...scheduleAlbums, of: ids.cast<int>()};
+      }
+      return json({'album_ids': scheduleAlbums[of] ?? []});
     }
+    if (url.path.contains('/schedules/')) return json({});
     if (url.path.endsWith('/refresh')) return json(frames.first);
     if (call == 'POST /api/devices') {
       final body = jsonDecode(request.body) as Map;

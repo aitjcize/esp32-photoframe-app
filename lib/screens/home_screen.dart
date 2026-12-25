@@ -91,6 +91,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       _Tab.photos => _PhotosScreen(
                         gallery: _photos,
+                        active: tab == _tab,
                         bottomBar: bar,
                       ),
                       _Tab.create => CreateScreen(
@@ -117,9 +118,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
 /// The photos of every source on the server.
 class _PhotosScreen extends StatelessWidget {
-  const _PhotosScreen({required this.gallery, required this.bottomBar});
+  const _PhotosScreen({
+    required this.gallery,
+    required this.active,
+    required this.bottomBar,
+  });
 
   final GlobalKey<ServerGalleryState> gallery;
+  final bool active;
   final Widget bottomBar;
 
   @override
@@ -140,7 +146,7 @@ class _PhotosScreen extends StatelessWidget {
         const SizedBox(width: 4),
       ],
     ),
-    body: ServerGallery(key: gallery),
+    body: ServerGallery(key: gallery, active: active),
     bottomNavigationBar: bottomBar,
   );
 }
