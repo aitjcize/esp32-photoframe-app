@@ -264,7 +264,21 @@ void main() {
     await run(tester, () async {
       await tap(tester, tab('Photos'));
       await tap(tester, box('gallery'));
-      // First to the sources
+      // First it ends selecting, then goes to the sources
+      await tester.longPress(photo(11));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsNothing);
+      expect(photo(11), findsOneWidget);
+      // The button for the sources goes there at once
+      await tester.longPress(photo(11));
+      await tester.pumpAndSettle();
+      await tap(tester, find.byTooltip('All sources'));
+      expect(box('gallery'), findsOneWidget);
+      await tap(tester, box('gallery'));
+      expect(find.text('1 selected'), findsNothing);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(box('gallery'), findsOneWidget);

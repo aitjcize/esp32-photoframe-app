@@ -1026,6 +1026,143 @@ void main() {
     expect(photo(11), findsNothing);
   });
 
+  group('selecting its own photos', () {
+    Future<void> select(WidgetTester tester) async {
+      server
+        ..connections = []
+        ..photos = [
+          for (var id = 11; id < 15; id++) {'id': id, 'source': 'gallery'},
+        ];
+      await openServer(tester);
+      await tester.longPress(photo(11));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      expect(find.text('Add photos'), findsNothing);
+      await tap(tester, photo(12));
+      expect(find.text('2 selected'), findsOneWidget);
+    }
+
+    Object? sent(String call) => server.bodies[server.calls.indexOf(call)];
+
+    testWidgets('moves them together', (tester) async {
+      await select(tester);
+      await tap(tester, find.byTooltip('Move selected'));
+      await tap(tester, find.widgetWithText(ListTile, 'Trips'));
+      expect(sent('PUT /api/gallery/photos/album'), {
+        'ids': [11, 12],
+        'album_id': 1,
+      });
+      expect(find.textContaining('selected'), findsNothing);
+    });
+
+    testWidgets('deletes them together after asking', (tester) async {
+      await select(tester);
+      await tap(tester, find.byTooltip('Select all'));
+      await tap(tester, find.byTooltip('Delete selected'));
+      expect(find.text('Delete 4 photos?'), findsOneWidget);
+      await tap(tester, find.widgetWithText(FilledButton, 'Delete'));
+      expect(sent('POST /api/gallery/photos/delete'), {
+        'ids': [11, 12, 13, 14],
+      });
+      expect(photo(11), findsNothing);
+      expect(find.textContaining('selected'), findsNothing);
+    });
+
+    testWidgets('waits for the server before anything else', (tester) async {
+      final gate = Completer<void>();
+      server.deleteGate = gate.future;
+      await select(tester);
+      await tap(tester, find.byTooltip('Delete selected'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final delete = find.widgetWithIcon(IconButton, Icons.delete_outline);
+      expect(tester.widget<IconButton>(delete).onPressed, isNull);
+      await tester.tap(photo(13));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('2 selected'), findsOneWidget);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('selected'), findsNothing);
+    });
+
+    testWidgets('one by one on an older server', (tester) async {
+      server.photoBatches = false;
+      await select(tester);
+      await tap(tester, find.byTooltip('Delete selected'));
+      await tap(tester, find.widgetWithText(FilledButton, 'Delete'));
+      expect(
+        server.calls,
+        containsAllInOrder([
+          'DELETE /api/gallery/photos/11',
+          'DELETE /api/gallery/photos/12',
+        ]),
+      );
+      expect(photo(12), findsNothing);
+      expect(photo(13), findsOneWidget);
+    });
+
+    testWidgets('keeps them selected when the server refuses', (tester) async {
+      server.failing.add('POST /api/gallery/photos/delete');
+      await select(tester);
+      await tap(tester, find.byTooltip('Delete selected'));
+      await tap(tester, find.widgetWithText(FilledButton, 'Delete'));
+      expect(
+        find.text('Could not delete the photos: it broke'),
+        findsOneWidget,
+      );
+      expect(find.text('2 selected'), findsOneWidget);
+    });
+
+    testWidgets('keeps only those an older server has left', (tester) async {
+      server
+        ..photoBatches = false
+        ..failing.add('DELETE /api/gallery/photos/12');
+      await select(tester);
+      await tap(tester, find.byTooltip('Delete selected'));
+      await tap(tester, find.widgetWithText(FilledButton, 'Delete'));
+      expect(photo(11), findsNothing);
+      expect(find.text('1 selected'), findsOneWidget);
+    });
+
+    testWidgets('ends when the album looked at is gone', (tester) async {
+      await openServer(tester);
+      await tap(tester, find.text('Trips'));
+      await tester.longPress(photo(11));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      server.albums = [];
+      // Once for the frame's picture, scrolled away, and once to refresh
+      for (var i = 0; i < 2; i++) {
+        await tester.fling(photo(11), const Offset(0, 400), 1000);
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Trips'), findsNothing);
+      expect(photo(11), findsOneWidget);
+      expect(find.textContaining('selected'), findsNothing);
+    });
+
+    testWidgets('ends with the back button', (tester) async {
+      await select(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('selected'), findsNothing);
+      expect(photo(11), findsOneWidget);
+    });
+  });
+
+  testWidgets("an account's photos can't be selected", (tester) async {
+    server.connections = [
+      {'id': 3, 'source': 'immich', 'name': 'Home'},
+    ];
+    await openServer(tester);
+    await tap(tester, find.text('Gallery').last);
+    await tap(tester, find.text('Immich · Home'));
+    await tester.longPress(photo(12));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('selected'), findsNothing);
+  });
+
   testWidgets('makes an album, for the frame only once marked', (tester) async {
     server.albums = [];
     await openServer(tester);

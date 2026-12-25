@@ -91,6 +91,9 @@ class FakeServer {
   String pushResult = 'offline';
   Future<void>? pushGate;
 
+  /// Whether several photos can be moved or deleted at once
+  bool photoBatches = true;
+
   /// Whether a schedule can have an AI picture of its own
   bool schedulePrompts = true;
 
@@ -140,6 +143,7 @@ class FakeServer {
 
   /// Holds back photo lists while set
   Future<void>? photosGate;
+  Future<void>? deleteGate;
 
   /// Holds back sign-ins while set
   Future<void>? loginGate;
@@ -366,6 +370,18 @@ class FakeServer {
       };
       albums = [...albums, album];
       return json(album, 201);
+    }
+    if (photoBatches && call == 'POST /api/gallery/photos/delete') {
+      await deleteGate;
+      final ids = (jsonDecode(request.body) as Map)['ids'] as List;
+      photos = [
+        for (final p in photos)
+          if (!ids.contains(p['id'])) p,
+      ];
+      return json({'status': 'deleted'});
+    }
+    if (!photoBatches && call == 'PUT /api/gallery/photos/album') {
+      return json({'message': 'Not Found'}, 404);
     }
     if (request.method == 'PUT' && url.path.endsWith('/album')) {
       return json({'status': 'ok'});

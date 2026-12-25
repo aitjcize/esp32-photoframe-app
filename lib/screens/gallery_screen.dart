@@ -12,6 +12,7 @@ import '../services/api_client.dart' show ApiException, FrameAsleepException;
 import '../services/saved_devices.dart';
 import '../widgets/add_sheet.dart';
 import '../widgets/now_showing.dart';
+import '../widgets/selectable_photo.dart';
 import 'ai_generation_screen.dart';
 import 'frame_screen.dart';
 import 'photo_view.dart';
@@ -917,49 +918,26 @@ class _GalleryScreenState extends State<GalleryScreen> {
         HapticFeedback.selectionClick();
         _toggleSelected(image);
       },
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          AnimatedPadding(
-            duration: const Duration(milliseconds: 120),
-            padding: EdgeInsets.all(selected ? 8 : 0),
-            child: Hero(
-              tag: image.filepath,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: CachedNetworkImage(
-                  imageUrl: thumbnail.url,
-                  httpHeaders: thumbnail.headers,
-                  cacheKey: thumbnail.cacheKey,
-                  fit: BoxFit.cover,
-                  placeholder: (_, _) => blank,
-                  errorWidget: (_, _, _) => ColoredBox(
-                    color: scheme.surfaceContainerHighest,
-                    child: Icon(Icons.broken_image, color: scheme.outline),
-                  ),
-                ),
+      child: SelectablePhoto(
+        selecting: _isSelecting,
+        selected: selected,
+        child: Hero(
+          tag: image.filepath,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: CachedNetworkImage(
+              imageUrl: thumbnail.url,
+              httpHeaders: thumbnail.headers,
+              cacheKey: thumbnail.cacheKey,
+              fit: BoxFit.cover,
+              placeholder: (_, _) => blank,
+              errorWidget: (_, _, _) => ColoredBox(
+                color: scheme.surfaceContainerHighest,
+                child: Icon(Icons.broken_image, color: scheme.outline),
               ),
             ),
           ),
-          if (_isSelecting)
-            Align(
-              alignment: Alignment.topRight,
-              child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: selected ? scheme.surface : Colors.black26,
-                    shape: const CircleBorder(),
-                  ),
-                  child: Icon(
-                    selected ? Icons.check_circle : Icons.circle_outlined,
-                    color: selected ? scheme.primary : Colors.white,
-                    size: 24,
-                  ),
-                ),
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
@@ -17,6 +18,7 @@ import '../services/stored_settings.dart';
 import '../widgets/add_sheet.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/picture_maker_fields.dart';
+import '../widgets/selectable_photo.dart';
 import '../widgets/web_addresses.dart';
 import 'account_screen.dart';
 import 'photo_view.dart';
@@ -85,6 +87,12 @@ class ServerGalleryState extends State<ServerGallery> {
   bool _stale = true;
   List<ServerPhoto> _photos = const [];
   ServerPhotoPages? _pages;
+
+  /// The photos selected, to move or delete them together
+  final Set<int> _selected = {};
+
+  /// Whether the server is moving or deleting photos
+  bool _changing = false;
   bool _loading = true;
   bool _loadingMore = false;
   String? _error;
@@ -126,6 +134,7 @@ class ServerGalleryState extends State<ServerGallery> {
     _marked = const {};
     _schedule = null;
     _photos = const [];
+    _selected.clear();
     if (address != null) unawaited(_load());
   }
 
@@ -182,6 +191,8 @@ class ServerGalleryState extends State<ServerGallery> {
     // It ends this view's earlier pages too
     _loadingMore = false;
     _loading = _overview ? _covers.isEmpty : _photos.isEmpty;
+    // Something else is looked at
+    if (_photos.isEmpty) _selected.clear();
     _error = null;
     // A load that another ends early leaves this to it
     _stale |= again || _sources == null;
@@ -222,6 +233,8 @@ class ServerGalleryState extends State<ServerGallery> {
       setState(() {
         _pages = pages;
         _photos = photos ?? const [];
+        // Only what can be seen, and taken back
+        _selected.retainAll({for (final p in _photos) p.id});
         _loading = false;
       });
     } catch (e) {
@@ -270,6 +283,7 @@ class ServerGalleryState extends State<ServerGallery> {
         _album?.id != album?.id ||
         !setEquals(_shownAlbums, shown)) {
       _photos = const [];
+      _selected.clear();
       _loading = true;
     }
   });
@@ -323,8 +337,13 @@ class ServerGalleryState extends State<ServerGallery> {
   /// Whether the sources themselves are shown, to choose from
   bool get _overview => !widget.forFrame && _source == _none;
 
-  /// Leaves a source for the overview. False if none was open there.
+  /// Ends selecting, or leaves a source for the overview. False if none was
+  /// open there.
   bool back() {
+    if (_selected.isNotEmpty) {
+      setState(_selected.clear);
+      return true;
+    }
     if (widget.forFrame || _overview) return false;
     _look(_none);
     return true;
@@ -1159,9 +1178,9 @@ class ServerGalleryState extends State<ServerGallery> {
       case _PhotoAction.show:
         await (widget.forFrame ? _show(photo) : _showOnOne(photo));
       case _PhotoAction.move:
-        await _move(photo);
+        await _move({photo.id});
       case _PhotoAction.delete:
-        await _delete(photo);
+        await _delete({photo.id});
       case null:
     }
   }
@@ -1311,7 +1330,7 @@ class ServerGalleryState extends State<ServerGallery> {
 
   void _openServer() => Navigator.push(context, _serverRoute());
 
-  Future<void> _move(ServerPhoto photo) async {
+  Future<void> _move(Set<int> photos) async {
     final target = await showModalBottomSheet<({int? id})>(
       context: context,
       builder: (context) => SafeArea(
@@ -1335,16 +1354,23 @@ class ServerGalleryState extends State<ServerGallery> {
       ),
     );
     if (target == null || !mounted) return;
-    await _change((c) => c.movePhoto(photo.id, target.id), 'move the photo');
+    await _change(
+      (c) => c.movePhotos(photos, target.id),
+      'move the ${photos.length == 1 ? 'photo' : 'photos'}',
+    );
   }
 
-  Future<void> _delete(ServerPhoto photo) async {
+  Future<void> _delete(Set<int> photos) async {
+    final one = photos.length == 1;
     final sure = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete this photo?'),
-        content: const Text(
-          'It is deleted from your PhotoFrame server, for every frame.',
+        title: Text(
+          one ? 'Delete this photo?' : 'Delete ${photos.length} photos?',
+        ),
+        content: Text(
+          '${one ? 'It is' : 'They are'} deleted from your PhotoFrame server, '
+          'for every frame.',
         ),
         actions: [
           TextButton(
@@ -1359,20 +1385,85 @@ class ServerGalleryState extends State<ServerGallery> {
       ),
     );
     if (sure != true || !mounted) return;
-    await _change((c) => c.deletePhoto(photo.id), 'delete the photo');
+    await _change(
+      (c) => c.deletePhotos(photos),
+      'delete the ${one ? 'photo' : 'photos'}',
+    );
   }
 
   Future<void> _change(
     Future<void> Function(ServerClient) change,
     String what,
   ) async {
+    setState(() => _changing = true);
     try {
       await context.read<ServerProvider>().use(change);
+      if (mounted) setState(_selected.clear);
     } on ServerException catch (e) {
-      return _say('Could not $what: ${e.message}');
+      _say('Could not $what: ${e.message}');
+    } finally {
+      if (mounted) setState(() => _changing = false);
     }
+    // An older server may have changed some of them before it failed
     if (mounted) await _load();
   }
+
+  void _toggle(ServerPhoto photo) {
+    if (_changing) return;
+    setState(() {
+      if (!_selected.remove(photo.id)) _selected.add(photo.id);
+    });
+  }
+
+  /// What to do with the photos selected.
+  Widget _selectionBar() => Card(
+    elevation: 6,
+    margin: EdgeInsets.zero,
+    child: Padding(
+      padding: const EdgeInsets.all(4),
+      child: Row(
+        children: [
+          IconButton(
+            icon: const Icon(Icons.close),
+            tooltip: 'Stop selecting',
+            onPressed: _changing ? null : () => setState(_selected.clear),
+          ),
+          Expanded(child: Text('${_selected.length} selected')),
+          if (_changing)
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          IconButton(
+            icon: const Icon(Icons.select_all),
+            tooltip: 'Select all',
+            onPressed: _changing
+                ? null
+                : () => setState(
+                    () => _selected.addAll([
+                      for (final p in _photos)
+                        if (p.isGallery) p.id,
+                    ]),
+                  ),
+          ),
+          if (_sources!.albums.any((a) => a.isGallery))
+            IconButton(
+              icon: const Icon(Icons.drive_file_move_outline),
+              tooltip: 'Move selected',
+              onPressed: _changing ? null : () => _move({..._selected}),
+            ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline),
+            tooltip: 'Delete selected',
+            onPressed: _changing ? null : () => _delete({..._selected}),
+          ),
+        ],
+      ),
+    ),
+  );
 
   static String _tag(ServerPhoto photo) => 'server-photo:${photo.id}';
 
@@ -1415,47 +1506,56 @@ class ServerGalleryState extends State<ServerGallery> {
         ),
       );
     }
-    return Stack(
-      children: [
-        Column(
-          children: [
-            if (_sources case final sources?) ...[
-              if (widget.forFrame) ...[
-                if (_frame case final frame? when frame.schedules.length > 1)
-                  _scheduleChips(sources, frame),
-                if (!_elsewhere) _sourceBar(sources),
-              ] else
-                _sourceChips(sources),
-              if (_account case final account?) _accountBar(sources, account),
-              if (_source != _none && _browsable) _albumChips(sources),
-              if (_album case final album?
-                  when !widget.forFrame && album.isGallery)
-                _albumBar(album),
+    return PopScope(
+      // Elsewhere the home screen asks [back]
+      canPop: !widget.forFrame || _selected.isEmpty || !widget.active,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && widget.forFrame) setState(_selected.clear);
+      },
+      child: Stack(
+        children: [
+          Column(
+            children: [
+              if (_sources case final sources?) ...[
+                if (widget.forFrame) ...[
+                  if (_frame case final frame? when frame.schedules.length > 1)
+                    _scheduleChips(sources, frame),
+                  if (!_elsewhere) _sourceBar(sources),
+                ] else
+                  _sourceChips(sources),
+                if (_account case final account?) _accountBar(sources, account),
+                if (_source != _none && _browsable) _albumChips(sources),
+                if (_album case final album?
+                    when !widget.forFrame && album.isGallery)
+                  _albumBar(album),
+              ],
+              Expanded(child: _content(context)),
             ],
-            Expanded(child: _content(context)),
-          ],
-        ),
-        // Elsewhere photos come from the source itself
-        if ((_source == _none || _source == ServerSources.gallery) &&
-            !_elsewhere)
-          Positioned(
-            right: 16,
-            bottom: 16,
-            child: _busy != null
-                ? Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(_busy!),
-                    ),
-                  )
-                : FloatingActionButton.extended(
-                    heroTag: 'server-upload',
-                    onPressed: _upload,
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add photos'),
-                  ),
           ),
-      ],
+          if (_selected.isNotEmpty)
+            Positioned(left: 16, right: 16, bottom: 16, child: _selectionBar())
+          // Elsewhere photos come from the source itself
+          else if ((_source == _none || _source == ServerSources.gallery) &&
+              !_elsewhere)
+            Positioned(
+              right: 16,
+              bottom: 16,
+              child: _busy != null
+                  ? Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text(_busy!),
+                      ),
+                    )
+                  : FloatingActionButton.extended(
+                      heroTag: 'server-upload',
+                      onPressed: _upload,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add photos'),
+                    ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1606,7 +1706,7 @@ class ServerGalleryState extends State<ServerGallery> {
             child: IconButton(
               icon: const Icon(Icons.grid_view),
               tooltip: 'All sources',
-              onPressed: back,
+              onPressed: () => _look(_none),
             ),
           ),
         Expanded(
@@ -1801,12 +1901,25 @@ class ServerGalleryState extends State<ServerGallery> {
                   final photo = _photos[index];
                   return GestureDetector(
                     key: ValueKey(photo.id),
-                    onTap: () => _open(photo),
-                    child: Hero(
-                      tag: _tag(photo),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: _thumbnail(photo),
+                    onTap: () => _selected.isEmpty || !photo.isGallery
+                        ? _open(photo)
+                        : _toggle(photo),
+                    // The others belong to an account, not to the server
+                    onLongPress: !photo.isGallery || _selected.isNotEmpty
+                        ? null
+                        : () {
+                            HapticFeedback.selectionClick();
+                            _toggle(photo);
+                          },
+                    child: SelectablePhoto(
+                      selecting: _selected.isNotEmpty,
+                      selected: _selected.contains(photo.id),
+                      child: Hero(
+                        tag: _tag(photo),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: _thumbnail(photo),
+                        ),
                       ),
                     ),
                   );

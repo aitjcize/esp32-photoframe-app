@@ -209,12 +209,44 @@ class ServerClient {
         timeout: const Duration(minutes: 3),
       );
 
-  Future<void> deletePhoto(int photo) =>
-      _authed('DELETE', 'gallery/photos/$photo');
+  Future<void> deletePhotos(Set<int> photos) => _forEach(
+    photos,
+    (all) => _authed('POST', 'gallery/photos/delete', body: {'ids': all}),
+    (photo) => _authed('DELETE', 'gallery/photos/$photo'),
+  );
 
-  /// Files a photo of the gallery under [album], or under none.
-  Future<void> movePhoto(int photo, int? album) =>
-      _authed('PUT', 'gallery/photos/$photo/album', body: {'album_id': album});
+  /// Files photos of the gallery under [album], or under none.
+  Future<void> movePhotos(Set<int> photos, int? album) => _forEach(
+    photos,
+    (all) => _authed(
+      'PUT',
+      'gallery/photos/album',
+      body: {'ids': all, 'album_id': album},
+    ),
+    (photo) => _authed(
+      'PUT',
+      'gallery/photos/$photo/album',
+      body: {'album_id': album},
+    ),
+  );
+
+  /// Several [together], or [each] by itself on a server before v1.28.
+  static Future<void> _forEach(
+    Set<int> photos,
+    Future<void> Function(List<int>) together,
+    Future<void> Function(int) each,
+  ) async {
+    if (photos.length > 1) {
+      try {
+        return await together([...photos]);
+      } on ServerException catch (e) {
+        if (e.status != 404 && e.status != 405) rethrow;
+      }
+    }
+    for (final photo in photos) {
+      await each(photo);
+    }
+  }
 
   Future<ServerAlbum> createAlbum(String name) async => ServerAlbum.fromJson(
     await _authed('POST', 'gallery/albums', body: {'name': name})
