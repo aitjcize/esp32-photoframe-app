@@ -1239,6 +1239,16 @@ class DeviceProvider extends ChangeNotifier {
   /// Reads the config, the picture processing and the palette again
   Future<void> refreshSettings() => _refreshSettingsInBackground();
 
+  /// Reads what the frame says of itself again, after a change to it
+  Future<void> refreshSystemInfo() async {
+    final client = _apiClient, device = _device;
+    if (client == null || device == null) return;
+    final reply = await _readIdentity(client, device);
+    if (!_isCurrent(client)) return;
+    await _acceptIdentity(reply);
+    notifyListeners();
+  }
+
   Future<void> refreshBattery() async {
     if (_apiClient == null) return;
     try {

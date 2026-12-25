@@ -4,6 +4,7 @@ import '../models/config.dart';
 import '../models/device.dart';
 import '../providers/device_provider.dart';
 import '../services/cron.dart';
+import '../services/data_size.dart';
 import '../widgets/settings_group.dart';
 import 'settings/about_page.dart';
 import 'settings/ai_page.dart';
@@ -13,6 +14,7 @@ import 'settings/picture_page.dart';
 import 'settings/power_page.dart';
 import 'settings/rotation_page.dart';
 import 'settings/settings_page.dart';
+import 'settings/storage_page.dart';
 
 /// The open frame's settings: what there is and how it is set, a page each.
 class SettingsScreen extends StatelessWidget {
@@ -63,6 +65,13 @@ class SettingsScreen extends StatelessWidget {
                   'Firmware',
                   _firmware(info, config),
                   const FirmwarePage(),
+                ),
+              if (stored == null && info != null)
+                (
+                  Icons.sd_card_outlined,
+                  'Storage',
+                  _storage(info),
+                  const StoragePage(),
                 ),
               if (stored == null)
                 (
@@ -125,6 +134,10 @@ String _ai(DeviceConfig config) => switch ([
   [] => 'No API key',
   final names => names.join(' and '),
 };
+
+String _storage(SystemInfo info) => info.keepsPictures && info.storageTotal > 0
+    ? '${dataSize(info.storageTotal - info.storageUsed)} free'
+    : storageName(info);
 
 String _firmware(SystemInfo? info, DeviceConfig config) => [
   if (info != null && info.firmwareVersion.isNotEmpty) info.firmwareVersion,

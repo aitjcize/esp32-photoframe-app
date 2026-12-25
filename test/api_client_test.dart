@@ -49,6 +49,12 @@ final _endpoints = <_Endpoint>[
     '/api/time',
     body: {'timestamp': 1796957956},
   ),
+  _Endpoint(
+    'formatStorage',
+    (a) => a.formatStorage(),
+    'POST',
+    '/api/format-storage',
+  ),
   _Endpoint('scanWifi', (a) => a.scanWifi(), 'GET', '/api/wifi/scan'),
   _Endpoint(
     'setWifiMode to the hotspot',

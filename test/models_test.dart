@@ -90,6 +90,23 @@ void main() {
       expect([t.temperature, t.humidity], [0, 0]);
     });
 
+    test('where pictures are kept', () {
+      SystemInfo info(bool card, bool inserted, bool flash) =>
+          SystemInfo.fromJson({
+            'has_sdcard': card,
+            'sdcard_inserted': inserted,
+            'has_flash_storage': flash,
+          });
+      expect(info(true, true, false).storage, FrameStorage.sdCard);
+      expect(info(true, false, true).storage, FrameStorage.flash);
+      expect(info(true, false, false).storage, FrameStorage.missingCard);
+      expect(info(true, false, false).keepsPictures, isFalse);
+      expect(info(false, false, false).storage, FrameStorage.none);
+      expect(info(false, false, false).keepsPictures, isFalse);
+      // Older firmware
+      expect(SystemInfo.fromJson({}).keepsPictures, isTrue);
+    });
+
     test('numbers may come as doubles', () {
       final s = SystemInfo.fromJson({'width': 800.0, 'storage_used': 5.0});
       expect(s.displayWidth, 800);

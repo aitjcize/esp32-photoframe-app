@@ -61,6 +61,9 @@ class FakeFrame {
          'board_name': 'reTerminal E1002',
          'width': width,
          'height': height,
+         'has_sdcard': true,
+         'sdcard_inserted': true,
+         'has_flash_storage': false,
          'storage_total': 4096 * 1024,
          'storage_used': 1024 * 1024,
          'display_type': displayType,
@@ -528,6 +531,12 @@ class FakeFrame {
       case 'DELETE /api/settings/palette':
         paletteSettings = {};
         return _json({'success': true});
+      case 'POST /api/format-storage':
+        albums
+          ..clear()
+          ..['Default'] = [];
+        systemInfo['storage_used'] = 0;
+        return _json({'status': 'success'});
       case 'POST /api/factory-reset':
         factoryReset = true;
         return _json({'status': 'success'});

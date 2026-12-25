@@ -252,6 +252,9 @@ void appFlows({required bool onDevice}) {
     await startApp(tester);
     await addFrame(tester);
     await tapThen(tester, find.text('Settings'), find.text('About this frame'));
+    await letAnimate(tester);
+    await tester.ensureVisible(find.text('About this frame')); // the last row
+    await letAnimate(tester);
     await tapThen(
       tester,
       find.text('About this frame'),
@@ -271,6 +274,8 @@ void appFlows({required bool onDevice}) {
 
     await letAnimate(tester); // the name dialog closing
     await tapThen(tester, find.byType(BackButton), find.text('Rotation'));
+    await letAnimate(tester);
+    await tester.ensureVisible(find.text('Rotation'));
     await letAnimate(tester);
     final autoRotate = find.widgetWithText(SwitchListTile, 'Auto rotate');
     await tapThen(tester, find.text('Rotation'), autoRotate);

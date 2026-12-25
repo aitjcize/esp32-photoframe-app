@@ -501,17 +501,17 @@ class ApiClient {
             },
           );
     });
-    _checkOtaResponse(response);
+    _checkStatus(response);
   }
 
-  // The firmware can reject an OTA action with HTTP 200.
-  void _checkOtaResponse(http.Response response) {
+  // The firmware reports some failures with HTTP 200.
+  void _checkStatus(http.Response response) {
     _checkResponse(response);
     final data = jsonDecode(response.body) as Map<String, dynamic>;
     if (data['status'] == 'success') return;
     throw ApiException(
       response.statusCode,
-      data['message'] as String? ?? 'Unexpected OTA response',
+      data['message'] as String? ?? 'Unexpected answer from the frame',
     );
   }
 
@@ -565,6 +565,17 @@ class ApiClient {
       ),
     );
     _checkResponse(response);
+  }
+
+  // --- Storage ---
+
+  /// Erases every picture and album. A large card takes a while.
+  Future<void> formatStorage() async {
+    final response = await _awake(
+      () => _client.post(_uri('/api/format-storage')),
+      timeout: const Duration(minutes: 2),
+    );
+    _checkStatus(response);
   }
 
   // --- Factory Reset ---

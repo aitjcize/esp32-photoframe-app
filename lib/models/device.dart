@@ -121,6 +121,9 @@ class Device {
   int get hashCode => Object.hash(host, port, hotspotSsid);
 }
 
+/// Where a frame keeps its pictures
+enum FrameStorage { sdCard, flash, missingCard, none }
+
 class SystemInfo {
   final String deviceName;
   final String deviceId;
@@ -130,6 +133,9 @@ class SystemInfo {
   final int displayHeight;
   final int storageTotal;
   final int storageUsed;
+
+  /// Null on firmware that doesn't say
+  final FrameStorage? storage;
 
   /// Display color model: "gc16" (16-level grayscale), "gc4" (4-level
   /// grayscale), "bw" (plain black and white, 2 levels), "spectra6" (6-color),
@@ -155,6 +161,7 @@ class SystemInfo {
     required this.displayHeight,
     required this.storageTotal,
     required this.storageUsed,
+    this.storage,
     this.displayType = '',
     this.wakeRadio,
     this.tailscaleSupported = false,
@@ -163,6 +170,12 @@ class SystemInfo {
 
   double get storageUsedPercent =>
       storageTotal > 0 ? storageUsed / storageTotal : 0;
+
+  /// Whether it can keep pictures. Assumed of firmware that doesn't say.
+  bool get keepsPictures => switch (storage) {
+    FrameStorage.missingCard || FrameStorage.none => false,
+    _ => true,
+  };
 
   /// True for grayscale panels (GC16, 4-gray, black and white).
   bool get isGrayscale => grayLevels != null;
@@ -186,6 +199,13 @@ class SystemInfo {
       displayHeight: (json['height'] as num?)?.toInt() ?? 0,
       storageTotal: (json['storage_total'] as num?)?.toInt() ?? 0,
       storageUsed: (json['storage_used'] as num?)?.toInt() ?? 0,
+      storage: switch (json) {
+        {'sdcard_inserted': true} => FrameStorage.sdCard,
+        {'has_flash_storage': true} => FrameStorage.flash,
+        {'has_sdcard': true} => FrameStorage.missingCard,
+        {'has_sdcard': false} => FrameStorage.none,
+        _ => null,
+      },
       displayType: json['display_type'] as String? ?? '',
       wakeRadio: parseWakeRadio(json),
       tailscaleSupported: json['tailscale_supported'] == true,
