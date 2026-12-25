@@ -64,6 +64,9 @@ class DevicesScreenState extends State<DevicesScreen>
   Map<String, String> _radios = {};
   // The search for them under way, and what ends it
   Future<void>? _looking;
+
+  /// The radios of the last search, if it was long enough to miss none
+  ({DateTime at, Set<String> names})? _heard;
   Completer<void> _stopLooking = Completer();
   List<Device> _savedDevices = [];
   final _targets = <Device, WakeTarget>{};
@@ -263,15 +266,22 @@ class DevicesScreenState extends State<DevicesScreen>
 
   Future<void> _findRadios(bool asked, Completer<void> stop) async {
     final seen = <String, String>{};
+    var enough = false;
+    _heard = null;
     try {
-      await BluetoothWake.findFrames((name, id) {
-        seen[name] = id;
-        if (mounted && _radios[name] != id) {
-          setState(() => _radios = {..._radios, name: id});
-        }
-      }, cancelled: stop.future);
+      await BluetoothWake.findFrames(
+        (name, id) {
+          seen[name] = id;
+          if (mounted && _radios[name] != id) {
+            setState(() => _radios = {..._radios, name: id});
+          }
+        },
+        cancelled: stop.future,
+        onQuiet: () => enough = true,
+      );
       // Out of range, or being set up again
       if (!stop.isCompleted) _radios = seen;
+      if (enough) _heard = (at: DateTime.now(), names: {...seen.keys});
     } catch (e) {
       debugPrint('Bluetooth search: $e');
       if (!asked || !mounted) return;
@@ -281,6 +291,15 @@ class DevicesScreenState extends State<DevicesScreen>
         ),
       );
     }
+  }
+
+  /// Whether the radio [name] was silent in a search that is still telling.
+  bool _outOfRange(String name) {
+    final heard = _heard;
+    return name.isNotEmpty &&
+        heard != null &&
+        DateTime.now().difference(heard.at) < const Duration(minutes: 1) &&
+        !heard.names.any((n) => isRadioName(n, name));
   }
 
   // A tap is waiting for the search to end
@@ -465,6 +484,7 @@ class DevicesScreenState extends State<DevicesScreen>
           device: device,
           target: target,
           wakeByServer: serverWakeFor(server, device, target),
+          outOfRange: _outOfRange(target.name),
           onOpenAsleep: picture == null && _mayBeStored(device)
               ? () => asLeft = true
               : null,

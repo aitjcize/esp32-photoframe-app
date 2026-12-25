@@ -924,6 +924,42 @@ void main() {
       await search(tester);
     });
 
+    testWidgets('that this phone just missed is woken by the server at once', (
+      tester,
+    ) async {
+      saved([const Device(name: 'Hall', host: 'frame', id: 'aabbccd1a2b3')]);
+      await SavedDevices.cacheWakeRadio(hall, 'aabbccd1a2b3', (
+        mac: null,
+        name: 'Frame 1A2B3',
+        mode: WakeMode.pulse,
+      ));
+      ble.named = {};
+      final fake = FakeServer()
+        ..frames = [
+          {
+            'id': 4,
+            'name': 'Hall',
+            'host': 'frame',
+            'frame_id': 'aabbccd1a2b3',
+            'bt_wake_ready': true,
+          },
+        ];
+      fake.onWake = () => discovery.online = {'frame'};
+      final signedIn = server = ServerProvider(client: fake.client);
+      await signedIn.connect('nas.local', 'admin', 'pw');
+      await open(tester);
+      await search(tester);
+      expect(ble.calls.where((c) => c == 'scan'), hasLength(1));
+      await tester.tap(find.text('Hall'));
+      for (var i = 0; i < 4; i++) {
+        await tester.runAsync(() async {});
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+      expect(fake.calls, contains('POST /api/devices/4/wake'));
+      expect(ble.calls.where((c) => c == 'scan'), hasLength(1));
+      await search(tester);
+    });
+
     testWidgets('is not listed when it is saved by its hotspot', (
       tester,
     ) async {

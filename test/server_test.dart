@@ -275,6 +275,8 @@ void main() {
       String mac = _mac,
       WakeMode mode = WakeMode.pulse,
       ServerProvider? by,
+      String name = '',
+      bool outOfRange = false,
     }) async {
       final results = <bool?>[];
       final target = (
@@ -282,7 +284,7 @@ void main() {
         mac: mac,
         localId: '',
         mode: mode,
-        name: '',
+        name: name,
       );
       await tester.pumpWidget(
         MaterialApp(
@@ -297,6 +299,7 @@ void main() {
                     isReachable: () async => awake,
                     onWoken: (id) async => picked.add(id),
                     wakeByServer: serverWakeFor(by, _hall, target),
+                    outOfRange: outOfRange,
                   ),
                 ),
               ),
@@ -314,6 +317,14 @@ void main() {
 
     final wakes = contains('POST /api/devices/4/wake');
 
+    /// The end of a search needs real time too
+    Future<void> pass(WidgetTester tester, int seconds) async {
+      for (var i = 0; i < seconds * 4; i++) {
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.runAsync(() async {});
+      }
+    }
+
     testWidgets('uses the phone first, and leaves the server out', (
       tester,
     ) async {
@@ -330,6 +341,66 @@ void main() {
       expect(server.calls, wakes);
       // The phone's radio ID proved nothing
       expect(picked, isEmpty);
+    });
+
+    testWidgets('gives a radio four seconds to answer before asking', (
+      tester,
+    ) async {
+      final provider = await connected();
+      ble.far = {_mac};
+      final results = await open(tester, name: 'Frame 1A2B3', by: provider);
+      await tester.pump(const Duration(milliseconds: 1900));
+      expect(server.calls, isNot(wakes));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(server.calls, wakes);
+      expect(ble.calls, isNot(contains('scan')));
+      expect(results, [true]);
+    });
+
+    testWidgets('and to be found by its name', (tester) async {
+      final provider = await connected();
+      await open(tester, mac: '', name: 'Frame 1A2B3', by: provider);
+      expect(ble.calls, contains('scan'));
+      expect(server.calls, isNot(wakes));
+      await pass(tester, 4);
+      expect(server.calls, wakes);
+      expect(awake, isTrue);
+    });
+
+    testWidgets('asks at once when the radio was just listened for in vain', (
+      tester,
+    ) async {
+      final provider = await connected();
+      expect(
+        await open(tester, name: 'Frame 1A2B3', by: provider, outOfRange: true),
+        [true],
+      );
+      expect(server.calls, wakes);
+      expect(ble.calls, isEmpty);
+    });
+
+    testWidgets('has the phone try for longer when the server cannot', (
+      tester,
+    ) async {
+      final provider = await connected();
+      server.frames.single['bt_wake_ready'] = false;
+      final results = await open(
+        tester,
+        mac: '',
+        name: 'Frame 1A2B3',
+        by: provider,
+      );
+      await pass(tester, 5);
+      expect(ble.calls.where((c) => c == 'scan'), hasLength(2));
+      // Heard at last, long after a brief search has ended
+      await pass(tester, 6);
+      ble.updateScanResult(BleDevice(deviceId: 'late', name: 'Frame 1A2B3'));
+      await pass(tester, 4);
+      expect(picked, ['late']);
+      expect(results, [true]);
+      expect(server.calls, isNot(wakes));
     });
 
     testWidgets('asks the server with Bluetooth off or refused', (

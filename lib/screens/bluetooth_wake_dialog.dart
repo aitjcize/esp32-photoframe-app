@@ -26,6 +26,7 @@ class BluetoothWakeDialog extends StatefulWidget {
     required this.onWoken,
     this.connect,
     this.wakeByServer,
+    this.outOfRange = false,
     this.onOpenAsleep,
   });
 
@@ -35,6 +36,9 @@ class BluetoothWakeDialog extends StatefulWidget {
   /// Has the PhotoFrame server wake the frame, when this phone couldn't signal
   /// it. False if there is no server that can.
   final Future<bool> Function()? wakeByServer;
+
+  /// This phone has just listened for the radio in vain: the server goes first.
+  final bool outOfRange;
 
   /// Called when the owner would rather change the settings on the PhotoFrame
   /// server, before this pops false. Offered only if given.
@@ -74,6 +78,8 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
   bool _woken = false;
   // The server signalled it, not this phone
   bool _byServer = false;
+  // This phone tries only briefly while there is a server still to ask
+  late bool _quick = widget.wakeByServer != null;
   // The server can't wake it either: a radio must be picked
   bool _pickOnly = false;
   // Bluetooth is in use: leaving now could keep the wake signal on
@@ -208,6 +214,7 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
     final id = await BluetoothWake.find(
       widget.target.name,
       cancelled: _closed.future,
+      quick: _quick,
     );
     if (!_open) return false;
     if (id == null) throw const NotSignalledException(_notFound);
@@ -236,11 +243,18 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
 
   /// Signals the frame's radio from this phone.
   Future<void> _signal() async {
+    if (_quick && widget.outOfRange) {
+      throw const NotSignalledException(_notFound);
+    }
     if (_id.isNotEmpty) {
       try {
-        return await BluetoothWake.wake(_id, mode: widget.target.mode);
-      } on WrongRadioException {
-        if (!_named) rethrow;
+        return await BluetoothWake.wake(
+          _id,
+          mode: widget.target.mode,
+          quick: _quick,
+        );
+      } on WrongRadioException catch (e) {
+        if (!_named || (_quick && e is OutOfRangeException)) rethrow;
       }
     }
     if (!await _find()) return;
@@ -262,7 +276,19 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
         await _signal();
       } on NotSignalledException catch (e) {
         if (await _wokenAnyway(e)) return;
-        await _askServer(e);
+        final quick = _quick;
+        _quick = false;
+        try {
+          await _askServer(e);
+        } on NotSignalledException {
+          // It is up to this phone after all, which only tried briefly
+          if (!quick || !_open) rethrow;
+          setState(() {
+            _busy = _waking;
+            _radio = true;
+          });
+          await _signal();
+        }
       }
     });
     if (!_open || _error != null || (!known && !_byServer)) return;

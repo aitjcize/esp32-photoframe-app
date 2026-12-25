@@ -34,6 +34,9 @@ class FakeBle extends UniversalBlePlatform {
 
   /// IDs that no longer lead to a radio
   Set<String> gone = {};
+
+  /// IDs of radios this phone knows but that are out of range
+  Set<String> far = {};
   bool connected = false;
   var properties = [CharacteristicProperty.write];
 
@@ -60,6 +63,7 @@ class FakeBle extends UniversalBlePlatform {
   }) async {
     calls.add('scan');
     named.forEach((id, name) {
+      if (far.contains(id)) return;
       updateScanResult(
         BleDevice(
           deviceId: id,
@@ -84,6 +88,7 @@ class FakeBle extends UniversalBlePlatform {
   }) async {
     calls.add('connect $deviceId');
     if (gone.contains(deviceId)) throw Exception('not found');
+    if (far.contains(deviceId)) return Completer<void>().future;
     connected = true;
     updateConnection(deviceId, true);
   }

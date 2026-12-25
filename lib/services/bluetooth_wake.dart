@@ -24,6 +24,11 @@ class WrongRadioException extends NotSignalledException {
   const WrongRadioException(super.message);
 }
 
+/// It didn't answer in the time given, so it is most likely out of range.
+class OutOfRangeException extends WrongRadioException {
+  const OutOfRangeException(super.message);
+}
+
 /// Foreground only. Neither the frame's WiFi nor an automation server is needed.
 class BluetoothWake {
   static const _service = '0000f000-0000-1000-8000-00805f9b34fb';
@@ -55,8 +60,12 @@ class BluetoothWake {
     }
   }
 
-  /// The radio that stays on advertises every few seconds.
+  /// The radio that stays on advertises every 1.5 s, but phones miss some.
   static const _findTime = Duration(seconds: 15);
+
+  /// Without a word for this long a radio is most likely out of range: enough
+  /// when something else can wake the frame.
+  static const quickTime = Duration(seconds: 4);
 
   static Future<void> _scan(
     void Function(BleDevice) onFound,
@@ -85,18 +94,27 @@ class BluetoothWake {
   }
 
   /// Reports the built-in radios of frames that are set up, asleep or not, by
-  /// their name and this phone's ID, until [cancelled].
+  /// their name and this phone's ID, until [cancelled]. Calls [onQuiet] once it
+  /// has listened for [quickTime], when those not heard are out of range.
   static Future<void> findFrames(
     void Function(String name, String id) onFound, {
     required Future<void> cancelled,
-  }) => _scan((device) {
-    final name = device.rawName ?? '';
-    if (setupSsidOfRadio(name) == null ||
-        device.services.contains(BluetoothSetup.service)) {
-      return;
-    }
-    onFound(name, device.deviceId);
-  }, () => cancelled.timeout(_findTime, onTimeout: () {}));
+    void Function()? onQuiet,
+  }) => _scan(
+    (device) {
+      final name = device.rawName ?? '';
+      if (setupSsidOfRadio(name) == null ||
+          device.services.contains(BluetoothSetup.service)) {
+        return;
+      }
+      onFound(name, device.deviceId);
+    },
+    () async {
+      final timer = Timer(quickTime, () => onQuiet?.call());
+      await cancelled.timeout(_findTime, onTimeout: () {});
+      timer.cancel();
+    },
+  );
 
   static Future<List<BleDevice>> scan() async {
     final found = <String, BleDevice>{};
@@ -109,10 +127,12 @@ class BluetoothWake {
   }
 
   /// This phone's ID for the radio called [name] (see [isRadioName]), or null
-  /// if it isn't in range. Ends as soon as it is seen, or on [cancelled].
+  /// if it isn't in range. Ends as soon as it is seen, or on [cancelled]. A
+  /// [quick] search gives up after [quickTime].
   static Future<String?> find(
     String name, {
     required Future<void> cancelled,
+    bool quick = false,
   }) async {
     final seen = Completer<String?>();
     String? id;
@@ -130,18 +150,27 @@ class BluetoothWake {
       () async => id = await Future.any([
         seen.future,
         cancelled.then((_) => null),
-      ]).timeout(_findTime, onTimeout: () => null),
+      ]).timeout(quick ? quickTime : _findTime, onTimeout: () => null),
     );
     return id;
   }
 
-  static Future<void> wake(String id, {WakeMode mode = WakeMode.pulse}) async {
+  /// A [quick] one gives up connecting after [quickTime].
+  static Future<void> wake(
+    String id, {
+    WakeMode mode = WakeMode.pulse,
+    bool quick = false,
+  }) async {
     await _ready();
     var connected = false;
     try {
       try {
-        await UniversalBle.connect(id, timeout: _timeout);
+        await UniversalBle.connect(id, timeout: quick ? quickTime : _timeout);
         connected = true;
+      } on TimeoutException {
+        throw const OutOfRangeException(
+          'Could not reach the frame. Move closer and try again.',
+        );
       } catch (_) {
         throw const WrongRadioException(
           'Bluetooth failed. Check your permissions and move closer to the '

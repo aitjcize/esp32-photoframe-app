@@ -277,7 +277,7 @@ void main() {
         await create(tester, ' a fox ');
         expect(server.bodies.last, {
           'provider': 'google',
-          'model': 'gemini-nano-banana-2.1',
+          'model': 'gemini-nano-banana-3',
           'prompt': 'a fox',
           'orientation': 'portrait',
         });
