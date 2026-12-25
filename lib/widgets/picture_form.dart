@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_gallery_saver_plus/image_gallery_saver_plus.dart';
 
 import '../services/picture_services.dart';
+import 'picture_maker_fields.dart';
 
 /// Asks what a picture should show, has it made, and shows it.
 class PictureForm extends StatefulWidget {
@@ -134,38 +135,14 @@ class _PictureFormState extends State<PictureForm> {
         ),
         const SizedBox(height: 12),
       ],
-      if (widget.makers.length > 1) ...[
-        SegmentedButton<String>(
-          showSelectedIcon: false,
-          segments: [
-            for (final MapEntry(:key, :value) in pictureMakers.entries)
-              if (widget.makers.contains(key))
-                ButtonSegment(value: key, label: Text(value)),
-          ],
-          selected: {_maker},
-          onSelectionChanged: (v) => setState(() => _use(v.single)),
-        ),
-        const SizedBox(height: 12),
-      ],
-      DropdownButtonFormField<String>(
-        // Another list for each service
-        key: ValueKey(_maker),
-        initialValue: _model,
-        isExpanded: true,
-        decoration: const InputDecoration(
-          labelText: 'Model',
-          border: OutlineInputBorder(),
-        ),
-        items: [
-          for (final MapEntry(:key, :value) in pictureModels[_maker]!.entries)
-            DropdownMenuItem(
-              value: key,
-              child: Text(value, overflow: TextOverflow.ellipsis),
-            ),
-        ],
-        onChanged: (v) {
-          if (v != null) setState(() => _model = v);
-        },
+      PictureMakerFields(
+        makers: widget.makers,
+        maker: _maker,
+        model: _model,
+        onChanged: (maker, model) => setState(() {
+          _maker = maker;
+          _model = model;
+        }),
       ),
       const SizedBox(height: 12),
       FilledButton.icon(

@@ -201,7 +201,7 @@ void main() {
       expect(find.text('Use for frame'), findsNothing);
     });
 
-    testWidgets('and in one of its schedules only', (tester) async {
+    testWidgets('one schedule at a time', (tester) async {
       server.frameConfig = {
         'rotate_schedules': [
           schedule('00000001', '0 8 *'),
@@ -210,12 +210,20 @@ void main() {
         ],
       };
       await openServer(tester);
-      expect(find.text('Shown by some of its schedules'), findsOneWidget);
-      await tap(tester, find.text('Immich · Home'));
+      // Whichever is next, each says what it shows
+      expect(find.text('At 8:00 AM · Immich · Home'), findsOneWidget);
+      expect(find.text('At 9:00 PM · Web address'), findsOneWidget);
+      final where = tester.getTopLeft(find.text('On frame'));
+      await tester.ensureVisible(find.text('At 8:00 PM · Gallery'));
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('At 8:00 PM · Gallery'));
+      expect(tester.getTopLeft(find.text('On frame')), where);
+      expect(find.text('Shown by this schedule'), findsOneWidget);
+      expect(photo(11), findsOneWidget);
+      await tap(tester, find.widgetWithIcon(InkWell, Icons.expand_more));
       await tap(tester, find.text('Synology Photos · NAS'));
-      await tap(tester, find.text('Use for frame'));
-      expect(find.textContaining('9:00 PM'), findsNothing);
-      await tap(tester, find.text('Rotate at 8:00 PM, every day'));
+      expect(find.text('This schedule shows Gallery'), findsOneWidget);
+      await tap(tester, find.text('Use for schedule'));
       expect(server.calls.where((c) => c.startsWith('PUT')), [
         'PUT /api/devices/4/schedules/00000002',
       ]);
@@ -229,7 +237,15 @@ void main() {
           }),
         ),
       );
-      expect(find.text('Shown by some of its schedules'), findsOneWidget);
+      expect(find.text('At 8:00 PM · Synology Photos · NAS'), findsOneWidget);
+      expect(find.text('Shown by this schedule'), findsOneWidget);
+
+      // One that has its pictures elsewhere shows none of the server's
+      await tap(tester, find.text('At 9:00 PM · Web address'));
+      expect(find.textContaining('from another web address'), findsOneWidget);
+      expect(photo(11), findsNothing);
+      await tap(tester, find.text('At 8:00 AM · Immich · Home'));
+      expect(photo(12), findsOneWidget);
     });
 
     testWidgets('and says why it stays when the server refuses', (
@@ -251,6 +267,59 @@ void main() {
       expect(find.textContaining('nothing to browse'), findsOneWidget);
       await tap(tester, find.text('Use for frame'));
       expect(find.text('Shown by this frame'), findsOneWidget);
+    });
+
+    testWidgets('and AI Generation asks what to make', (tester) async {
+      server.makers = {'openai', 'google'};
+      final field = find.widgetWithText(
+        TextField,
+        'What should the pictures show?',
+      );
+      Object? set() =>
+          server.bodies[server.calls.lastIndexOf(
+            'PUT /api/devices/4/schedules/00000001',
+          )];
+      List<String> writes() => [
+        for (final c in server.calls)
+          if (c.startsWith('PUT')) c,
+      ];
+      await openServer(tester);
+      await tap(tester, find.widgetWithIcon(InkWell, Icons.expand_more));
+      await tap(tester, find.text('AI Generation'));
+      await tap(tester, find.text('Use for frame'));
+      // Without a description it isn't bound
+      await tap(tester, find.text('Save'));
+      expect(field, findsOneWidget);
+      await tap(tester, find.text('Cancel'));
+      expect(writes(), isEmpty);
+
+      await tap(tester, find.text('Use for frame'));
+      await tester.enterText(field, 'a fox');
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('Save'));
+      expect(writes(), ['PUT /api/devices/4/schedules/00000001']);
+      expect(set(), containsPair('ai_provider', 'openai'));
+      expect(set(), containsPair('ai_prompt', 'a fox'));
+
+      // Shown from then on, to be changed
+      expect(find.text('a fox'), findsOneWidget);
+      await tap(tester, find.text('Change'));
+      await tap(tester, find.text('Gemini'));
+      await tap(tester, find.text('Save'));
+      expect(set(), containsPair('ai_provider', 'google'));
+      expect(set(), containsPair('ai_model', 'gemini-nano-banana-3'));
+      expect(set(), containsPair('ai_prompt', 'a fox'));
+    });
+
+    testWidgets('and AI Generation says when the server has no key', (
+      tester,
+    ) async {
+      server.frames.single['schedule_bindings'] = [
+        {'schedule_id': '00000001', 'source': 'ai_generation'},
+      ];
+      await openServer(tester);
+      await tap(tester, find.text('Describe the pictures'));
+      expect(find.textContaining('needs an OpenAI or Google'), findsOneWidget);
     });
 
     group('has its albums marked', () {
@@ -316,13 +385,16 @@ void main() {
         expect(photo(21), findsOneWidget);
         expect(photo(22), findsNothing);
         expect(photo(24), findsNothing);
-        // The one with the latest photo first
-        expect(
-          tester.getTopLeft(chip('Pets')).dx,
-          lessThan(tester.getTopLeft(chip('Family')).dx),
-        );
+        // Those marked first, then the one with the latest photo
+        List<double> places(List<String> names) => [
+          for (final name in names) tester.getTopLeft(chip(name)).dx,
+        ];
+        void inOrder(List<String> names) =>
+            expect(places(names), [...places(names)]..sort());
+        inOrder(['All photos', 'Family', 'Pets']);
 
         await tap(tester, chip('Pets'));
+        inOrder(['All photos', 'Pets', 'Family']);
         // With the one of another account, kept for when it returns to that
         expect(sent(albums), [
           {
@@ -345,6 +417,30 @@ void main() {
         expect(find.text('Shown by this frame'), findsOneWidget);
       });
 
+      testWidgets('one marked at the end of a long row stays in sight', (
+        tester,
+      ) async {
+        server.albums = [
+          ...server.albums,
+          for (var i = 0; i < 12; i++)
+            {...server.albums.first, 'id': 30 + i, 'name': 'Album $i'},
+        ];
+        await openServer(tester);
+        await tester.scrollUntilVisible(
+          chip('Album 9'),
+          200,
+          scrollable: find
+              .byWidgetPredicate(
+                (w) =>
+                    w is Scrollable && w.axisDirection == AxisDirection.right,
+              )
+              .last,
+        );
+        await tap(tester, chip('Album 9'));
+        expect(chip('Album 9').hitTestable(), findsOneWidget);
+        expect(chip('All photos').hitTestable(), findsOneWidget);
+      });
+
       testWidgets('as they were if the server refuses', (tester) async {
         server.failing.add(albums);
         await openServer(tester);
@@ -355,7 +451,83 @@ void main() {
         expect(photo(21), findsOneWidget);
       });
 
-      testWidgets('of its usual source for all schedules without their own', (
+      testWidgets('as they were even if the server is gone by then', (
+        tester,
+      ) async {
+        await openServer(tester);
+        server.up = false;
+        await tap(tester, chip('Pets'));
+        expect(marked(tester, 'Pets'), isFalse);
+        expect(marked(tester, 'Family'), isTrue);
+        server.up = true;
+        await tap(tester, chip('Pets'));
+        expect((sent(albums).last as Map)['album_ids'], [6, 2, 4]);
+      });
+
+      testWidgets('and a failure is told after leaving, too', (tester) async {
+        server.failing.add(albums);
+        await openServer(tester);
+        await tester.tap(chip('Pets'));
+        await tap(tester, find.text('On frame'));
+        expect(find.text('Not changed: it broke'), findsOneWidget);
+      });
+
+      testWidgets('and one that failed is not taken for done after another', (
+        tester,
+      ) async {
+        server.scheduleAlbums = {};
+        server.frameConfig = {
+          'rotate_schedules': [
+            schedule('00000001', '0 8 *'),
+            schedule('00000002', '0 20 *'),
+          ],
+        };
+        server.frames.single['schedule_bindings'] = [
+          for (final id in ['00000001', '00000002'])
+            {'schedule_id': id, 'source': 'immich', 'image_connection_id': 3},
+        ];
+        await openServer(tester);
+        await tap(tester, find.text('At 8:00 AM · Immich · Home'));
+        server.failingOnce.add(albums);
+        final gate = Completer<void>();
+        server.albumsGate = gate.future;
+        await tap(tester, chip('Pets'));
+        await tap(tester, find.text('At 8:00 PM · Immich · Home'));
+        await tap(tester, chip('Family'));
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(server.scheduleAlbums.keys, ['00000002']);
+        expect(marked(tester, 'Family'), isTrue);
+        await tap(tester, find.text('At 8:00 AM · Immich · Home'));
+        expect(marked(tester, 'Pets'), isFalse);
+        expect(marked(tester, 'All photos'), isTrue);
+      });
+
+      testWidgets('of its usual source, if one schedule goes by that', (
+        tester,
+      ) async {
+        server
+          ..frames.single.addAll({
+            'source': 'immich',
+            'image_connection_id': 3,
+            'schedule_bindings': <Object?>[],
+          })
+          ..scheduleAlbums = {
+            '': [4],
+          };
+        await openServer(tester);
+        expect(marked(tester, 'Pets'), isTrue);
+        await tap(tester, chip('Family'));
+        expect(server.calls.where((c) => c.startsWith('PUT')), [
+          'PUT /api/devices/4/albums',
+        ]);
+        expect(sent('PUT /api/devices/4/albums').single, {
+          'source': 'immich',
+          'album_ids': [4, 2],
+        });
+      });
+
+      testWidgets('of one schedule, not of all that go by the usual ones', (
         tester,
       ) async {
         server
@@ -374,51 +546,21 @@ void main() {
             ],
           };
         await openServer(tester);
-        expect(marked(tester, 'Pets'), isTrue);
+        await tap(tester, find.textContaining('At 8:00 PM'));
         await tap(tester, chip('Family'));
+        const own = 'PUT /api/devices/4/schedules/00000002';
+        // It gets a source of its own for that, the same
         expect(server.calls.where((c) => c.startsWith('PUT')), [
-          'PUT /api/devices/4/albums',
+          own,
+          '$own/albums',
         ]);
-        expect(sent('PUT /api/devices/4/albums').single, {
-          'source': 'immich',
-          'album_ids': [4, 2],
-        });
-      });
-
-      testWidgets('of one schedule at a time where they differ', (
-        tester,
-      ) async {
-        server
-          ..frames.single['schedule_bindings'] = [
-            for (final id in ['00000001', '00000002'])
-              {'schedule_id': id, 'source': 'immich', 'image_connection_id': 3},
-          ]
-          ..scheduleAlbums = {
-            '00000001': [2],
-            '00000002': [4],
-          }
-          ..frameConfig = {
-            'rotate_schedules': [
-              schedule('00000001', '0 8 *'),
-              schedule('00000002', '0 20 *'),
-            ],
-          };
-        await openServer(tester);
-        expect(marked(tester, 'Family'), isTrue);
-        await tap(tester, find.textContaining('8:00 AM'));
-        await tap(tester, find.widgetWithText(ListTile, 'Pets'));
-        expect(marked(tester, 'Family'), isFalse);
+        expect(sent(own).single, containsPair('image_connection_id', 3));
+        expect((sent('$own/albums').single as Map)['album_ids'], [4, 2]);
+        await tap(tester, chip('Pets'));
+        expect(server.calls.where((c) => c == own), hasLength(1));
+        await tap(tester, find.textContaining('At 8:00 AM'));
         expect(marked(tester, 'Pets'), isTrue);
-        expect(photo(22), findsOneWidget);
-        await tap(tester, chip('Family'));
-        await tap(tester, chip('Pets'));
-        expect(server.calls.where((c) => c.startsWith('PUT')).toSet(), {
-          'PUT /api/devices/4/schedules/00000002/albums',
-        });
-        // Alike now, and changed together from here on
-        expect(find.textContaining('8:00 PM'), findsNothing);
-        await tap(tester, chip('Pets'));
-        expect((sent(albums).single as Map)['album_ids'], [2, 4]);
+        expect(marked(tester, 'Family'), isFalse);
       });
 
       testWidgets('and gets those marked with another source', (tester) async {
@@ -447,17 +589,54 @@ void main() {
       });
     });
 
-    testWidgets('and nothing is offered when it shows other pictures', (
+    testWidgets('and none is taken for it when it shows other pictures', (
       tester,
     ) async {
       server.frameConfig = {
         'rotate_schedules': [
-          schedule('00000001', '0 8 *', 'http://elsewhere/image'),
+          {...schedule('00000001', '0 8 *'), 'source': 'storage', 'url': ''},
         ],
       };
       await openServer(tester);
-      expect(find.textContaining('nothing from your server'), findsOneWidget);
-      expect(find.text('Use for frame'), findsNothing);
+      expect(find.textContaining("frame's own storage"), findsOneWidget);
+      expect(find.text('Gallery'), findsNothing);
+      expect(find.text('All photos'), findsNothing);
+      expect(find.text('Add photos'), findsNothing);
+      expect(photo(11), findsNothing);
+      await tap(tester, find.text('Browse your server'));
+      expect(find.textContaining("frame's own storage"), findsOneWidget);
+      expect(find.textContaining('Use for'), findsNothing);
+      expect(photo(11), findsOneWidget);
+    });
+
+    testWidgets('and one of its storage can be turned to the server', (
+      tester,
+    ) async {
+      final storage = {
+        ...schedule('00000001', '0 8 *'),
+        'source': 'storage',
+        'url': '',
+      };
+      frame.config['rotate_schedules'] = [storage];
+      server
+        ..frames.single['schedule_bindings'] = <Object?>[]
+        ..frameConfig = {
+          'rotate_schedules': [storage],
+        }
+        ..frameUrls = [url];
+      // The test font is wide
+      tester.platformDispatcher.textScaleFactorTestValue = 0.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await openServer(tester);
+      await tap(tester, find.text('Use my server instead'));
+      expect(find.text('Photos from'), findsOneWidget);
+      expect(server.calls.where((c) => c.startsWith('PUT')), isEmpty);
+      await tap(tester, find.text('Save'));
+      final sent = (frame.patches.last['rotate_schedules'] as List).single;
+      expect(sent, containsPair('source', 'url'));
+      expect(sent, containsPair('url', url));
+      expect(server.calls, contains('PUT /api/devices/4/schedules/00000001'));
+      expect(find.text('Shown by this frame'), findsOneWidget);
       expect(photo(11), findsOneWidget);
     });
 

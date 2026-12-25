@@ -179,6 +179,120 @@ void main() {
     ]);
   });
 
+  testWidgets('AI Generation asks what to make, and tells the server', (
+    tester,
+  ) async {
+    server
+      ..makers = {'google'}
+      ..frames.single['layout'] = 'photo_overlay';
+    await open(tester);
+    await tap(tester, find.text('Schedule 1'));
+    await pick(tester, 'Source', 'Server');
+    await pick(tester, 'Photos from', 'AI Generation');
+    await tap(tester, find.text('Save'));
+    expect(frame.patches, isEmpty, reason: 'nothing to make yet');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'What should the pictures show?'),
+      'a fox ',
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Save'));
+    expect(sent()[0], containsPair('url', _serverUrl));
+    expect(writes(), [
+      'POST /api/devices/4/refresh',
+      'PUT /api/devices/4/schedules/00000001',
+    ]);
+    expect(server.bodies.whereType<Map>().single, {
+      'source': 'ai_generation',
+      'image_connection_id': null,
+      'rotation_order': 'random',
+      'ai_provider': 'google',
+      'ai_model': 'gemini-nano-banana-3',
+      'ai_prompt': 'a fox',
+    });
+  });
+
+  testWidgets('AI Generation needs a server with a key', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Schedule 1'));
+    await pick(tester, 'Source', 'Server');
+    await pick(tester, 'Photos from', 'AI Generation');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'What should the pictures show?'),
+      'a fox',
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Save'));
+    // Neither gets half of it
+    expect(frame.patches, isEmpty);
+    expect(writes(), isEmpty);
+  });
+
+  testWidgets('each schedule has its own AI description', (tester) async {
+    server
+      ..makers = {'google'}
+      ..frames.single.addAll({
+        'ai_provider': 'google',
+        'ai_model': 'gemini-3-pro-image',
+        'ai_prompt': 'a boat',
+        'schedule_bindings': [
+          {
+            'schedule_id': '00000002',
+            'source': 'ai_generation',
+            'ai_provider': 'google',
+            'ai_model': 'gemini-3-pro-image',
+            'ai_prompt': 'a lighthouse',
+          },
+        ],
+      });
+    await open(tester);
+    await tap(tester, find.text('Schedule 2'));
+    expect(find.text('a lighthouse'), findsOneWidget);
+    await tap(tester, find.text('Schedule 2'));
+    await tap(tester, find.text('Schedule 1'));
+    await pick(tester, 'Source', 'Server');
+    await pick(tester, 'Photos from', 'AI Generation');
+    // As the frame was set before schedules had their own
+    expect(find.text('a boat'), findsOneWidget);
+    await tap(tester, find.text('Save'));
+    expect(writes().last, 'PUT /api/devices/4/schedules/00000001');
+    expect(
+      server.bodies.whereType<Map>().single,
+      containsPair('ai_prompt', 'a boat'),
+    );
+  });
+
+  testWidgets('an older server has one AI description per frame', (
+    tester,
+  ) async {
+    server
+      ..schedulePrompts = false
+      ..makers = {'google'}
+      ..frames.single.addAll({
+        'layout': 'photo_overlay',
+        'source': 'ai_generation',
+        'ai_provider': 'google',
+        'ai_model': 'gemini-3-pro-image',
+        'schedule_bindings': [
+          {'schedule_id': '00000002', 'source': 'ai_generation'},
+        ],
+      });
+    await open(tester);
+    await tap(tester, find.text('Schedule 2'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'What should the pictures show?'),
+      'a fox',
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Save'));
+    expect(writes().last, 'PUT /api/devices/4');
+    final device = server.bodies.whereType<Map>().last;
+    expect(device, containsPair('ai_prompt', 'a fox'));
+    // It replaces all of a frame's settings
+    expect(device, containsPair('layout', 'photo_overlay'));
+    expect(device, containsPair('host', 'frame'));
+  });
+
   testWidgets('a frame new to the server gets a token, and the address the '
       'server was given', (tester) async {
     (frame.config['rotate_schedules'] as List).removeLast();

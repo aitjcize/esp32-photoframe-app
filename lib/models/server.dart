@@ -1,3 +1,14 @@
+/// What pictures to make with AI: the service, its model and a description.
+typedef FramePrompt = ({String maker, String model, String text});
+
+const FramePrompt noPrompt = (maker: '', model: '', text: '');
+
+FramePrompt _promptIn(Map<String, dynamic> json) => (
+  maker: json['ai_provider'] as String? ?? '',
+  model: json['ai_model'] as String? ?? '',
+  text: json['ai_prompt'] as String? ?? '',
+);
+
 /// A frame as a PhotoFrame server lists it.
 class ServerFrame {
   const ServerFrame({
@@ -11,6 +22,7 @@ class ServerFrame {
     this.order = 'random',
     this.bindings = const [],
     this.pictureAt,
+    this.prompt = noPrompt,
   });
 
   /// The server's own number for it
@@ -39,6 +51,9 @@ class ServerFrame {
   /// servers do.
   final DateTime? pictureAt;
 
+  /// What the server makes with AI for a schedule without its own
+  final FramePrompt prompt;
+
   factory ServerFrame.fromJson(Map<String, dynamic> json) => ServerFrame(
     id: (json['id'] as num).toInt(),
     name: json['name'] as String? ?? '',
@@ -56,6 +71,7 @@ class ServerFrame {
         ServerBinding.fromJson(b as Map<String, dynamic>),
     ],
     pictureAt: _toTheSecond(json['picture_at']),
+    prompt: _promptIn(json),
   );
 }
 
@@ -75,6 +91,7 @@ class ServerBinding {
     required this.source,
     this.connection,
     this.order = 'random',
+    this.prompt,
   });
 
   final String schedule;
@@ -84,11 +101,16 @@ class ServerBinding {
   final int? connection;
   final String order;
 
+  /// What the server makes for it with AI. Null or without a text: as set for
+  /// the frame.
+  final FramePrompt? prompt;
+
   factory ServerBinding.fromJson(Map<String, dynamic> json) => ServerBinding(
     schedule: json['schedule_id'] as String? ?? '',
     source: json['source'] as String? ?? '',
     connection: (json['image_connection_id'] as num?)?.toInt(),
     order: json['rotation_order'] as String? ?? 'random',
+    prompt: _promptIn(json),
   );
 }
 

@@ -1,0 +1,162 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../providers/device_provider.dart';
+import '../providers/server_provider.dart';
+import '../services/api_client.dart';
+import '../services/cron.dart';
+import '../services/server_client.dart';
+import '../services/server_schedules.dart';
+import 'rotation_schedule_screen.dart';
+
+/// Without an answer the server may have it all the same
+String _notStored(Object error) =>
+    error is ServerException && error.status == null
+    ? 'Your server did not confirm the change: ${error.message}'
+    : 'Not saved: $error';
+
+/// Saves [updates] on the frame, or on the server if that has its settings.
+/// Offers again what a frame that stayed asleep didn't get
+Future<void> saveSettings(
+  BuildContext context,
+  DeviceProvider provider,
+  Map<String, dynamic> updates,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final device = provider.device;
+  Future<void> send() async {
+    // The offer outlives this screen: never for another frame
+    if (provider.device != device) return;
+    final stored = provider.stored != null;
+    final error = await provider.updateConfig(updates);
+    if (error == null || !messenger.mounted) return;
+    if (!stored && error is! FrameAsleepException) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(stored ? _notStored(error) : 'Not saved: $error'),
+        action: provider.device == device
+            ? SnackBarAction(label: 'Try again', onPressed: send)
+            : null,
+      ),
+    );
+  }
+
+  await send();
+}
+
+/// Edits the connected frame's schedules, with [toServer] turned to the
+/// server's photos, and saves them.
+Future<void> editSchedules(BuildContext context, {String? toServer}) async {
+  final provider = context.read<DeviceProvider>();
+  final server = context.read<ServerProvider?>();
+  final device = provider.device;
+  final address = server?.address;
+  final schedules = provider.config?.rotateSchedules;
+  if (schedules == null) return;
+  final stored = provider.stored;
+  final result = await Navigator.of(context).push<Object>(
+    MaterialPageRoute(
+      builder: (_) => RotationScheduleScreen(
+        schedules: schedules,
+        toServer: toServer,
+        // From its own hotspot the frame reaches no server
+        loadServer: address == null || device == null || device.isHotspot
+            ? null
+            : () => server!.use(
+                (client) => ServerSchedules.load(
+                  client,
+                  number: stored?.frameAt(address)?.id,
+                  frameId:
+                      stored?.frame.frameId ??
+                      provider.systemInfo?.deviceId ??
+                      '',
+                  host: stored?.frame.host ?? device.host,
+                  schedules: schedules,
+                ),
+              ),
+      ),
+    ),
+  );
+  if (!context.mounted) return;
+  if (result is List<Map<String, dynamic>>) {
+    await saveSettings(context, provider, {'rotate_schedules': result});
+  } else if (result is ServerScheduleEdit) {
+    await _saveServerSchedules(context, provider, server!, address!, result);
+  }
+}
+
+/// Saves schedules that show the server's photos: a token for them, then the
+/// frame, then the server.
+Future<void> _saveServerSchedules(
+  BuildContext context,
+  DeviceProvider provider,
+  ServerProvider server,
+  Uri address,
+  ServerScheduleEdit edit,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final device = provider.device;
+  // The offer outlives this screen, but is never for another frame
+  void offer(String text, Future<void> Function() again) {
+    if (!messenger.mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(text),
+        action: provider.device == device
+            ? SnackBarAction(label: 'Try again', onPressed: again)
+            : null,
+      ),
+    );
+  }
+
+  Future<void> store({required bool onServer}) async {
+    try {
+      await server.use(
+        at: address,
+        (client) => edit.server.store(client, edit.cards, hasThem: onServer),
+      );
+    } on ServerException catch (e) {
+      offer(
+        '${onServer ? 'The schedules are saved' : 'The frame has the schedules'}, '
+        'but your server does not know which photos they show: '
+        '${e.message}',
+        () => store(onServer: onServer),
+      );
+    }
+  }
+
+  Future<void> send() async {
+    if (provider.device != device) return;
+    try {
+      await server.use(
+        at: address,
+        (client) => edit.server.prepare(client, edit.cards),
+      );
+    } on ServerException catch (e) {
+      return offer('Not saved: ${e.message}', send);
+    }
+    if (provider.device != device) return;
+    // By now the frame may have been opened itself
+    final onServer = provider.stored != null;
+    final error = await provider.updateConfig({
+      'rotate_schedules': schedulesFromCards(edit.cards),
+    });
+    if (onServer) {
+      // Which may take the server a while: also once the page is closed
+      return error == null
+          ? store(onServer: true)
+          : offer(_notStored(error), send);
+    }
+    if (provider.device != device) return;
+    if (error is FrameAsleepException) {
+      return offer('Not saved: $error', send);
+    }
+    // It may have them all the same. Sending them again does no harm
+    if (error != null) {
+      return offer('The frame did not confirm the schedules: $error', send);
+    }
+    await store(onServer: false);
+  }
+
+  await send();
+}

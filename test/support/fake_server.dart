@@ -63,12 +63,21 @@ class FakeServer {
   Future<void>? pushGate;
 
   /// The services it has an API key for, and what it answers a picture with
+  /// Whether a schedule can have an AI picture of its own
+  bool schedulePrompts = true;
+
   Set<String> makers = {};
   http.Response Function()? onMake;
   Map<String, List<int>> scheduleAlbums = {};
 
+  /// Holds back changes to a frame's albums while set
+  Future<void>? albumsGate;
+
   /// Calls that fail, by their call
   final failing = <String>{};
+
+  /// The same, the first time only
+  final failingOnce = <String>{};
 
   /// Holds back the settings while set
   Future<void>? settingsGate;
@@ -117,7 +126,12 @@ class FakeServer {
       if (!refreshes) return json({'message': 'Not Found'}, 404);
       return json({'token': issue()});
     }
-    if (failing.contains(call)) return json({'error': 'it broke'}, 500);
+    if (request.method == 'PUT' && url.path.endsWith('/albums')) {
+      await albumsGate;
+    }
+    if (failing.contains(call) || failingOnce.remove(call)) {
+      return json({'error': 'it broke'}, 500);
+    }
     if (call == 'GET /api/devices') return json(frames);
     if (call == 'POST /api/ai/generate' && onMake != null) return onMake!();
     if (url.path.endsWith('/picture')) {
@@ -156,6 +170,7 @@ class FakeServer {
           if ((b as Map)['schedule_id'] != id) b,
         {'schedule_id': id, ...jsonDecode(request.body) as Map},
       ];
+      if (schedulePrompts) return json({'ai_prompt': ''});
     }
     if (url.path.endsWith('/albums') && url.path.contains('/devices/')) {
       // Of a schedule, or else the frame's usual ones
@@ -167,6 +182,12 @@ class FakeServer {
       return json({'album_ids': scheduleAlbums[of] ?? []});
     }
     if (url.path.contains('/schedules/')) return json({});
+    if (request.method == 'PUT' && url.pathSegments.length == 3) {
+      final frame = frames.firstWhere(
+        (f) => '${f['id']}' == url.pathSegments[2],
+      )..addAll(jsonDecode(request.body) as Map<String, dynamic>);
+      return json(frame);
+    }
     if (url.path.endsWith('/refresh')) return json(frames.first);
     if (call == 'POST /api/devices') {
       final body = jsonDecode(request.body) as Map;

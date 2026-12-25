@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/cron.dart';
 import '../services/server_schedules.dart';
+import '../widgets/picture_maker_fields.dart';
 
 /// Full-screen editor for the rotation schedule. Pops with the compiled
 /// `List<String>` of cron expressions, or with [schedules] given, the frame's
@@ -20,9 +21,13 @@ class RotationScheduleScreen extends StatefulWidget {
   /// Reads what the PhotoFrame server offers the frame's [schedules]; null
   /// when it doesn't have the frame. Not given without a server.
   final Future<ServerSchedules?> Function()? loadServer;
+
+  /// The ID of the schedule to turn to the server's photos, still to be saved
+  final String? toServer;
   const RotationScheduleScreen({
     super.key,
     this.loadServer,
+    this.toServer,
     this.initial = const [],
     this.schedules,
     this.sleep,
@@ -74,6 +79,11 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
                 'to it first, with the server button on the Frames page.'
           : null;
       _server?.adopt(_cards);
+      if (_cards.where((c) => c.id == widget.toServer).firstOrNull
+          case final card? when _server != null) {
+        if (card.pick == null) _server!.use(card, _cards);
+        _open.add(card);
+      }
     } catch (e) {
       _noServer = "Your PhotoFrame server's photos can't be chosen now: $e";
     }
@@ -163,7 +173,8 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
       _totalRules <= 7 &&
       _compiled.every(isValidCron) &&
       (!_withSettings ||
-          _cards.every((c) => c.source != 'url' || scheduleUrlValid(c.url)));
+          _cards.every((c) => c.source != 'url' || scheduleUrlValid(c.url)) &&
+              _cards.every((c) => _aiProblem(c) == null));
 
   // A new schedule starts from the last one's settings, so a token isn't
   // retyped
@@ -267,13 +278,25 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     );
   }
 
+  /// What keeps the server from making pictures for [card], if it should.
+  String? _aiProblem(ScheduleCard card) {
+    final pick = card.pick;
+    if (pick == null || !ServerSchedules.usesAi(pick)) return null;
+    if (pick.prompt.text.trim().isEmpty) {
+      return 'Say what the pictures should show';
+    }
+    return pick.prompt.maker.isEmpty
+        ? 'Your server needs an AI API key first'
+        : null;
+  }
+
   // What keeps a schedule from being saved, for its collapsed summary
   String? _problem(ScheduleCard card) {
     if (!compileCard(card).every(isValidCron)) return 'Invalid cron rule';
     if (card.source == 'url' && !scheduleUrlValid(card.url)) {
       return 'Needs an http:// or https:// image URL';
     }
-    return null;
+    return _aiProblem(card);
   }
 
   Widget _buildCard(int idx, ScheduleCard card) {
@@ -569,6 +592,14 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
         width: double.infinity,
         onChanged: (v) => setState(() => server.setSource(pick, v)),
       ),
+      if (ServerSchedules.usesAi(pick)) ...[
+        const SizedBox(height: 12),
+        FramePromptFields(
+          makers: server.makers,
+          prompt: pick.prompt,
+          onChanged: (prompt) => setState(() => pick.prompt = prompt),
+        ),
+      ],
       if (server.ordered(pick)) ...[
         if (albums.isNotEmpty) ...[
           const SizedBox(height: 8),

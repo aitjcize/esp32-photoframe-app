@@ -234,9 +234,14 @@ class ServerClient {
       (await frameConfig(frame)).urls;
 
   /// Where [frame] gets its pictures, as the server last heard from it: its
-  /// schedules, or the one URL of firmware without them.
+  /// schedules, or the one URL of firmware without them: empty if it shows its
+  /// storage, null if the server doesn't know.
   Future<
-    ({Set<String> urls, List<Map<String, dynamic>>? schedules, String imageUrl})
+    ({
+      Set<String> urls,
+      List<Map<String, dynamic>>? schedules,
+      String? imageUrl,
+    })
   >
   frameConfig(ServerFrame frame) async {
     final (:config, :urls) = await storedConfig(frame);
@@ -246,9 +251,11 @@ class ServerClient {
       schedules: schedules is List
           ? [...schedules.whereType<Map<String, dynamic>>()]
           : null,
-      imageUrl: config['rotation_mode'] == 'url'
-          ? '${config['image_url'] ?? ''}'
-          : '',
+      imageUrl: switch (config['rotation_mode']) {
+        null => null,
+        'url' => '${config['image_url'] ?? ''}',
+        _ => '',
+      },
     );
   }
 
@@ -291,6 +298,24 @@ class ServerClient {
       for (final maker in ['openai', 'google'])
         if (json['has_${maker}_api_key'] == true) maker,
     };
+  }
+
+  /// Sets what the server makes with AI for the schedules of [frame] without
+  /// their own.
+  Future<void> setPrompt(ServerFrame frame, FramePrompt prompt) async {
+    // The server replaces all of a frame's settings, so send the latest back
+    final all = await _authed('GET', 'devices') as List? ?? const [];
+    final now = all.cast<Map<String, dynamic>>().firstWhere(
+      (f) => f['id'] == frame.id,
+      orElse: () => throw const ServerException(
+        'this frame is no longer on your PhotoFrame server.',
+      ),
+    );
+    await _authed(
+      'PUT',
+      'devices/${frame.id}',
+      body: {...now, ..._promptJson(prompt)},
+    );
   }
 
   /// A new picture of what [prompt] says.
@@ -375,16 +400,29 @@ class ServerClient {
     body: {'source': source, 'album_ids': albums},
   );
 
-  Future<void> bindSchedule(ServerFrame frame, ServerBinding binding) =>
-      _authed(
-        'PUT',
-        'devices/${frame.id}/schedules/${binding.schedule}',
-        body: {
-          'source': binding.source,
-          'image_connection_id': binding.connection,
-          'rotation_order': binding.order,
-        },
-      );
+  Future<void> bindSchedule(ServerFrame frame, ServerBinding binding) async {
+    final prompt = binding.prompt;
+    final kept = await _authed(
+      'PUT',
+      'devices/${frame.id}/schedules/${binding.schedule}',
+      body: {
+        'source': binding.source,
+        'image_connection_id': binding.connection,
+        'rotation_order': binding.order,
+        if (prompt != null) ..._promptJson(prompt),
+      },
+    );
+    // An older server has one for all of a frame's schedules
+    if (prompt != null && !(kept is Map && kept.containsKey('ai_prompt'))) {
+      await setPrompt(frame, prompt);
+    }
+  }
+
+  static Map<String, Object?> _promptJson(FramePrompt prompt) => {
+    'ai_provider': prompt.maker,
+    'ai_model': prompt.model,
+    'ai_prompt': prompt.text.trim(),
+  };
 
   Future<void> setScheduleAlbums(
     ServerFrame frame,

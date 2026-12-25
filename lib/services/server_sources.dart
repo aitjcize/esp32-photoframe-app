@@ -7,7 +7,7 @@ import 'server_client.dart';
 const _builtIn = {
   'gallery': 'Gallery',
   'url_proxy': 'URL Proxy',
-  'ai_generation': 'AI Generation',
+  ServerSources.ai: 'AI Generation',
   'fractal': 'Fractal',
   'dla': 'DLA',
 };
@@ -29,6 +29,9 @@ class ServerSources {
 
   final List<ServerConnection> connections;
   final List<ServerAlbum> albums;
+
+  /// The key of the pictures the server makes with AI
+  static const ai = 'ai_generation';
 
   /// The server's own photos
   static const gallery = 'gallery';
@@ -120,25 +123,46 @@ bool isServerImageUrl(String url, String imageUrl, Set<String> urls) {
   return u == imageUrl || (rest != null && !rest.contains(RegExp(r'[/?#]')));
 }
 
-/// One of a frame's schedules that shows the server's photos.
-typedef ServedSchedule = ({
-  String id,
-  String when,
-  String key,
-  String order,
+/// Where a schedule gets its pictures.
+enum PicturesFrom { server, storage, url }
+
+/// One of a frame's schedules.
+class FrameSchedule {
+  const FrameSchedule({
+    required this.id,
+    this.when = '',
+    this.cron = const [],
+    this.from = PicturesFrom.server,
+    this.key = '',
+    this.order = 'random',
+    this.own = false,
+    this.albums = const {},
+    this.prompt = noPrompt,
+  });
+
+  /// Empty for firmware without schedules: the frame itself
+  final String id;
+  final String when;
+  final List<String> cron;
+  final PicturesFrom from;
+
+  /// The source on the server, and the order of its photos
+  final String key;
+  final String order;
 
   /// Whether the source and albums are its own, not the frame's usual ones
-  bool own,
+  final bool own;
 
   /// Those picked of the source, of any account. None: all of its photos.
-  Set<int> albums,
-});
+  final Set<int> albums;
 
-/// What has a pick of albums to itself: one schedule, or all those that go by
-/// the frame's usual one.
-typedef AlbumPick = ({List<ServedSchedule> schedules, Set<int> albums});
+  /// What the server makes for it with AI
+  final FramePrompt prompt;
 
-/// What a frame shows from the server.
+  bool get served => from == PicturesFrom.server;
+}
+
+/// What a frame shows, from the server or not.
 class FrameSources {
   const FrameSources({
     required this.frame,
@@ -148,80 +172,130 @@ class FrameSources {
 
   final ServerFrame frame;
 
-  /// Empty if it fetches nothing from the server, as far as that knows
-  final List<ServedSchedule> schedules;
+  /// Empty if the server doesn't know
+  final List<FrameSchedule> schedules;
 
   /// Whether the server has yet to read these schedules from the frame
   final bool news;
 
-  /// The keys of the sources it shows, each once
-  Set<String> get keys => {for (final s in schedules) s.key};
+  FrameSchedule? of(String? id) =>
+      schedules.where((s) => s.id == id).firstOrNull;
 
-  /// Whether each schedule can be given a source. Older firmware has none of
-  /// its own to tell apart.
-  bool get canChange =>
-      schedules.isNotEmpty && schedules.every((s) => s.id.isNotEmpty);
-
-  /// The picks of albums among the schedules that show [key].
-  List<AlbumPick> picksOf(ServerSources sources, String key) {
-    final shown = schedules.where((s) => s.key == key);
-    final usual = [...shown.where((s) => !s.own)];
-    AlbumPick pick(List<ServedSchedule> of) =>
-        (schedules: of, albums: sources.pickedOf(key, of.first.albums));
-    return [
-      if (usual.isNotEmpty) pick(usual),
-      for (final s in shown.where((s) => s.own)) pick([s]),
-    ];
+  /// The schedule that changes the picture next.
+  FrameSchedule? next(DateTime now) {
+    FrameSchedule? first;
+    DateTime? soonest;
+    for (final s in schedules) {
+      final run = nextRuns(s.cron, from: now, count: 1).firstOrNull;
+      if (first != null &&
+          (run == null || (soonest != null && !run.isBefore(soonest)))) {
+        continue;
+      }
+      first = s;
+      soonest = run;
+    }
+    return first;
   }
 
-  /// This with [albums] of [key] for [picks].
-  FrameSources withAlbums(
+  /// Whether changing the frame's usual albums changes those of [schedule]
+  /// alone.
+  bool _hasUsual(FrameSchedule schedule) =>
+      !schedule.own && schedules.where((s) => s.served && !s.own).length == 1;
+
+  /// This with [albums] of its source for the schedule [id].
+  FrameSources withAlbums(ServerSources sources, String id, Set<int> albums) =>
+      FrameSources(
+        frame: frame,
+        news: news,
+        schedules: [
+          for (final s in schedules)
+            s.id != id
+                ? s
+                : FrameSchedule(
+                    id: s.id,
+                    when: s.when,
+                    cron: s.cron,
+                    key: s.key,
+                    order: s.order,
+                    own: !_hasUsual(s),
+                    albums: _with(sources, s.key, s.albums, albums),
+                    prompt: s.prompt,
+                  ),
+        ],
+      );
+
+  /// [last] with [albums] of [key]: those of another account stay.
+  static Set<int> _with(
     ServerSources sources,
     String key,
-    List<AlbumPick> picks,
+    Set<int> last,
     Set<int> albums,
-  ) {
-    final changed = {for (final p in picks) ...p.schedules};
-    return FrameSources(
-      frame: frame,
-      news: news,
-      schedules: [
-        for (final s in schedules)
-          changed.contains(s)
-              ? (
-                  id: s.id,
-                  when: s.when,
-                  key: s.key,
-                  order: s.order,
-                  own: s.own,
-                  albums: s.albums
-                      .difference(sources.pickedOf(key, s.albums))
-                      .union(albums),
-                )
-              : s,
-      ],
-    );
+  ) => {...last.difference(sources.pickedOf(key, last)), ...albums};
+
+  Future<void> _bind(
+    ServerClient client,
+    ServerSources sources,
+    FrameSchedule schedule,
+    String key, {
+    FramePrompt? prompt,
+  }) => client.bindSchedule(
+    frame,
+    ServerBinding(
+      schedule: schedule.id,
+      source: sources.sourceOf(key),
+      connection: sources.connectionOf(key),
+      order: schedule.order,
+      prompt: prompt,
+    ),
+  );
+
+  /// Has the schedule [id] show [albums] of its source.
+  Future<void> setAlbums(
+    ServerClient client,
+    ServerSources sources,
+    String id,
+    Set<int> albums,
+  ) async {
+    final s = of(id)!, source = sources.sourceOf(s.key);
+    final all = [..._with(sources, s.key, s.albums, albums)];
+    // The server drops what is set for a schedule it doesn't know
+    if (news) await client.readFrame(frame);
+    if (_hasUsual(s)) return client.setFrameAlbums(frame, source, all);
+    // The others go on with the usual ones
+    if (!s.own) await _bind(client, sources, s, s.key);
+    await client.setScheduleAlbums(frame, id, source, all);
   }
 
-  /// Tells the server the albums of [key], which [withAlbums] has set for the
-  /// [schedules] with these [ids].
-  Future<void> saveAlbums(
+  /// Has the server make [prompt] for the schedule [id], which shows that.
+  Future<void> setPrompt(
+    ServerClient client,
+    ServerSources sources,
+    String id,
+    FramePrompt prompt,
+  ) async {
+    if (id.isEmpty) return client.setPrompt(frame, prompt);
+    if (news) await client.readFrame(frame);
+    await _bind(client, sources, of(id)!, ServerSources.ai, prompt: prompt);
+  }
+
+  /// Has the schedule [id] show the photos of [key] from now on, of [albums]
+  /// if given, else of those it showed of them last, or what [prompt] says.
+  Future<void> use(
     ServerClient client,
     ServerSources sources,
     String key,
-    Set<String> ids,
-  ) async {
-    final source = sources.sourceOf(key);
+    String id, {
+    Set<int>? albums,
+    FramePrompt? prompt,
+  }) async {
     if (news) await client.readFrame(frame);
-    var usual = false;
-    for (final s in schedules.where((s) => ids.contains(s.id))) {
-      if (s.own) {
-        await client.setScheduleAlbums(frame, s.id, source, [...s.albums]);
-      } else if (!usual) {
-        usual = true;
-        await client.setFrameAlbums(frame, source, [...s.albums]);
-      }
-    }
+    await _bind(client, sources, of(id)!, key, prompt: prompt);
+    if (albums == null || !sources.hasPhotos(key)) return;
+    final source = sources.sourceOf(key);
+    final last = {...await client.scheduleAlbums(frame, id, source)};
+    await client.setScheduleAlbums(frame, id, source, [
+      ..._with(sources, key, last, albums),
+    ]);
   }
 
   /// Null if the server doesn't have the frame. [own] are the schedules on the
@@ -245,7 +319,6 @@ class FrameSources {
     final address = client.imageUrl(), told = client.frameConfig(frame);
     await Future.wait<Object?>([address, told]);
     final imageUrl = await address, config = await told;
-    final usual = sources.keyOf(frame.source, frame.connection);
     Future<Set<int>>? usualAlbums;
     Future<Set<int>> albums(ServerBinding? own) async {
       final source = own?.source ?? frame.source;
@@ -258,88 +331,60 @@ class FrameSources {
           .then((ids) => ids.toSet());
     }
 
-    bool served(Object? url) =>
-        url is String && isServerImageUrl(url, imageUrl, config.urls);
-    if (own ?? config.schedules case final schedules?) {
-      Set<(Object?, Object?)> known(List<Map<String, dynamic>>? of) => {
-        for (final s in of ?? const []) (s['id'], s['url']),
-      };
-      final cards = {
-        for (final card in cardsFromSchedules(schedules)) card.id: card,
-      };
-      return FrameSources(
-        frame: frame,
-        news: !setEquals(known(schedules), known(config.schedules)),
-        schedules: [
-          for (final s in schedules)
-            if (s['source'] == 'url' && served(s['url']))
-              if (frame.bindings.where((b) => b.schedule == s['id']).firstOrNull
-                  case final own?)
-                (
-                  id: own.schedule,
-                  when: describeCard(cards[own.schedule]!),
-                  key: sources.keyOf(own.source, own.connection),
-                  order: own.order,
-                  own: true,
-                  albums: await albums(own),
-                )
-              else
-                (
-                  id: '${s['id'] ?? ''}',
-                  when: describeCard(cards['${s['id'] ?? ''}']!),
-                  key: usual,
-                  order: frame.order,
-                  own: false,
-                  albums: await albums(null),
-                ),
-        ],
+    Future<FrameSchedule> schedule(
+      Object? url, {
+      String id = '',
+      String when = '',
+      List<String> cron = const [],
+    }) async {
+      if (url is! String || !isServerImageUrl(url, imageUrl, config.urls)) {
+        return FrameSchedule(
+          id: id,
+          when: when,
+          cron: cron,
+          from: url == null ? PicturesFrom.storage : PicturesFrom.url,
+        );
+      }
+      final own = frame.bindings.where((b) => b.schedule == id).firstOrNull;
+      final prompt = own?.prompt;
+      return FrameSchedule(
+        id: id,
+        when: when,
+        cron: cron,
+        key: own == null
+            ? sources.keyOf(frame.source, frame.connection)
+            : sources.keyOf(own.source, own.connection),
+        order: own?.order ?? frame.order,
+        own: own != null,
+        albums: await albums(own),
+        prompt: prompt == null || prompt.text.isEmpty ? frame.prompt : prompt,
       );
     }
+
+    final schedules = own ?? config.schedules, url = config.imageUrl;
+    Set<(Object?, Object?)> known(List<Map<String, dynamic>>? of) => {
+      for (final s in of ?? const []) (s['id'], s['url']),
+    };
     return FrameSources(
       frame: frame,
+      news:
+          schedules != null &&
+          !setEquals(known(schedules), known(config.schedules)),
       schedules: [
-        if (served(config.imageUrl))
-          (
-            id: '',
-            when: '',
-            key: usual,
-            order: frame.order,
-            own: false,
-            albums: await albums(null),
-          ),
+        // An empty list would become a new schedule to edit
+        if (schedules != null && schedules.isEmpty)
+          ...const <FrameSchedule>[]
+        else if (schedules != null)
+          for (final card in cardsFromSchedules(schedules))
+            await schedule(
+              card.source == 'url' ? card.url : null,
+              id: card.id,
+              when: shortCard(card),
+              cron: compileCard(card),
+            )
+        else if (url != null)
+          await schedule(url.isEmpty ? null : url),
       ],
     );
-  }
-
-  /// Has the schedules with [ids] show the photos of [key] from now on, of
-  /// [albums] if given, else of those it showed of them last.
-  Future<void> use(
-    ServerClient client,
-    ServerSources sources,
-    String key,
-    Set<String> ids, {
-    Set<int>? albums,
-  }) async {
-    // It drops what is set for a schedule it doesn't know
-    if (news) await client.readFrame(frame);
-    for (final s in schedules.where((s) => ids.contains(s.id))) {
-      if (s.key == key) continue;
-      await client.bindSchedule(
-        frame,
-        ServerBinding(
-          schedule: s.id,
-          source: sources.sourceOf(key),
-          connection: sources.connectionOf(key),
-          order: s.order,
-        ),
-      );
-      if (albums == null || !sources.hasPhotos(key)) continue;
-      final source = sources.sourceOf(key);
-      final last = {...await client.scheduleAlbums(frame, s.id, source)};
-      await client.setScheduleAlbums(frame, s.id, source, [
-        ...last.difference(sources.pickedOf(key, last)),
-        ...albums,
-      ]);
-    }
   }
 }

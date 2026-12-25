@@ -7,6 +7,8 @@
 
 import 'dart:math';
 
+import '../models/server.dart';
+
 class CronRule {
   final Set<int> minute;
   final Set<int> hour;
@@ -197,8 +199,12 @@ class ScheduleCard {
 
 /// The photos of the PhotoFrame server that a schedule shows.
 class ServerPick {
-  ServerPick(this.source, {this.order = 'random', List<int>? albums})
-    : albums = albums ?? [];
+  ServerPick(
+    this.source, {
+    this.order = 'random',
+    List<int>? albums,
+    this.prompt = noPrompt,
+  }) : albums = albums ?? [];
 
   /// A source of the server's own ('gallery'), one account ('conn:3'), every
   /// account of a kind ('any:immich'), or '' for the frame's usual one.
@@ -206,12 +212,17 @@ class ServerPick {
   String order; // random | oldest_first | newest_first
   List<int> albums; // empty: every photo of the source
 
-  ServerPick copy() => ServerPick(source, order: order, albums: [...albums]);
+  /// What the server makes for it with AI
+  FramePrompt prompt;
+
+  ServerPick copy() =>
+      ServerPick(source, order: order, albums: [...albums], prompt: prompt);
 
   bool sameAs(ServerPick? o) =>
       o != null &&
       source == o.source &&
       order == o.order &&
+      prompt == o.prompt &&
       albums.length == o.albums.length &&
       albums.toSet().containsAll(o.albums);
 }
@@ -583,6 +594,14 @@ String describeCard(ScheduleCard c) {
   }
   final times = c.times.map(_timeLabel).join(', ');
   return 'Rotate at $times, $days';
+}
+
+/// As [describeCard], for a chip: 'At 8:00 AM', 'Every 2 hours, weekdays'.
+String shortCard(ScheduleCard c) {
+  final text = describeCard(
+    c,
+  ).replaceFirst('Rotate ', '').replaceFirst(RegExp(r', every day$'), '');
+  return text[0].toUpperCase() + text.substring(1);
 }
 
 /// Short one-line summary of a whole schedule (for list tiles).

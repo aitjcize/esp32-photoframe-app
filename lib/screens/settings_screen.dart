@@ -11,13 +11,10 @@ import '../models/config.dart';
 import '../models/device.dart';
 import '../models/wifi_network.dart';
 import '../providers/device_provider.dart';
-import '../providers/server_provider.dart';
 import '../services/api_client.dart';
 import '../services/cron.dart';
 import '../services/hostname.dart';
 import '../services/saved_devices.dart';
-import '../services/server_client.dart';
-import '../services/server_schedules.dart';
 import '../services/stored_settings.dart';
 import '../services/timezone_label.dart';
 import '../widgets/settings_group.dart';
@@ -25,6 +22,7 @@ import 'bluetooth_wake_dialog.dart';
 import 'frame_screen.dart';
 import 'hotspot_join_dialog.dart';
 import 'rotation_schedule_screen.dart';
+import 'schedule_editing.dart';
 import 'tailscale_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -330,7 +328,7 @@ class SettingsScreen extends StatelessWidget {
                       ),
                       value: config.autoRotate,
                       onChanged: (v) =>
-                          _save(context, provider, {'auto_rotate': v}),
+                          saveSettings(context, provider, {'auto_rotate': v}),
                     ),
                     if (config.rotateSchedules != null)
                       // Every source setting is a schedule's (#180)
@@ -342,7 +340,7 @@ class SettingsScreen extends StatelessWidget {
                           ).map(describeSchedule).join('\n'),
                         ),
                         trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _editSchedules(context, provider, config),
+                        onTap: () => editSchedules(context),
                       )
                     else ...[
                       ListTile(
@@ -404,7 +402,7 @@ class SettingsScreen extends StatelessWidget {
                         SwitchListTile(
                           title: const Text('Save downloaded images'),
                           value: config.saveDownloadedImages,
-                          onChanged: (v) => _save(context, provider, {
+                          onChanged: (v) => saveSettings(context, provider, {
                             'save_downloaded_images': v,
                           }),
                         ),
@@ -453,7 +451,7 @@ class SettingsScreen extends StatelessWidget {
                               )
                             : const Text('Disabled'),
                         value: config.sleepScheduleEnabled,
-                        onChanged: (v) => _save(context, provider, {
+                        onChanged: (v) => saveSettings(context, provider, {
                           'sleep_schedule_enabled': v,
                         }),
                       ),
@@ -497,8 +495,9 @@ class SettingsScreen extends StatelessWidget {
                         'Sleep between rotations to save battery',
                       ),
                       value: config.deepSleepEnabled,
-                      onChanged: (v) =>
-                          _save(context, provider, {'deep_sleep_enabled': v}),
+                      onChanged: (v) => saveSettings(context, provider, {
+                        'deep_sleep_enabled': v,
+                      }),
                     ),
 
                     if (config.bluetoothWake case final wake?
@@ -584,8 +583,9 @@ class SettingsScreen extends StatelessWidget {
                             'Checks daily and installs eligible firmware updates automatically.',
                           ),
                           value: config.autoUpdate!,
-                          onChanged: (v) =>
-                              _save(context, provider, {'auto_update': v}),
+                          onChanged: (v) => saveSettings(context, provider, {
+                            'auto_update': v,
+                          }),
                         ),
                     ],
                   ),
@@ -720,163 +720,13 @@ class SettingsScreen extends StatelessWidget {
         'rotate_interval': legacyInterval,
     };
     if (!context.mounted) return;
-    _save(context, provider, updates);
-  }
-
-  Future<void> _editSchedules(
-    BuildContext context,
-    DeviceProvider provider,
-    DeviceConfig config,
-  ) async {
-    final server = context.read<ServerProvider?>();
-    final device = provider.device;
-    final address = server?.address;
-    final schedules = config.rotateSchedules ?? const [];
-    final stored = provider.stored;
-    final result = await Navigator.of(context).push<Object>(
-      MaterialPageRoute(
-        builder: (_) => RotationScheduleScreen(
-          schedules: config.rotateSchedules,
-          // From its own hotspot the frame reaches no server
-          loadServer: address == null || device == null || device.isHotspot
-              ? null
-              : () => server!.use(
-                  (client) => ServerSchedules.load(
-                    client,
-                    number: stored?.frameAt(address)?.id,
-                    frameId:
-                        stored?.frame.frameId ??
-                        provider.systemInfo?.deviceId ??
-                        '',
-                    host: stored?.frame.host ?? device.host,
-                    schedules: schedules,
-                  ),
-                ),
-        ),
-      ),
-    );
-    if (!context.mounted) return;
-    if (result is List<Map<String, dynamic>>) {
-      _save(context, provider, {'rotate_schedules': result});
-    } else if (result is ServerScheduleEdit) {
-      await _saveServerSchedules(context, provider, server!, address!, result);
-    }
-  }
-
-  /// Saves schedules that show the server's photos: a token for them, then the
-  /// frame, then the server.
-  Future<void> _saveServerSchedules(
-    BuildContext context,
-    DeviceProvider provider,
-    ServerProvider server,
-    Uri address,
-    ServerScheduleEdit edit,
-  ) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final device = provider.device;
-    // The offer outlives this screen, but is never for another frame
-    void offer(String text, Future<void> Function() again) {
-      if (!messenger.mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(text),
-          action: provider.device == device
-              ? SnackBarAction(label: 'Try again', onPressed: again)
-              : null,
-        ),
-      );
-    }
-
-    Future<void> store({required bool onServer}) async {
-      try {
-        await server.use(
-          at: address,
-          (client) => edit.server.store(client, edit.cards, hasThem: onServer),
-        );
-      } on ServerException catch (e) {
-        offer(
-          '${onServer ? 'The schedules are saved' : 'The frame has the schedules'}, '
-          'but your server does not know which photos they show: '
-          '${e.message}',
-          () => store(onServer: onServer),
-        );
-      }
-    }
-
-    Future<void> send() async {
-      if (provider.device != device) return;
-      try {
-        await server.use(
-          at: address,
-          (client) => edit.server.prepare(client, edit.cards),
-        );
-      } on ServerException catch (e) {
-        return offer('Not saved: ${e.message}', send);
-      }
-      if (provider.device != device) return;
-      // By now the frame may have been opened itself
-      final onServer = provider.stored != null;
-      final error = await provider.updateConfig({
-        'rotate_schedules': schedulesFromCards(edit.cards),
-      });
-      if (onServer) {
-        // Which may take the server a while: also once the page is closed
-        return error == null
-            ? store(onServer: true)
-            : offer(_notStored(error), send);
-      }
-      if (provider.device != device) return;
-      if (error is FrameAsleepException) {
-        return offer('Not saved: $error', send);
-      }
-      // It may have them all the same. Sending them again does no harm
-      if (error != null) {
-        return offer('The frame did not confirm the schedules: $error', send);
-      }
-      await store(onServer: false);
-    }
-
-    await send();
+    saveSettings(context, provider, updates);
   }
 
   String _formatMinutes(int minutesFromMidnight) {
     final h = minutesFromMidnight ~/ 60;
     final m = minutesFromMidnight % 60;
     return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
-  }
-
-  /// Without an answer the server may have it all the same
-  static String _notStored(Object error) =>
-      error is ServerException && error.status == null
-      ? 'Your server did not confirm the change: ${error.message}'
-      : 'Not saved: $error';
-
-  /// Offers again what a frame that stayed asleep didn't get
-  Future<void> _save(
-    BuildContext context,
-    DeviceProvider provider,
-    Map<String, dynamic> updates,
-  ) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final device = provider.device;
-    Future<void> send() async {
-      // The offer outlives this screen: never for another frame
-      if (provider.device != device) return;
-      final stored = provider.stored != null;
-      final error = await provider.updateConfig(updates);
-      if (error == null || !messenger.mounted) return;
-      if (!stored && error is! FrameAsleepException) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(stored ? _notStored(error) : 'Not saved: $error'),
-          action: provider.device == device
-              ? SnackBarAction(label: 'Try again', onPressed: send)
-              : null,
-        ),
-      );
-    }
-
-    await send();
   }
 
   // Generic text editor dialog
@@ -904,7 +754,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           FilledButton(
             onPressed: () {
-              _save(context, provider, {key: controller.text.trim()});
+              saveSettings(context, provider, {key: controller.text.trim()});
               Navigator.pop(context);
             },
             child: const Text('Save'),
@@ -1106,7 +956,7 @@ class SettingsScreen extends StatelessWidget {
               if (passCtrl.text.isNotEmpty) {
                 updates['wifi_password'] = passCtrl.text;
               }
-              _save(context, provider, updates);
+              saveSettings(context, provider, updates);
               Navigator.pop(context);
             },
             child: const Text('Save'),
@@ -1131,7 +981,7 @@ class SettingsScreen extends StatelessWidget {
         children: options.entries.map((e) {
           return SimpleDialogOption(
             onPressed: () {
-              _save(context, provider, {key: e.key});
+              saveSettings(context, provider, {key: e.key});
               Navigator.pop(context);
             },
             child: Text(e.value),
@@ -1153,7 +1003,7 @@ class SettingsScreen extends StatelessWidget {
     );
     final picked = await showTimePicker(context: context, initialTime: initial);
     if (picked != null && context.mounted) {
-      _save(context, provider, {key: picked.hour * 60 + picked.minute});
+      saveSettings(context, provider, {key: picked.hour * 60 + picked.minute});
     }
   }
 
@@ -1195,7 +1045,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           FilledButton(
             onPressed: () {
-              _save(context, provider, {
+              saveSettings(context, provider, {
                 'http_header_key': keyCtrl.text.trim(),
                 'http_header_value': valCtrl.text.trim(),
               });

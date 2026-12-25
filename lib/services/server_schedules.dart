@@ -1,5 +1,6 @@
 import '../models/server.dart';
 import 'cron.dart';
+import 'picture_services.dart';
 import 'server_client.dart';
 import 'server_sources.dart';
 
@@ -15,12 +16,16 @@ class ServerSchedules extends ServerSources {
     required Map<String, ServerPick> picks,
     required Map<String, String> before,
     required String token,
+    required this.makers,
   }) : _urls = urls,
        _picks = picks,
        _before = before,
        _token = token;
 
   final ServerFrame frame;
+
+  /// The services the server can make pictures with
+  final Set<String> makers;
 
   /// Where a schedule fetches the server's photos
   final String imageUrl;
@@ -50,6 +55,7 @@ class ServerSchedules extends ServerSources {
       host: host,
     );
     if (frame == null) return null;
+    final making = client.pictureMakers();
     final (imageUrl, urls, connections, albums) = await _all(
       client.imageUrl(),
       client.frameUrls(frame),
@@ -58,6 +64,7 @@ class ServerSchedules extends ServerSources {
     );
     final sources = ServerSources(connections: connections, albums: albums);
     final ids = {for (final s in schedules) s['id']};
+    final makers = await making;
     final picks = <String, ServerPick>{};
     for (final b in frame.bindings.where((b) => ids.contains(b.schedule))) {
       picks[b.schedule] = ServerPick(
@@ -66,12 +73,17 @@ class ServerSchedules extends ServerSources {
         albums: sources.hasPhotos(b.source)
             ? await client.scheduleAlbums(frame, b.schedule, b.source)
             : null,
+        prompt: usablePrompt(
+          b.prompt == null || b.prompt!.text.isEmpty ? frame.prompt : b.prompt!,
+          makers,
+        ),
       );
     }
     String text(Map<String, dynamic> s, String key) =>
         s[key] is String ? (s[key] as String).trim() : '';
     return ServerSchedules._(
       frame: frame,
+      makers: makers,
       imageUrl: imageUrl,
       urls: urls,
       connections: connections,
@@ -127,6 +139,13 @@ class ServerSchedules extends ServerSources {
     pick.albums.removeWhere(listed.contains);
   }
 
+  /// Whether the server makes the pictures of [pick] with AI.
+  static bool usesAi(ServerPick pick) => pick.source == ServerSources.ai;
+
+  /// One of [source] for a schedule that had none
+  ServerPick _newPick(String source) =>
+      ServerPick(source, prompt: usablePrompt(frame.prompt, makers));
+
   void setSource(ServerPick pick, String source) {
     // Another kind of source has none of these albums
     if (sourceOf(source) != sourceOf(pick.source)) pick.albums = [];
@@ -139,7 +158,7 @@ class ServerSchedules extends ServerSources {
   void adopt(List<ScheduleCard> cards) {
     for (final card in cards) {
       if (card.source == 'url' && isServerUrl(card.url)) {
-        card.pick ??= _picks[card.id]?.copy() ?? ServerPick('');
+        card.pick ??= _picks[card.id]?.copy() ?? _newPick('');
       }
     }
   }
@@ -147,7 +166,7 @@ class ServerSchedules extends ServerSources {
   /// Turns [card] to the server's photos.
   void use(ScheduleCard card, List<ScheduleCard> cards) {
     card
-      ..pick = _picks[card.id]?.copy() ?? ServerPick('gallery')
+      ..pick = _picks[card.id]?.copy() ?? _newPick('gallery')
       ..source = 'url'
       ..url = _before[card.id] != null && isServerUrl(_before[card.id]!)
           ? _before[card.id]!
@@ -204,6 +223,7 @@ class ServerSchedules extends ServerSources {
           source: source,
           connection: connectionOf(pick.source),
           order: pick.order,
+          prompt: usesAi(pick) ? pick.prompt : null,
         ),
       );
       if (ordered(pick)) {

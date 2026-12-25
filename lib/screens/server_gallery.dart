@@ -14,7 +14,9 @@ import '../services/server_photo_pages.dart';
 import '../services/server_sources.dart';
 import '../services/stored_settings.dart';
 import '../widgets/add_sheet.dart';
+import '../widgets/picture_maker_fields.dart';
 import 'photo_view.dart';
+import 'schedule_editing.dart';
 import 'server_screen.dart';
 
 enum _PhotoAction { show, move, delete }
@@ -62,14 +64,19 @@ class ServerGalleryState extends State<ServerGallery> {
   /// or to be shown with it
   Set<int> _marked = const {};
 
-  /// Which of the frame's picks of albums is shown, where they differ
-  int _pick = 0;
+  /// The frame's schedule looked at
+  String? _schedule;
 
-  /// The changes to the frame's albums under way, the last of them, and
-  /// whether one failed
+  /// The changes to the frame's albums under way, and the last of them
   int _saves = 0;
   Future<void> _saving = Future.value();
-  String? _notSaved;
+
+  /// Whether one of them failed, and the frame as the server last took it
+  bool _unsaved = false;
+  FrameSources? _saved;
+
+  /// Whether what there is to choose from is still to be read, or again
+  bool _stale = true;
   List<ServerPhoto> _photos = const [];
   ServerPhotoPages? _pages;
   bool _loading = true;
@@ -100,9 +107,15 @@ class ServerGalleryState extends State<ServerGallery> {
     _covers = const {};
     _album = null;
     _marked = const {};
-    _pick = 0;
+    _schedule = null;
     _photos = const [];
     if (address != null) unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _albumRow.dispose();
+    super.dispose();
   }
 
   @override
@@ -151,8 +164,10 @@ class ServerGalleryState extends State<ServerGallery> {
     _loadingMore = false;
     _loading = _overview ? _covers.isEmpty : _photos.isEmpty;
     _error = null;
+    // A load that another ends early leaves this to it
+    _stale |= again || _sources == null;
     try {
-      if (again || _sources == null) {
+      if (_stale) {
         final frames = context.read<DeviceProvider>();
         // Or it would read what is about to change
         await _saving;
@@ -169,6 +184,7 @@ class ServerGalleryState extends State<ServerGallery> {
           ),
         );
         if (!mounted || view != _view) return;
+        _stale = false;
         _adopt(sources, frame);
       }
       if (_overview) {
@@ -217,14 +233,14 @@ class ServerGalleryState extends State<ServerGallery> {
     final source = _source, album = _album, shown = _shownAlbums;
     _sources = sources;
     _frame = frame;
+    if (_current == null) {
+      _schedule = frame?.next(DateTime.now())?.id;
+      _showChip();
+    }
     if (!_chosen || !_choices(sources).containsKey(source)) {
       _chosen = false;
-      _source = widget.forFrame
-          ? frame?.keys.where((k) => k.isNotEmpty).firstOrNull ??
-                ServerSources.gallery
-          : _none;
+      _source = _itsSource;
     }
-    if (_source != source || _pick >= _picks.length) _pick = 0;
     _marked = _source == source ? sources.pickedOf(source, _marked) : const {};
     _album = _source == source
         ? sources.albumsOf(source).where((a) => a.id == album?.id).firstOrNull
@@ -253,13 +269,36 @@ class ServerGalleryState extends State<ServerGallery> {
           if (!sources.hasPhotos(key)) key: value,
       // Of an account since removed
       if (widget.forFrame && _frame != null)
-        for (final key in _frame!.keys)
+        for (final FrameSchedule(:key) in _frame!.schedules)
           if (key.isNotEmpty && !all.containsKey(key)) key: sources.nameOf(key),
     };
   }
 
+  FrameSchedule? get _current => _frame?.of(_schedule);
+
+  /// Where that gets its photos; the server's own if not from there
+  String get _itsSource => !widget.forFrame
+      ? _none
+      : switch (_current?.key) {
+          final key? when key.isNotEmpty => key,
+          _ => ServerSources.gallery,
+        };
+
+  /// Whether the schedule shows the source looked at
+  bool get _used =>
+      _current != null && _current!.served && _current!.key == _source;
+
+  /// Its pictures don't come from the server, and the owner hasn't asked to
+  /// browse that: a source shown would look like the schedule's.
+  bool get _elsewhere => !_chosen && _current != null && !_current!.served;
+
+  /// What it is called: a frame's only schedule is the frame to its owner
+  String get _who =>
+      (_frame?.schedules.length ?? 0) > 1 ? 'This schedule' : 'This frame';
+
   bool get _browsable =>
-      _source == _none || (_sources?.hasPhotos(_source) ?? true);
+      !_elsewhere &&
+      (_source == _none || (_sources?.hasPhotos(_source) ?? true));
 
   /// Whether the sources themselves are shown, to choose from
   bool get _overview => !widget.forFrame && _source == _none;
@@ -277,45 +316,28 @@ class ServerGalleryState extends State<ServerGallery> {
     albums: widget.forFrame ? _shownAlbums : [?_album?.id],
   );
 
-  /// What the frame picked of the source looked at. Empty if it doesn't show
-  /// that.
-  List<AlbumPick> get _picks {
-    final sources = _sources, frame = _frame;
-    if (sources == null || frame == null || !sources.hasPhotos(_source)) {
-      return const [];
-    }
-    return frame.picksOf(sources, _source);
-  }
-
-  /// Whether its schedules show different albums, so that one is to be chosen
-  static bool _differ(List<AlbumPick> picks) =>
-      picks.any((p) => !setEquals(p.albums, picks.first.albums));
-
-  /// The albums marked: those the frame shows, if it shows the source. None
+  /// The albums marked: those the schedule shows, if it shows the source. None
   /// is all of its photos.
-  Set<int> get _shownAlbums {
-    final picks = _picks;
-    return picks.isEmpty ? _marked : picks[_pick].albums;
-  }
+  Set<int> get _shownAlbums => _used && _sources!.hasPhotos(_source)
+      ? _sources!.pickedOf(_source, _current!.albums)
+      : _marked;
 
-  /// Marks [albums], which the frame shows from then on if it shows the source.
+  /// Marks [albums], which the schedule shows from then on if it shows the
+  /// source.
   void _mark(Set<int> albums) {
-    final picks = _picks;
+    // To where one just marked goes
+    if (albums.length > _shownAlbums.length && _albumRow.hasClients) {
+      _albumRow.animateTo(
+        0,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    }
     setState(() {
-      if (picks.isEmpty) {
-        _marked = albums;
+      if (_used) {
+        _saveAlbums(albums);
       } else {
-        final changed = _differ(picks) ? [picks[_pick]] : picks;
-        final frame = _frame = _frame!.withAlbums(
-          _sources!,
-          _source,
-          changed,
-          albums,
-        );
-        _saveAlbums(frame, {
-          for (final p in changed)
-            for (final s in p.schedules) s.id,
-        });
+        _marked = albums;
       }
       _photos = const [];
       _load(again: false);
@@ -323,25 +345,38 @@ class ServerGalleryState extends State<ServerGallery> {
   }
 
   /// One after another, for the last to win.
-  void _saveAlbums(FrameSources frame, Set<String> ids) {
+  void _saveAlbums(Set<int> albums) {
     final server = context.read<ServerProvider>();
-    final sources = _sources!, source = _source, address = _address;
-    _saves++;
+    final messenger = ScaffoldMessenger.of(context);
+    final sources = _sources!, id = _schedule!, address = _address;
+    if (_saves++ == 0) {
+      _saved = _frame;
+      _unsaved = false;
+    }
+    _frame = _frame!.withAlbums(sources, id, albums);
     _saving = _saving.then((_) async {
+      // Not as shown: a change before this one may have failed
+      final now = _saved!;
       try {
         await server.use(
           at: address,
-          (c) => frame.saveAlbums(c, sources, source, ids),
+          (c) => now.setAlbums(c, sources, id, albums),
         );
+        _saved = now.withAlbums(sources, id, albums);
       } catch (e) {
-        _notSaved = _reason(e);
+        _unsaved = true;
+        // Also when the screen is gone: it said the albums were changed
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text('Not changed: ${_reason(e)}')));
       }
-      final problem = _notSaved;
-      if (--_saves > 0 || problem == null) return;
-      _notSaved = null;
+      if (--_saves > 0 || !_unsaved) return;
       if (!mounted || address != _address) return;
-      _say('Not changed: $problem');
-      // To what the frame does show
+      setState(() {
+        _frame = _saved;
+        _photos = const [];
+      });
+      // To what the frame does show, if the server can tell
       unawaited(_load());
     });
   }
@@ -393,15 +428,19 @@ class ServerGalleryState extends State<ServerGallery> {
       _chosen = source != _none;
       _album = null;
       _marked = const {};
-      _pick = 0;
       _photos = const [];
       _load(again: false);
     });
+    _showChip();
+  }
+
+  void _showChip() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final chip = _chip.currentContext;
       if (chip == null || !chip.mounted) return;
-      Scrollable.ensureVisible(
-        chip,
+      // In its row only: the page stays where it is
+      Scrollable.of(chip).position.ensureVisible(
+        chip.findRenderObject()!,
         alignment: 0.5,
         duration: const Duration(milliseconds: 200),
       );
@@ -430,16 +469,15 @@ class ServerGalleryState extends State<ServerGallery> {
       );
 
   Future<void> _chooseSource() async {
-    final choices = _choices(_sources!), shown = _frame?.keys ?? const {};
+    final choices = _choices(_sources!), who = _who.toLowerCase();
+    final shown = _current?.key;
     final source = await _choose<String>(
       'Photos from',
       (context) => [
         for (final MapEntry(:key, value: name) in choices.entries)
           ListTile(
             title: Text(name),
-            subtitle: shown.contains(key)
-                ? const Text('Shown by this frame')
-                : null,
+            subtitle: key == shown ? Text('Shown by $who') : null,
             selected: key == _source,
             trailing: key == _source ? const Icon(Icons.check) : null,
             onTap: () => Navigator.pop(context, key),
@@ -449,53 +487,133 @@ class ServerGalleryState extends State<ServerGallery> {
     if (source != null && mounted) _look(source);
   }
 
-  /// Has the frame show the source looked at, in one schedule or in all.
+  /// Looks at another of the frame's schedules.
+  void _follow(FrameSchedule schedule) {
+    if (schedule.id == _schedule) return;
+    setState(() {
+      _schedule = schedule.id;
+      _chosen = false;
+      _source = _itsSource;
+      _marked = const {};
+      _photos = const [];
+      _load(again: false);
+    });
+    _showChip();
+  }
+
+  /// Has the schedule show the source looked at.
   Future<void> _use() async {
     final frame = _frame!, sources = _sources!, source = _source;
-    final name = sources.nameOf(source);
-    final all = {for (final s in frame.schedules) s.id};
-    var ids = all;
-    if (all.length > 1) {
-      final some = await _choose<Set<String>>(
-        'Show $name',
-        (context) => [
-          ListTile(
-            title: const Text('In every schedule'),
-            onTap: () => Navigator.pop(context, all),
-          ),
-          for (final s in frame.schedules)
-            ListTile(
-              title: Text(s.when),
-              subtitle: Text('Now ${sources.nameOf(s.key)}'),
-              enabled: s.key != source,
-              onTap: () => Navigator.pop(context, {s.id}),
-            ),
-        ],
-      );
-      if (some == null || !mounted) return;
-      ids = some;
+    final id = _schedule!, name = sources.nameOf(source), who = _who;
+    FramePrompt? prompt;
+    if (source == ServerSources.ai) {
+      prompt = await _askPrompt();
+      if (prompt == null || !mounted) return;
     }
     // As they are marked here, else as it had them last
-    final albums = _picks.isEmpty && _marked.isEmpty ? null : _shownAlbums;
+    final albums = _marked.isEmpty ? null : _marked;
+    await _tell(
+      (c) => frame.use(c, sources, source, id, albums: albums, prompt: prompt),
+      '$who shows $name from its next picture on',
+    );
+  }
+
+  /// Has the server change what the frame shows, says whether it did, and
+  /// reads it again.
+  Future<void> _tell(
+    Future<void> Function(ServerClient) change,
+    String done,
+  ) async {
+    final server = context.read<ServerProvider>(), address = _address;
     setState(() => _binding = true);
-    String said;
     try {
-      await context.read<ServerProvider>().use(
-        at: _address,
-        (c) => frame.use(c, sources, source, ids, albums: albums),
-      );
-      said = 'The frame shows $name from its next picture on';
+      // Or an album marked just before would undo it
+      await _saving;
+      await server.use(at: address, change);
+      // Follow the schedule again, also when it changes in the settings
+      _chosen = false;
     } catch (e) {
-      said = 'Not changed: ${_reason(e)}';
+      done = 'Not changed: ${_reason(e)}';
     }
     if (!mounted) return;
     setState(() => _binding = false);
-    _say(said);
-    // Some may have changed before one failed
+    _say(done);
+    // Some of it may have changed before it failed
     await _load();
   }
 
+  /// Turns the schedule to the server, in the editor where that is saved.
+  Future<void> _toServer() async {
+    await editSchedules(context, toServer: _schedule);
+    if (mounted) await _load();
+  }
+
   bool _binding = false;
+
+  /// Asks what the server should make for the schedule. Null if nothing is to
+  /// change.
+  Future<FramePrompt?> _askPrompt() async {
+    final prompt = _current!.prompt;
+    setState(() => _binding = true);
+    try {
+      final makers = await context.read<ServerProvider>().use(
+        at: _address,
+        (c) => c.pictureMakers(),
+      );
+      if (!mounted) return null;
+      return await showDialog<FramePrompt>(
+        context: context,
+        builder: (_) => FramePromptDialog(makers: makers, prompt: prompt),
+      );
+    } catch (e) {
+      _say('Not changed: ${_reason(e)}');
+      return null;
+    } finally {
+      if (mounted) setState(() => _binding = false);
+    }
+  }
+
+  Future<void> _changePrompt() async {
+    final frame = _frame!, sources = _sources!, id = _schedule!, who = _who;
+    final last = _current!.prompt;
+    final prompt = await _askPrompt();
+    if (prompt == null || prompt == last || !mounted) return;
+    await _tell(
+      (c) => frame.setPrompt(c, sources, id, prompt),
+      '$who shows it from its next picture on',
+    );
+  }
+
+  /// What the server makes for the schedule, to be changed.
+  Widget _promptShown(FramePrompt prompt) {
+    final theme = Theme.of(context), none = prompt.text.isEmpty;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          spacing: 16,
+          children: [
+            Text(
+              none
+                  ? 'Your server can make pictures for ${_who.toLowerCase()} '
+                        'once you say what they should show.'
+                  : prompt.text,
+              textAlign: TextAlign.center,
+              style: none
+                  ? theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    )
+                  : theme.textTheme.titleMedium,
+            ),
+            FilledButton.tonal(
+              onPressed: _binding ? null : _changePrompt,
+              child: Text(none ? 'Describe the pictures' : 'Change'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Future<void> _upload() async {
     final source = await showAddSheet(context, several: true);
@@ -902,9 +1020,11 @@ class ServerGalleryState extends State<ServerGallery> {
         Column(
           children: [
             if (_sources case final sources?) ...[
-              if (widget.forFrame)
-                _sourceBar(sources)
-              else
+              if (widget.forFrame) ...[
+                if (_frame case final frame? when frame.schedules.length > 1)
+                  _scheduleChips(sources, frame),
+                if (!_elsewhere) _sourceBar(sources),
+              ] else
                 _sourceChips(sources),
               if (_source != _none && _browsable) _albumChips(sources),
             ],
@@ -912,7 +1032,8 @@ class ServerGalleryState extends State<ServerGallery> {
           ],
         ),
         // Elsewhere photos come from the source itself
-        if (_source == _none || _source == ServerSources.gallery)
+        if ((_source == _none || _source == ServerSources.gallery) &&
+            !_elsewhere)
           Positioned(
             right: 16,
             bottom: 16,
@@ -936,9 +1057,8 @@ class ServerGalleryState extends State<ServerGallery> {
 
   /// The source looked at, and what it is to the frame.
   Widget _sourceBar(ServerSources sources) {
-    final theme = Theme.of(context), frame = _frame;
-    final others = {...?frame?.keys}..remove(_source);
-    final used = frame?.keys.contains(_source) ?? false;
+    final theme = Theme.of(context), schedule = _current;
+    final who = _who;
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
       child: Row(
@@ -970,19 +1090,20 @@ class ServerGalleryState extends State<ServerGallery> {
                       ],
                     ),
                     Text(
-                      frame == null
+                      _frame == null
                           ? 'This frame is not on your server yet'
-                          : frame.schedules.isEmpty
-                          ? 'This frame shows nothing from your server. '
-                                'Choose it in Settings, Rotation schedule.'
-                          : used && others.isEmpty
-                          ? _shownAlbums.isEmpty
-                                ? 'Shown by this frame'
-                                : 'This frame shows the marked albums'
-                          : used
-                          ? 'Shown by some of its schedules'
-                          : 'This frame shows '
-                                '${others.map(sources.nameOf).join(', ')}',
+                          : schedule == null
+                          ? 'Your server does not know yet what this frame '
+                                'shows'
+                          : !schedule.served
+                          ? _shows(schedule)
+                          : _used && _shownAlbums.isNotEmpty
+                          ? '$who shows the marked albums'
+                          : _used
+                          ? 'Shown by ${who.toLowerCase()}'
+                          : schedule.key.isEmpty
+                          ? '$who has no photos chosen yet'
+                          : '$who shows ${sources.nameOf(schedule.key)}',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -994,19 +1115,60 @@ class ServerGalleryState extends State<ServerGallery> {
               ),
             ),
           ),
-          if (frame != null && frame.canChange && (!used || others.isNotEmpty))
+          // Older firmware has no schedules to give one
+          if (schedule != null &&
+              schedule.served &&
+              schedule.id.isNotEmpty &&
+              !_used)
             FilledButton.tonal(
               onPressed: _binding ? null : _use,
-              child: const Text('Use for frame'),
+              child: Text('Use for ${who.toLowerCase().substring(5)}'),
             ),
         ],
       ),
     );
   }
 
-  Widget _chips(List<Widget> children) => SizedBox(
+  /// Where a schedule that doesn't use the server gets its pictures.
+  String _shows(FrameSchedule schedule) =>
+      '$_who shows pictures from '
+      '${schedule.from == PicturesFrom.storage ? 'the frame\'s own storage' : 'another web address'}'
+      ', not from your server.';
+
+  Widget _scheduleChips(ServerSources sources, FrameSources frame) => SizedBox(
+    height: 52,
+    child: SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        spacing: 8,
+        children: [
+          for (final s in frame.schedules)
+            ChoiceChip(
+              key: s.id == _schedule ? _chip : null,
+              label: Text('${s.when} · ${_from(sources, s)}'),
+              selected: s.id == _schedule,
+              onSelected: (_) => _follow(s),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  static String _from(ServerSources sources, FrameSchedule schedule) =>
+      switch (schedule.from) {
+        PicturesFrom.storage => 'Storage',
+        PicturesFrom.url => 'Web address',
+        PicturesFrom.server =>
+          schedule.key.isEmpty ? 'Nothing yet' : sources.nameOf(schedule.key),
+      };
+
+  final _albumRow = ScrollController();
+
+  Widget _chips(List<Widget> children, {ScrollController? scroll}) => SizedBox(
     height: 52,
     child: ListView(
+      controller: scroll,
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       children: [
@@ -1016,7 +1178,7 @@ class ServerGalleryState extends State<ServerGallery> {
     ),
   );
 
-  /// The chip of the source shown, which may be out of sight
+  /// The chip of the source or schedule shown, which may be out of sight
   final _chip = GlobalKey();
 
   Widget _sourceChips(ServerSources sources) => SizedBox(
@@ -1059,21 +1221,26 @@ class ServerGalleryState extends State<ServerGallery> {
   Widget _albumChips(ServerSources sources) {
     final several = _source.startsWith('any:');
     final gallery = _source == ServerSources.gallery;
-    final marked = _shownAlbums, picks = _picks;
+    final marked = _shownAlbums;
     final albums = sources.albumsOf(_source, also: marked);
     if (albums.isEmpty && !gallery) return const SizedBox.shrink();
     String nameOf(ServerAlbum album) => several && album.connection.isNotEmpty
         ? '${album.name} · ${album.connection}'
         : album.name;
-    final chips = _chips([
+    return _chips([
       if (widget.forFrame) ...[
         FilterChip(
           label: const Text('All photos'),
           selected: marked.isEmpty,
           onSelected: (_) => marked.isEmpty ? null : _mark(const {}),
         ),
-        for (final album in albums)
+        // Those marked first
+        for (final album in [
+          ...albums.where((a) => marked.contains(a.id)),
+          ...albums.where((a) => !marked.contains(a.id)),
+        ])
           FilterChip(
+            key: ValueKey(('album', album.id)),
             label: Text(nameOf(album)),
             selected: marked.contains(album.id),
             onSelected: (on) => _mark(
@@ -1090,65 +1257,7 @@ class ServerGalleryState extends State<ServerGallery> {
           label: const Text('New album'),
           onPressed: _createAlbum,
         ),
-    ]);
-    if (!_differ(picks)) return chips;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: TextButton(
-            onPressed: _choosePick,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    _whenOf(picks[_pick]),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const Icon(Icons.expand_more),
-              ],
-            ),
-          ),
-        ),
-        chips,
-      ],
-    );
-  }
-
-  static String _whenOf(AlbumPick pick) =>
-      pick.schedules.map((s) => s.when).join('; ');
-
-  /// Chooses the schedule whose albums are marked.
-  Future<void> _choosePick() async {
-    final picks = _picks;
-    final names = {for (final a in _sources!.albums) a.id: a.name};
-    final chosen = await _choose<int>(
-      'Albums shown by',
-      (context) => [
-        for (final (i, pick) in picks.indexed)
-          ListTile(
-            title: Text(_whenOf(pick)),
-            subtitle: Text(
-              pick.albums.isEmpty
-                  ? 'All photos'
-                  : pick.albums.map((id) => names[id]).nonNulls.join(', '),
-            ),
-            selected: i == _pick,
-            onTap: () => Navigator.pop(context, i),
-          ),
-      ],
-    );
-    if (chosen == null || chosen == _pick || !mounted) return;
-    if (chosen >= _picks.length) return;
-    setState(() {
-      _pick = chosen;
-      _photos = const [];
-      _load(again: false);
-    });
+    ], scroll: _albumRow);
   }
 
   Widget _albumChip(String label, ServerAlbum? album) => ChoiceChip(
@@ -1177,6 +1286,44 @@ class ServerGalleryState extends State<ServerGallery> {
           ),
         ),
       );
+    }
+    if (_elsewhere) {
+      final canChange =
+          _current!.id.isNotEmpty &&
+          context.read<DeviceProvider>().config?.rotateSchedules != null;
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            spacing: 8,
+            children: [
+              Text(
+                _shows(_current!),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (canChange)
+                FilledButton.tonal(
+                  onPressed: _toServer,
+                  child: const Text('Use my server instead'),
+                ),
+              TextButton(
+                onPressed: () => setState(() {
+                  _chosen = true;
+                  _load(again: false);
+                }),
+                child: const Text('Browse your server'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_source == ServerSources.ai && _used) {
+      return _promptShown(_current!.prompt);
     }
     if (!_browsable) {
       return Center(

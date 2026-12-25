@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/server.dart';
+
 /// The services that make a picture of a description, by the name the
 /// PhotoFrame server and the frame's settings have for each.
 const pictureMakers = {'openai': 'OpenAI', 'google': 'Gemini'};
@@ -25,6 +27,21 @@ const pictureModels = {
     'gemini-3-pro-image': 'Gemini 3 Pro Image',
   },
 };
+
+/// [prompt] with a service the server has a key for, one of [makers], if any.
+FramePrompt usablePrompt(FramePrompt prompt, Set<String> makers) {
+  final maker = makers.contains(prompt.maker)
+      ? prompt.maker
+      : pictureMakers.keys.where(makers.contains).firstOrNull;
+  if (maker == null) return prompt;
+  return (
+    maker: maker,
+    model: maker == prompt.maker && prompt.model.isNotEmpty
+        ? prompt.model
+        : pictureModels[maker]!.keys.first,
+    text: prompt.text,
+  );
+}
 
 // Gemini models that take imageConfig.imageSize (1K/2K/4K)
 const _geminiImageSizeModels = {
