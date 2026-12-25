@@ -232,20 +232,20 @@ void main() {
     await tester.tap(find.text(ssid));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'WiFi Password'),
+      find.widgetWithText(TextField, 'WiFi password'),
       'hunter22',
     );
   }
 
   Future<void> submit(WidgetTester tester) async {
-    await scrollToAndTap(tester, find.text('Configure Device'));
+    await scrollToAndTap(tester, find.text('Connect the frame'));
     await tester.pumpAndSettle();
   }
 
   Future<void> openBle(WidgetTester tester, {bool asleep = false}) async {
     await wait(tester);
     expect(
-      find.text(asleep ? 'Bluetooth setup \u2022 Asleep' : 'Bluetooth setup'),
+      find.text(asleep ? 'Bluetooth setup, asleep' : 'Bluetooth setup'),
       findsOneWidget,
     );
     await tester.tap(find.text(FakeSetupBle.qr.ssid));
@@ -267,17 +267,17 @@ void main() {
       ap.info = {'timezone': ?current};
       ap.saveReply = 'error'; // to go round again in hotspot mode
       await withScreen(tester, isIOS: true, () async {
-        await tester.tap(find.text("I've Connected"));
+        await tester.tap(find.text('I have joined it'));
         await tester.pumpAndSettle();
         await configure(tester, 'HomeNet');
         await submit(tester);
-        await tester.tap(find.text('Retry'));
+        await tester.tap(find.text('Try again'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text("I've Connected"));
+        await tester.tap(find.text('I have joined it'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await scrollToAndTap(tester, find.text('Use the hotspot'));
         await tester.pumpAndSettle();
         expect([for (final s in ap.saves) s['timezone']], [sent, sent]);
       });
@@ -320,13 +320,13 @@ void main() {
       );
       await wait(tester);
 
-      final password = find.widgetWithText(TextField, 'WiFi Password');
+      final password = find.widgetWithText(TextField, 'WiFi password');
       await scrollToAndTap(tester, find.text('Net 15'));
       expect(find.text('Net 14'), findsNothing);
       expect(find.text('Net 15').hitTestable(), findsOneWidget);
       expect(password.hitTestable(), findsOneWidget);
       expect(
-        find.widgetWithText(TextField, 'Device Name').hitTestable(),
+        find.widgetWithText(TextField, 'Frame name').hitTestable(),
         findsOneWidget,
       );
       await tester.enterText(password, 'for15');
@@ -365,7 +365,7 @@ void main() {
     ];
     await withScreen(tester, isIOS: false, ble: ble, () async {
       await wait(tester);
-      expect(find.text('Found 1 device(s)'), findsOneWidget);
+      expect(find.text('Found a frame'), findsOneWidget);
       await openBle(tester);
       await configure(tester, 'Home & Cafe');
       await submit(tester);
@@ -449,7 +449,7 @@ void main() {
         expect(find.textContaining('found over Bluetooth'), findsOneWidget);
         await tester.tap(find.text('Use WiFi hotspot instead'));
         await tester.pumpAndSettle();
-        expect(find.text("I've Connected"), findsOneWidget);
+        expect(find.text('I have joined it'), findsOneWidget);
       });
     });
   }
@@ -463,14 +463,14 @@ void main() {
       await wait(tester);
       await tester.tap(find.text('Use WiFi hotspot instead'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text("I've Connected"));
+      await tester.tap(find.text('I have joined it'));
       await tester.pumpAndSettle();
       await configure(tester, 'HomeNet');
       await submit(tester);
       expect(find.textContaining('returned an error'), findsOneWidget);
-      await tester.tap(find.text('Retry'));
+      await tester.tap(find.text('Try again'));
       await tester.pumpAndSettle();
-      expect(find.text("I've Connected"), findsOneWidget);
+      expect(find.text('I have joined it'), findsOneWidget);
     });
   });
 
@@ -479,7 +479,7 @@ void main() {
     await withScreen(tester, isIOS: true, ble: ble, () async {
       await wait(tester);
       ble.nothingNear = false;
-      await tester.tap(find.text('Retry'));
+      await tester.tap(find.text('Try again'));
       await wait(tester);
       expect(find.text(FakeSetupBle.qr.ssid), findsOneWidget);
     });
@@ -514,7 +514,7 @@ void main() {
       await wait(tester);
       await tester.tap(find.text('Use WiFi hotspot instead'));
       await tester.pumpAndSettle();
-      expect(find.text("I've Connected"), findsOneWidget);
+      expect(find.text('I have joined it'), findsOneWidget);
     });
   });
 
@@ -526,7 +526,7 @@ void main() {
       await openBle(tester);
       await tester.tap(find.text('Hotspot'));
       await tester.pumpAndSettle();
-      await scrollToAndTap(tester, find.text('Use Hotspot'));
+      await scrollToAndTap(tester, find.text('Use the hotspot'));
       await tester.pumpAndSettle();
       expect(ble.commands.last, 'save:mode=hotspot&deviceName=Hall');
       expect(
@@ -549,7 +549,7 @@ void main() {
         await openBle(tester);
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await scrollToAndTap(tester, find.text('Use the hotspot'));
         await tester.pumpAndSettle();
         expect(find.textContaining('enable WiFi'), findsOneWidget);
         expect(find.textContaining('the app joins'), findsNothing);
@@ -576,7 +576,7 @@ void main() {
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
         expect(find.textContaining('allow location access'), findsOneWidget);
-        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await scrollToAndTap(tester, find.text('Use the hotspot'));
         await tester.pumpAndSettle();
         expect(ble.commands.where((e) => e.startsWith('save:')).length, 1);
         if (dropped) {
@@ -597,9 +597,9 @@ void main() {
     testWidgets('lists only the frames\' setup hotspots', (tester) async {
       await withScreen(tester, isIOS: false, () async {
         await wait(tester);
-        expect(find.text('Found 1 device(s)'), findsOneWidget);
+        expect(find.text('Found a frame'), findsOneWidget);
         expect(find.text('PhotoFrame - 1A2B'), findsOneWidget);
-        expect(find.text('Signal: -40 dBm'), findsOneWidget);
+        expect(find.text('WiFi setup, strong signal'), findsOneWidget);
         expect(find.text('HomeNet'), findsNothing);
       });
     });
@@ -613,7 +613,7 @@ void main() {
         expect(find.textContaining('No PhotoFrame setup hotspots'), findsOne);
         // Retry scans again.
         wifi.hotspots = [accessPoint('PhotoFrame - 9', -40)];
-        await tester.tap(find.text('Retry'));
+        await tester.tap(find.text('Try again'));
         await wait(tester);
         expect(find.text('PhotoFrame - 9'), findsOneWidget);
       });
@@ -643,7 +643,7 @@ void main() {
             type: 'WPA',
           ),
         );
-        expect(find.text('Connecting to PhotoFrame - 1A2B...'), findsOneWidget);
+        expect(find.text('Connecting to PhotoFrame - 1A2B…'), findsOneWidget);
         await wait(tester);
 
         final connect = wifi.iotCalls.firstWhere((c) => c.method == 'connect');
@@ -652,14 +652,14 @@ void main() {
         expect(wifi.bindings, [true]);
 
         // Networks strongest first, the hidden one left out.
-        expect(find.text('Select your WiFi network'), findsNothing);
+        expect(find.text('Choose your WiFi network'), findsNothing);
         final titles = tester
             .widgetList<ListTile>(find.byType(ListTile))
             .map((t) => ((t.title as Text?)?.data))
             .toList();
         expect(titles, ['HomeNet', 'Cafe', 'Weak']);
-        expect(find.text('-50 dBm • Secured'), findsOneWidget);
-        expect(find.text('-65 dBm'), findsOneWidget);
+        expect(find.text('Strong signal'), findsOneWidget);
+        expect(find.text('Fair signal, no password'), findsOneWidget);
 
         await configure(tester, 'HomeNet');
         // The frame's current name is the starting point.
@@ -757,12 +757,12 @@ void main() {
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
         expect(find.text('HomeNet'), findsNothing);
-        expect(find.widgetWithText(TextField, 'WiFi Password'), findsNothing);
+        expect(find.widgetWithText(TextField, 'WiFi password'), findsNothing);
         await tester.enterText(
-          find.widgetWithText(TextField, 'Device Name'),
+          find.widgetWithText(TextField, 'Frame name'),
           'Booth',
         );
-        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await scrollToAndTap(tester, find.text('Use the hotspot'));
         await tester.pumpAndSettle();
 
         expect(ap.saves.single, {'mode': 'hotspot', 'deviceName': 'Booth'});
@@ -816,7 +816,7 @@ void main() {
         await wait(tester);
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await scrollToAndTap(tester, find.text('Use the hotspot'));
         await tester.pumpAndSettle();
 
         expect(
@@ -898,7 +898,7 @@ void main() {
         await wait(tester);
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await scrollToAndTap(tester, find.text('Use the hotspot'));
         await tester.pumpAndSettle();
         expect(find.textContaining('answered 400'), findsOneWidget);
         expect(await SavedDevices.load(), isEmpty);
@@ -986,7 +986,7 @@ void main() {
 
   group('iOS', () {
     Future<void> joined(WidgetTester tester) async {
-      await tester.tap(find.text("I've Connected"));
+      await tester.tap(find.text('I have joined it'));
       await tester.pumpAndSettle();
     }
 
@@ -1024,7 +1024,7 @@ void main() {
           find.text('Not connected to a PhotoFrame hotspot yet'),
           findsOneWidget,
         );
-        expect(find.text("I've Connected"), findsOneWidget);
+        expect(find.text('I have joined it'), findsOneWidget);
       });
     });
 
@@ -1038,7 +1038,7 @@ void main() {
         await joined(tester);
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await scrollToAndTap(tester, find.text('Use the hotspot'));
         await tester.pumpAndSettle();
         expect(
           (await SavedDevices.load()).single.hotspotSsid,
@@ -1053,7 +1053,7 @@ void main() {
       ap.unreachable.add('/api/wifi/scan');
       await withScreen(tester, isIOS: true, () async {
         await joined(tester);
-        await tester.tap(find.text('Retry'));
+        await tester.tap(find.text('Try again'));
         await tester.pumpAndSettle();
 
         // The second frame names no hotspot
@@ -1062,7 +1062,7 @@ void main() {
         await joined(tester);
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await scrollToAndTap(tester, find.text('Use the hotspot'));
         await tester.pumpAndSettle();
         expect((await SavedDevices.load()).single.hotspotSsid, '');
       });
@@ -1074,7 +1074,7 @@ void main() {
       ap.unreachable.add('/api/wifi/scan');
       await withScreen(tester, isIOS: true, () async {
         await joined(tester);
-        await tester.tap(find.text('Retry'));
+        await tester.tap(find.text('Try again'));
         await tester.pumpAndSettle();
 
         ap.unreachable.clear();
@@ -1095,15 +1095,15 @@ void main() {
         await joined(tester);
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await scrollToAndTap(tester, find.text('Use the hotspot'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Retry'));
+        await tester.tap(find.text('Try again'));
         await tester.pumpAndSettle();
 
         // The next frame is older firmware: home WiFi only
         ap.info = null;
         await joined(tester);
-        expect(find.text('Use Hotspot'), findsNothing);
+        expect(find.text('Use the hotspot'), findsNothing);
         expect(find.text('HomeNet'), findsOneWidget);
       });
     });
@@ -1124,7 +1124,7 @@ void main() {
         await joined(tester);
         await tester.tap(find.text('Hotspot'));
         await tester.pumpAndSettle();
-        await scrollToAndTap(tester, find.text('Use Hotspot'));
+        await scrollToAndTap(tester, find.text('Use the hotspot'));
         await tester.pumpAndSettle();
         expect(ap.saves.single['mode'], 'hotspot');
         expect(
@@ -1162,11 +1162,11 @@ void main() {
         await configure(tester, 'Cafe');
         // Advanced opens itself for a frame with static settings.
         final ip = tester.widget<TextField>(
-          find.widgetWithText(TextField, 'IP Address'),
+          find.widgetWithText(TextField, 'IP address'),
         );
         expect(ip.controller!.text, '192.168.1.50');
         await tester.enterText(
-          find.widgetWithText(TextField, 'IP Address'),
+          find.widgetWithText(TextField, 'IP address'),
           ' 192.168.1.60 ',
         );
         await submit(tester);
@@ -1191,7 +1191,7 @@ void main() {
       await withScreen(tester, isIOS: true, () async {
         await joined(tester);
         await configure(tester, 'HomeNet');
-        expect(find.text('IP Configuration'), findsNothing);
+        expect(find.text('IP configuration'), findsNothing);
         await tester.tap(find.text('Advanced network settings'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Automatic (DHCP)'));
@@ -1199,11 +1199,11 @@ void main() {
         await tester.tap(find.text('Static IP').last);
         await tester.pumpAndSettle();
         await tester.enterText(
-          find.widgetWithText(TextField, 'IP Address'),
+          find.widgetWithText(TextField, 'IP address'),
           '10.0.0.9',
         );
         await tester.enterText(
-          find.widgetWithText(TextField, 'Device Name'),
+          find.widgetWithText(TextField, 'Frame name'),
           '',
         );
         // The password can be shown while typing.
@@ -1255,7 +1255,7 @@ void main() {
       await withScreen(tester, isIOS: true, () async {
         await joined(tester);
         expect(find.textContaining('Failed to fetch WiFi networks'), findsOne);
-        await tester.tap(find.text('Retry'));
+        await tester.tap(find.text('Try again'));
         await tester.pumpAndSettle();
 
         // The second frame runs older firmware without provision info.

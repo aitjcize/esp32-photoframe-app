@@ -121,15 +121,21 @@ void main() {
   }
 
   Future<void> generate(WidgetTester tester, String prompt) async {
-    await tester.enterText(find.widgetWithText(TextField, 'Prompt'), prompt);
-    await tester.tap(find.text('Generate'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'What should it show?'),
+      prompt,
+    );
+    await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
   }
 
   testWidgets('without API keys it says where to add them', (tester) async {
     await withScreen(tester, (_) async {
-      expect(find.textContaining('No API keys configured'), findsOneWidget);
-      await tester.tap(find.text('Go Back'));
+      expect(
+        find.textContaining('needs an OpenAI or Google Gemini API key'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Go back'));
       await tester.pumpAndSettle();
       expect(results, [null]);
     });
@@ -168,10 +174,10 @@ void main() {
       (_) async {
         apis.pending = answer;
         await tester.enterText(
-          find.widgetWithText(TextField, 'Prompt'),
+          find.widgetWithText(TextField, 'What should it show?'),
           'a lighthouse',
         );
-        await tester.tap(find.text('Generate'));
+        await tester.tap(find.text('Create'));
         await tester.pump();
         expect(bindings.last, isFalse); // away on the internet
         Navigator.of(tester.element(find.byType(AiGenerationScreen))).pop();
@@ -201,7 +207,7 @@ void main() {
         'size': '1536x1024',
         'quality': 'medium',
       });
-      await tester.tap(find.text('Edit & Display'));
+      await tester.tap(find.text('Use this picture'));
       await tester.pumpAndSettle();
       expect(results.single, tinyPng);
     });
@@ -211,7 +217,7 @@ void main() {
     await withScreen(tester, openai: 'sk-test', (_) async {
       await generate(tester, '   ');
       expect(apis.requests, isEmpty);
-      expect(find.text('Edit & Display'), findsNothing);
+      expect(find.text('Use this picture'), findsNothing);
     });
   });
 
@@ -240,7 +246,7 @@ void main() {
     await withScreen(tester, openai: 'sk-test', (_) async {
       await generate(tester, 'cat');
       expect(apis.requests.last.url.host, 'cdn.example.com');
-      expect(find.text('Edit & Display'), findsOneWidget);
+      expect(find.text('Use this picture'), findsOneWidget);
     });
   });
 
@@ -267,9 +273,9 @@ void main() {
         await generate(tester, 'cat');
         expect(find.textContaining('Generation failed'), findsOneWidget);
         expect(find.textContaining(message), findsOneWidget);
-        expect(find.text('Edit & Display'), findsNothing);
+        expect(find.text('Use this picture'), findsNothing);
         // The button is usable again.
-        expect(find.text('Generate'), findsOneWidget);
+        expect(find.text('Create'), findsOneWidget);
       });
     });
   }
@@ -293,7 +299,7 @@ void main() {
         'aspectRatio': '4:3',
         'imageSize': '1K',
       });
-      expect(find.text('Edit & Display'), findsOneWidget);
+      expect(find.text('Use this picture'), findsOneWidget);
     });
   });
 

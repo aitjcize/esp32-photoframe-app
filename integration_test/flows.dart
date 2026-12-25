@@ -108,7 +108,7 @@ void appFlows({required bool onDevice}) {
     await tapThen(
       tester,
       find.text('Fake frame'),
-      find.text('Password Required'),
+      find.text('Password required'),
     );
     await tester.enterText(find.byType(TextField), 'pw');
     await tapThen(tester, find.text('Connect'), find.text('Trips'));
@@ -231,7 +231,7 @@ void appFlows({required bool onDevice}) {
       ),
     );
     await letAnimate(tester);
-    await tester.tap(find.byTooltip('Upload to album'));
+    await tester.tap(find.textContaining('Save to '));
     // Uploaded, and the editor closed back to the gallery.
     await waitFor(
       tester,
@@ -251,9 +251,9 @@ void appFlows({required bool onDevice}) {
   testWidgets('change settings and see the frame take them', (tester) async {
     await startApp(tester);
     await addFrame(tester);
-    await tapThen(tester, find.text('Settings'), find.text('Device Name'));
+    await tapThen(tester, find.text('Settings'), find.text('Frame name'));
 
-    await tapThen(tester, find.text('Device Name'), find.byType(AlertDialog));
+    await tapThen(tester, find.text('Frame name'), find.byType(AlertDialog));
     await tester.enterText(find.byType(TextField), 'Hallway');
     await tester.tap(find.text('Save'));
     await waitFor(
@@ -264,7 +264,7 @@ void appFlows({required bool onDevice}) {
     // Read back from the frame and shown.
     await pumpUntil(tester, find.widgetWithText(ListTile, 'Hallway'));
 
-    final autoRotate = find.widgetWithText(SwitchListTile, 'Auto Rotate');
+    final autoRotate = find.widgetWithText(SwitchListTile, 'Auto rotate');
     await letAnimate(tester); // the name dialog closing
     await tester.scrollUntilVisible(
       autoRotate,
@@ -301,10 +301,14 @@ void appFlows({required bool onDevice}) {
           home: ProvisioningScreen(isIOS: true, bluetooth: null),
         ),
       );
-      await tapThen(tester, find.text("I've Connected"), find.text('HomeNet'));
-      await tapThen(tester, find.text('HomeNet'), find.text('WiFi Password'));
+      await tapThen(
+        tester,
+        find.text('I have joined it'),
+        find.text('HomeNet'),
+      );
+      await tapThen(tester, find.text('HomeNet'), find.text('WiFi password'));
       await tester.enterText(
-        find.widgetWithText(TextField, 'WiFi Password'),
+        find.widgetWithText(TextField, 'WiFi password'),
         'hunter22',
       );
       expect(find.text('Spare'), findsOneWidget);
@@ -313,12 +317,12 @@ void appFlows({required bool onDevice}) {
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('Configure Device'),
+        find.text('Connect the frame'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Configure Device'));
+      await tester.tap(find.text('Connect the frame'));
       await pumpUntil(tester, find.textContaining('configured successfully'));
     }, toAp);
 

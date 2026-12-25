@@ -604,7 +604,7 @@ class _DevicesScreenState extends State<DevicesScreen>
     return showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Password Required'),
+        title: const Text('Password required'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

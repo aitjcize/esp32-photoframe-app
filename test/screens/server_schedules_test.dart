@@ -90,9 +90,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     if (settle) {
-      await scrollToAndTap(tester, find.text('Rotation Schedule'));
+      await scrollToAndTap(tester, find.text('Rotation schedule'));
     } else {
-      await tester.tap(find.text('Rotation Schedule'));
+      await tester.tap(find.text('Rotation schedule'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
     }

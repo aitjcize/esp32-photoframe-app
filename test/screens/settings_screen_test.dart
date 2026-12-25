@@ -55,16 +55,16 @@ void main() {
   testWidgets('waits for the config with a spinner', (tester) async {
     await pumpScreen(tester, providerFor(frame), const SettingsScreen());
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.text('Device Name'), findsNothing);
+    expect(find.text('Frame name'), findsNothing);
   });
 
   testWidgets('shows what the frame reports', (tester) async {
     await open(tester);
     expect(find.text('Study'), findsOneWidget);
     expect(find.text('HomeNet'), findsOneWidget);
-    expect(find.text('landscape'), findsOneWidget);
+    expect(find.text('Landscape'), findsOneWidget);
     expect(find.text('0°'), findsOneWidget);
-    expect(find.text('UTC0'), findsOneWidget);
+    expect(find.text('UTC'), findsOneWidget);
     expect(find.text('Rotate every 12 hours, every day'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Battery 80%'), 300);
     expect(find.text('3.90V'), findsOneWidget);
@@ -92,9 +92,9 @@ void main() {
     frame.systemInfo.addAll(fakeRadioInfo);
     await open(tester);
     // Nothing to configure on a radio that is always on
-    expect(find.text('Bluetooth Wake'), findsNothing);
+    expect(find.text('Bluetooth wake'), findsNothing);
     frame.unreachable = true;
-    await tester.tap(find.text('Device Name'));
+    await tester.tap(find.text('Frame name'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Kitchen');
     await tester.tap(find.text('Save'));
@@ -134,8 +134,8 @@ void main() {
 
   testWidgets('editing the device name saves it to the frame', (tester) async {
     await open(tester);
-    await tapTile(tester, 'Device Name');
-    expect(find.widgetWithText(AlertDialog, 'Device Name'), findsOneWidget);
+    await tapTile(tester, 'Frame name');
+    expect(find.widgetWithText(AlertDialog, 'Frame name'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '  Hall  ');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
@@ -150,7 +150,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(frame.patches, isEmpty);
-    expect(find.text('UTC0'), findsOneWidget);
+    expect(find.text('UTC'), findsOneWidget);
   });
 
   testWidgets(
@@ -162,7 +162,7 @@ void main() {
         'bt_wake_enabled': false,
       });
       final provider = await open(tester);
-      await tapTile(tester, 'Bluetooth Wake');
+      await tapTile(tester, 'Bluetooth wake');
       expect(find.text('Newbit module'), findsNothing);
       expect(find.textContaining('hardware inversion'), findsOneWidget);
       await tester.tap(find.text('Enable XY-MBO26A'));
@@ -189,7 +189,7 @@ void main() {
         SavedDevices.wakeTarget(prefs, provider.device!)!.mac,
         'AA:BB:CC:DD:EE:FF',
       );
-      await tapTile(tester, 'Bluetooth Wake');
+      await tapTile(tester, 'Bluetooth wake');
       await tester.tap(find.text('Enable XY-MBO26A'));
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
@@ -209,7 +209,7 @@ void main() {
       'bt_wake_mac': fakeRadioMac,
     });
     await open(tester);
-    await tapTile(tester, 'Bluetooth Wake');
+    await tapTile(tester, 'Bluetooth wake');
     expect(find.textContaining('XY-MBO'), findsNothing);
     expect(find.text('Newbit module'), findsNothing);
     expect(find.byType(DropdownButton<WakeMode>), findsNothing);
@@ -235,7 +235,7 @@ void main() {
         'bt_wake_mac': 'AA:BB:CC:DD:EE:FF',
       });
       final provider = await open(tester);
-      await tapTile(tester, 'Bluetooth Wake');
+      await tapTile(tester, 'Bluetooth wake');
       await tester.tap(find.text('Enable wake'));
       await tester.tap(find.text('XY-MBO26A'));
       await tester.pumpAndSettle();
@@ -390,7 +390,7 @@ void main() {
     testWidgets('a hotspot frame joins a network: the saved one by default, '
         'with its saved password', (tester) async {
       await connectWithWake(tester, 'hotspot');
-      expect(find.text('WiFi SSID'), findsNothing);
+      expect(find.text('WiFi network'), findsNothing);
       await tapTile(tester, 'WiFi: Hotspot');
       expect(find.widgetWithText(TextField, 'HomeNet'), findsOneWidget);
       expect(find.text('Leave empty to use the saved password'), findsOne);
@@ -450,13 +450,13 @@ void main() {
 
   testWidgets('WiFi sends the password only when one is typed', (tester) async {
     await open(tester);
-    await tapTile(tester, 'WiFi SSID');
+    await tapTile(tester, 'WiFi network');
     await tester.enterText(find.widgetWithText(TextField, 'SSID'), 'Other');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(frame.patches.last, {'wifi_ssid': 'Other'});
 
-    await tapTile(tester, 'WiFi SSID');
+    await tapTile(tester, 'WiFi network');
     await tester.enterText(
       find.widgetWithText(TextField, 'Password (leave empty to keep current)'),
       'secret',
@@ -475,14 +475,14 @@ void main() {
     await tester.tap(find.text('Portrait'));
     await tester.pumpAndSettle();
     expect(frame.patches.last, {'display_orientation': 'portrait'});
-    expect(find.text('portrait'), findsOneWidget);
+    expect(find.text('Portrait'), findsOneWidget);
 
-    await tapTile(tester, 'Display Rotation');
+    await tapTile(tester, 'Display rotation');
     await tester.tap(find.text('180°'));
     await tester.pumpAndSettle();
     expect(frame.patches.last, {'display_rotation_deg': 180});
 
-    await tapTile(tester, 'Storage Rotation Order');
+    await tapTile(tester, 'Storage rotation order');
     await tester.tap(find.text('Random'));
     await tester.pumpAndSettle();
     expect(frame.patches.last, {'sd_rotation_mode': 'random'});
@@ -491,12 +491,12 @@ void main() {
   testWidgets('switches send their new state', (tester) async {
     frame.config['auto_update'] = false;
     await open(tester);
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto Rotate'));
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto rotate'));
     await tester.pumpAndSettle();
     expect(frame.patches.last, {'auto_rotate': false});
 
-    await tester.scrollUntilVisible(find.text('Deep Sleep'), 300);
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Deep Sleep'));
+    await tester.scrollUntilVisible(find.text('Deep sleep'), 300);
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Deep sleep'));
     await tester.pumpAndSettle();
     expect(frame.patches.last, {'deep_sleep_enabled': false});
 
@@ -513,7 +513,7 @@ void main() {
 
   testWidgets('firmware without auto update hides it', (tester) async {
     await open(tester);
-    expect(find.text('IP Configuration'), findsNothing);
+    expect(find.text('IP configuration'), findsNothing);
     expect(find.text('Update firmware automatically'), findsNothing);
   });
 
@@ -530,10 +530,10 @@ void main() {
           'General',
           'Timezone',
           'Network',
-          'WiFi SSID',
-          'IP Configuration',
-          'DNS Server',
-          'NTP Server',
+          'WiFi network',
+          'IP configuration',
+          'DNS server',
+          'Time server (NTP)',
           'Password protection',
           'Home Assistant URL',
         ])
@@ -560,8 +560,8 @@ void main() {
       frame.config['ip_mode'] = 'dhcp';
       await open(tester);
       expect(find.text('Automatic (DHCP)'), findsNWidgets(2));
-      expect(find.text('IP Address'), findsNothing);
-      expect(find.text('DNS Server'), findsOneWidget);
+      expect(find.text('IP address'), findsNothing);
+      expect(find.text('DNS server'), findsOneWidget);
     });
 
     testWidgets('static IP shows address, netmask and gateway', (tester) async {
@@ -585,11 +585,11 @@ void main() {
     testWidgets('switching to static IP sends ip_mode', (tester) async {
       frame.config['ip_mode'] = 'dhcp';
       await open(tester);
-      await tapTile(tester, 'IP Configuration');
+      await tapTile(tester, 'IP configuration');
       await tester.tap(find.text('Static IP'));
       await tester.pumpAndSettle();
       expect(frame.patches.last, {'ip_mode': 'static'});
-      expect(find.text('IP Address'), findsOneWidget);
+      expect(find.text('IP address'), findsOneWidget);
     });
   });
 
@@ -612,18 +612,18 @@ void main() {
       expect(find.text('•' * 8), findsWidgets);
       expect(find.text('tok'), findsNothing);
       expect(find.text('X-Key: v'), findsOneWidget);
-      expect(find.text('Storage Rotation Order'), findsNothing);
+      expect(find.text('Storage rotation order'), findsNothing);
     });
 
     testWidgets('the custom header is saved as key and value', (tester) async {
       await open(tester);
-      await tapTile(tester, 'Custom Header');
+      await tapTile(tester, 'Custom header');
       await tester.enterText(
-        find.widgetWithText(TextField, 'Header Name'),
+        find.widgetWithText(TextField, 'Header name'),
         ' Authorization ',
       );
       await tester.enterText(
-        find.widgetWithText(TextField, 'Header Value'),
+        find.widgetWithText(TextField, 'Header value'),
         'Bearer x',
       );
       await tester.tap(find.text('Save'));
@@ -638,7 +638,7 @@ void main() {
       await open(tester);
       await scrollToAndTap(
         tester,
-        find.widgetWithText(SwitchListTile, 'Save Downloaded Images'),
+        find.widgetWithText(SwitchListTile, 'Save downloaded images'),
       );
       expect(frame.patches.last, {'save_downloaded_images': true});
     });
@@ -656,7 +656,7 @@ void main() {
 
     testWidgets('pre-cron firmware shows quiet hours', (tester) async {
       await open(tester);
-      await tester.scrollUntilVisible(find.text('Sleep From'), 300);
+      await tester.scrollUntilVisible(find.text('Sleep from'), 300);
       expect(find.text('22:30 – 07:00'), findsOneWidget);
       expect(find.text('22:30'), findsOneWidget);
       expect(find.text('07:00'), findsOneWidget);
@@ -664,7 +664,7 @@ void main() {
 
     testWidgets('picking a time sends minutes from midnight', (tester) async {
       await open(tester);
-      await tapTile(tester, 'Sleep Until');
+      await tapTile(tester, 'Sleep until');
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
       expect(frame.patches.last, {'sleep_schedule_end': 7 * 60});
@@ -674,7 +674,7 @@ void main() {
         'rotate_interval too', (tester) async {
       shrinkText(tester);
       await open(tester);
-      await tapTile(tester, 'Rotation Schedule');
+      await tapTile(tester, 'Rotation schedule');
       final screen = tester.widget<RotationScheduleScreen>(
         find.byType(RotationScheduleScreen),
       );
@@ -692,10 +692,10 @@ void main() {
       await open(tester);
       await scrollToAndTap(
         tester,
-        find.widgetWithText(SwitchListTile, 'Sleep Schedule'),
+        find.widgetWithText(SwitchListTile, 'Sleep schedule'),
       );
       expect(frame.patches.last, {'sleep_schedule_enabled': false});
-      expect(find.text('Sleep From'), findsNothing);
+      expect(find.text('Sleep from'), findsNothing);
     });
   });
 
@@ -723,18 +723,18 @@ void main() {
       tester,
     ) async {
       await open(tester);
-      await tester.scrollUntilVisible(find.text('Rotation Schedule'), 200);
+      await tester.scrollUntilVisible(find.text('Rotation schedule'), 200);
       expect(find.textContaining('Storage, shuffled'), findsOneWidget);
       expect(find.textContaining('URL: ha.local'), findsOneWidget);
-      expect(find.text('Storage Rotation Order'), findsNothing);
+      expect(find.text('Storage rotation order'), findsNothing);
       expect(find.text('Image URL'), findsNothing);
-      expect(find.text('Custom Header'), findsNothing);
+      expect(find.text('Custom header'), findsNothing);
     });
 
     testWidgets('the editor saves rotate_schedules alone', (tester) async {
       shrinkText(tester);
       await open(tester);
-      await tapTile(tester, 'Rotation Schedule');
+      await tapTile(tester, 'Rotation schedule');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(frame.patches.last.keys, ['rotate_schedules']);
@@ -762,7 +762,7 @@ void main() {
           null,
         ),
       );
-      await tapTile(tester, 'Export Config');
+      await tapTile(tester, 'Export settings');
       final exported = jsonDecode(clipboard.single) as Map<String, dynamic>;
       final url = (exported['rotate_schedules'] as List)[1] as Map;
       expect(url['url'], 'http://ha.local/dash.png');
@@ -774,7 +774,7 @@ void main() {
   testWidgets('a cron schedule is saved as edited', (tester) async {
     shrinkText(tester);
     await open(tester);
-    await tapTile(tester, 'Rotation Schedule');
+    await tapTile(tester, 'Rotation schedule');
     await tester.tap(find.text('At specific times'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
@@ -790,7 +790,7 @@ void main() {
   ) async {
     shrinkText(tester);
     await open(tester);
-    await tapTile(tester, 'Rotation Schedule');
+    await tapTile(tester, 'Rotation schedule');
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(frame.patches, isEmpty);
@@ -831,7 +831,7 @@ void main() {
       });
       await open(tester);
       captureClipboard(tester);
-      await tapTile(tester, 'Export Config');
+      await tapTile(tester, 'Export settings');
       final exported = jsonDecode(clipboard.single) as Map<String, dynamic>;
       expect(exported['device_name'], 'Study');
       expect(exported['timezone'], 'UTC0');
@@ -851,13 +851,13 @@ void main() {
     testWidgets('a failed export says so', (tester) async {
       await open(tester);
       frame.failures['GET /api/config'] = 500;
-      await tapTile(tester, 'Export Config');
+      await tapTile(tester, 'Export settings');
       expect(find.textContaining('Export failed'), findsOneWidget);
     });
 
     testWidgets('import posts the pasted config and reloads', (tester) async {
       final provider = await open(tester);
-      await tapTile(tester, 'Import Config');
+      await tapTile(tester, 'Import settings');
       await tester.enterText(
         find.byType(TextField),
         '{"timezone": "JST-9", "deep_sleep_enabled": false, "bt_wake_enabled": true, "BT_WAKE_MAC": "", "BT_Wake_Mode": "link"}',
@@ -876,7 +876,7 @@ void main() {
       tester,
     ) async {
       await open(tester);
-      await tapTile(tester, 'Import Config');
+      await tapTile(tester, 'Import settings');
       await tester.enterText(find.byType(TextField), '{not json');
       await tester.tap(find.text('Import'));
       await tester.pumpAndSettle();
@@ -886,10 +886,10 @@ void main() {
 
     testWidgets('an empty or cancelled import sends nothing', (tester) async {
       await open(tester);
-      await tapTile(tester, 'Import Config');
+      await tapTile(tester, 'Import settings');
       await tester.tap(find.text('Import'));
       await tester.pumpAndSettle();
-      await tapTile(tester, 'Import Config');
+      await tapTile(tester, 'Import settings');
       await tester.enterText(find.byType(TextField), '{}');
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
@@ -902,7 +902,7 @@ void main() {
       tester,
     ) async {
       final provider = await open(tester);
-      await tapTile(tester, 'Put Device to Sleep');
+      await tapTile(tester, 'Put the frame to sleep');
       await tester.tap(find.widgetWithText(FilledButton, 'Sleep'));
       await tester.pumpAndSettle();
       expect(frame.asleep, isTrue);
@@ -913,7 +913,7 @@ void main() {
 
     testWidgets('cancelled sleep sends nothing', (tester) async {
       await open(tester);
-      await tapTile(tester, 'Put Device to Sleep');
+      await tapTile(tester, 'Put the frame to sleep');
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(frame.asleep, isFalse);
@@ -922,11 +922,11 @@ void main() {
     testWidgets('a refused sleep stays and says why', (tester) async {
       await open(tester);
       frame.failures['POST /api/sleep'] = 500;
-      await tapTile(tester, 'Put Device to Sleep');
+      await tapTile(tester, 'Put the frame to sleep');
       await tester.tap(find.widgetWithText(FilledButton, 'Sleep'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Failed: ApiException(500)'), findsOneWidget);
-      expect(find.text('Factory Reset'), findsOneWidget);
+      expect(find.text('Factory reset'), findsOneWidget);
     });
 
     testWidgets('factory reset, once confirmed, resets and leaves', (
@@ -943,7 +943,7 @@ void main() {
       const other = Device(name: 'Other', host: 'other.local');
       await SavedDevices.addDevice(frameDevice);
       await SavedDevices.addDevice(other);
-      await tapTile(tester, 'Factory Reset');
+      await tapTile(tester, 'Factory reset');
       expect(find.textContaining('cannot be undone'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Reset'));
       await tester.pumpAndSettle();
@@ -957,7 +957,7 @@ void main() {
       await open(tester);
       await SavedDevices.addDevice(frameDevice);
       frame.failures['POST /api/factory-reset'] = 500;
-      await tapTile(tester, 'Factory Reset');
+      await tapTile(tester, 'Factory reset');
       await tester.tap(find.widgetWithText(FilledButton, 'Reset'));
       await tester.pumpAndSettle();
       expect(frame.factoryReset, isFalse);
@@ -1201,7 +1201,7 @@ void main() {
         expect(
           find.text(
             result == 'success'
-                ? 'Update successful! Device will reboot...'
+                ? 'Installed. The frame restarts now.'
                 : 'Signature mismatch',
           ),
           findsOneWidget,
@@ -1232,10 +1232,7 @@ void main() {
           await tester.pump(const Duration(seconds: 11));
         }
         await poll(tester, 3);
-        expect(
-          find.text('Update successful! Device will reboot...'),
-          findsOneWidget,
-        );
+        expect(find.text('Installed. The frame restarts now.'), findsOneWidget);
         expect(frame.requestsTo('POST', '/api/ota/update'), hasLength(1));
         if (!reply.isCompleted) reply.complete();
         await tester.pumpAndSettle();
@@ -1327,13 +1324,10 @@ void main() {
           .headers;
       expect(headers.containsKey('x-ota-channel'), isFalse);
       expect(headers.containsKey('x-ota-version'), isFalse);
-      expect(find.text('Downloading firmware...'), findsOneWidget);
+      expect(find.text('Downloading firmware…'), findsOneWidget);
       expect(find.text('40%'), findsOneWidget);
       await poll(tester, 2);
-      expect(
-        find.text('Update successful! Device will reboot...'),
-        findsOneWidget,
-      );
+      expect(find.text('Installed. The frame restarts now.'), findsOneWidget);
     });
 
     testWidgets('a cancelled install sends nothing', (tester) async {

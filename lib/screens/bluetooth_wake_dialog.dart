@@ -475,7 +475,7 @@ class _BluetoothWakeSettingsState extends State<BluetoothWakeSettings> {
     final pins = widget.config.pins;
     final builtin = widget.config.builtin;
     return AlertDialog(
-      title: const Text('Bluetooth Wake'),
+      title: const Text('Bluetooth wake'),
       scrollable: true,
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

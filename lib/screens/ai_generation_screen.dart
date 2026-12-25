@@ -281,7 +281,7 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('AI Image Generation')),
+      appBar: AppBar(title: const Text('Create a picture')),
       body: !_hasApiKeys
           ? Center(
               child: Padding(
@@ -292,13 +292,14 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
                     const Icon(Icons.key_off, size: 48),
                     const SizedBox(height: 16),
                     const Text(
-                      'No API keys configured.\n\nGo to Settings and add an OpenAI or Google Gemini API key.',
+                      'This needs an OpenAI or Google Gemini API key. Add one in the '
+                      "frame's settings, under AI image generation.",
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 16),
                     FilledButton(
                       onPressed: () => Navigator.pop(context),
-                      child: const Text('Go Back'),
+                      child: const Text('Go back'),
                     ),
                   ],
                 ),
@@ -351,8 +352,8 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
                   controller: _promptController,
                   maxLines: 4,
                   decoration: const InputDecoration(
-                    labelText: 'Prompt',
-                    hintText: 'Describe the image you want to generate...',
+                    labelText: 'What should it show?',
+                    hintText: 'A lighthouse at dusk, painted in oil',
                     border: OutlineInputBorder(),
                     alignLabelWithHint: true,
                   ),
@@ -372,7 +373,7 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
                           ),
                         )
                       : const Icon(Icons.auto_awesome),
-                  label: Text(_generating ? 'Generating...' : 'Generate'),
+                  label: Text(_generating ? 'Creating…' : 'Create'),
                 ),
                 const SizedBox(height: 16),
 
@@ -388,8 +389,8 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
                       Expanded(
                         child: FilledButton.icon(
                           onPressed: _useImage,
-                          icon: const Icon(Icons.edit),
-                          label: const Text('Edit & Display'),
+                          icon: const Icon(Icons.check),
+                          label: const Text('Use this picture'),
                         ),
                       ),
                       const SizedBox(width: 8),

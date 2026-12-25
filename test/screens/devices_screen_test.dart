@@ -359,7 +359,7 @@ void main() {
       discovery.found = [discovered];
       await open(tester);
       await tapAndSettle(tester, find.text('Frame'));
-      expect(find.text('Password Required'), findsOneWidget);
+      expect(find.text('Password required'), findsOneWidget);
       expect(find.textContaining('Frame is password-protected'), findsOne);
       await tester.enterText(find.byType(TextField), 'pw');
       await tapAndSettle(tester, find.text('Connect'));
@@ -401,7 +401,7 @@ void main() {
       );
       await open(tester);
       await tapAndSettle(tester, find.text('Study'));
-      expect(find.text('Password Required'), findsNothing);
+      expect(find.text('Password required'), findsNothing);
       expect(find.text(routeMarker('/frame')), findsOneWidget);
     });
 
@@ -417,7 +417,7 @@ void main() {
       await tapAndSettle(tester, find.text('Enter an address'));
       await tester.enterText(find.byType(TextField), ' frame ');
       await tapAndSettle(tester, find.text('Connect'));
-      expect(find.text('Password Required'), findsNothing);
+      expect(find.text('Password required'), findsNothing);
       expect(provider.device!.password, 'pw');
     });
 

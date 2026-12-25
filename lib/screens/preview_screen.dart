@@ -718,7 +718,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
     if (api == null) return;
 
     setState(() => _uploading = true);
-    _showSendingDialog('Sending to display...');
+    _showSendingDialog('Sending it to the frame…');
 
     try {
       final epdgz = await _processForDevice();
@@ -728,16 +728,16 @@ class _PreviewScreenState extends State<PreviewScreen> {
       if (!mounted) return;
       Navigator.pop(context); // dismiss spinner
       setState(() => _uploading = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Image displayed')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('The frame shows the new picture')),
+      );
     } catch (e) {
       if (!mounted) return;
       Navigator.pop(context); // dismiss spinner
       setState(() => _uploading = false);
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ).showSnackBar(SnackBar(content: Text('The frame was not updated: $e')));
     }
   }
 
@@ -750,7 +750,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
     final album = widget.album ?? 'Default';
 
     setState(() => _uploading = true);
-    _showSendingDialog('Uploading to album...');
+    _showSendingDialog('Saving it on the frame…');
 
     try {
       // Process for device and generate thumbnail in parallel.
@@ -800,14 +800,14 @@ class _PreviewScreenState extends State<PreviewScreen> {
       Navigator.pop(context, true); // close editor
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Image uploaded')));
+      ).showSnackBar(const SnackBar(content: Text('Saved on the frame')));
     } catch (e) {
       if (!mounted) return;
       Navigator.pop(context); // dismiss spinner
       setState(() => _uploading = false);
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('Upload failed: $e')));
+      ).showSnackBar(SnackBar(content: Text('Could not save the photo: $e')));
     }
   }
 
@@ -815,47 +815,52 @@ class _PreviewScreenState extends State<PreviewScreen> {
   Widget build(BuildContext context) {
     if (_initializing) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Image Processing')),
+        appBar: AppBar(title: const Text('Edit photo')),
         body: const Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               CircularProgressIndicator(),
               SizedBox(height: 16),
-              Text('Loading...'),
+              Text('Opening the photo…'),
             ],
           ),
         ),
       );
     }
 
+    final ready = _prepared != null && !_uploading && !_processing;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Image Processing'),
-        actions: [
-          IconButton(
-            onPressed: _prepared != null && !_uploading && !_processing
-                ? _displayImage
-                : null,
-            icon: const Icon(Icons.cast),
-            tooltip: 'Display on frame',
-          ),
-          IconButton(
-            onPressed: _prepared != null && !_uploading && !_processing
-                ? _uploadToAlbum
-                : null,
-            icon: const Icon(Icons.upload),
-            tooltip: 'Upload to album',
-          ),
-          const SizedBox(width: 4),
-        ],
+      appBar: AppBar(title: const Text('Edit photo')),
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: ready ? _displayImage : null,
+                child: const Text('Show now'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton(
+                onPressed: ready ? _uploadToAlbum : null,
+                child: Text(
+                  'Save to ${widget.album ?? 'Default'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
       body: ListView(
         physics: _isTouching ? const NeverScrollableScrollPhysics() : null,
         padding: const EdgeInsets.all(16),
         children: [
-          // Preview image — always show something
-          if (true) ...[
+          ...[
             Stack(
               alignment: Alignment.topRight,
               children: [
@@ -981,7 +986,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                'Drag to pan, pinch to zoom on the preview above',
+                'Drag the picture to move it, pinch to zoom',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -1050,7 +1055,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
           // Dithering algorithm
           _buildDropdown<DitherAlgorithm>(
-            'Dithering Algorithm',
+            'Dithering',
             _ditherAlgorithm,
             {
               DitherAlgorithm.floydSteinberg: 'Floyd-Steinberg',
@@ -1067,7 +1072,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
           // Color method
           _buildDropdown<ColorMethod>(
-            'Color Matching',
+            'Color matching',
             _colorMethod,
             {ColorMethod.rgb: 'RGB', ColorMethod.lab: 'LAB'},
             (v) {
@@ -1092,7 +1097,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
           // Tone mode
           _buildDropdown<ToneMode>(
-            'Tone Mapping',
+            'Tone mapping',
             _toneMode,
             {ToneMode.contrast: 'Contrast', ToneMode.scurve: 'S-Curve'},
             (v) {
@@ -1115,16 +1120,20 @@ class _PreviewScreenState extends State<PreviewScreen> {
               setState(() => _strength = v);
               _onParamChanged();
             }),
-            _buildSlider('Shadow Boost', _shadowBoost, -1.0, 1.0, (v) {
+            _buildSlider('Shadow boost', _shadowBoost, -1.0, 1.0, (v) {
               setState(() => _shadowBoost = v);
               _onParamChanged();
             }),
-            _buildSlider('Highlight Compress', _highlightCompress, 0.5, 5.0, (
-              v,
-            ) {
-              setState(() => _highlightCompress = v);
-              _onParamChanged();
-            }),
+            _buildSlider(
+              'Highlight compression',
+              _highlightCompress,
+              0.5,
+              5.0,
+              (v) {
+                setState(() => _highlightCompress = v);
+                _onParamChanged();
+              },
+            ),
             _buildSlider('Midpoint', _midpoint, 0.3, 0.7, (v) {
               setState(() => _midpoint = v);
               _onParamChanged();
@@ -1133,9 +1142,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
           // Compress dynamic range
           SwitchListTile(
-            title: const Text('Compress Dynamic Range'),
+            title: const Text('Compress dynamic range'),
             subtitle: const Text(
-              'Map brightness to display\'s actual white/black point',
+              'Fit the brightness to what the panel can show',
             ),
             value: _compressDynamicRange,
             contentPadding: EdgeInsets.zero,

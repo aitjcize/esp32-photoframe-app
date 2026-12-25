@@ -154,7 +154,7 @@ void main() {
       find.descendant(
         of: find
             .ancestor(
-              of: find.text('Shadow Boost'),
+              of: find.text('Shadow boost'),
               matching: find.byType(Column),
             )
             .first,
@@ -238,7 +238,7 @@ void main() {
     await choose<ColorMethod>(tester, 'LAB');
     await choose<ToneMode>(tester, 'S-Curve');
     expect(find.text('Midpoint'), findsOneWidget);
-    await tester.tap(find.text('Compress Dynamic Range'));
+    await tester.tap(find.text('Compress dynamic range'));
     await tester.pump(const Duration(milliseconds: 500));
     final before = tester.widget<Image>(dithered()).image;
     await tester.drag(find.byType(Slider).first, const Offset(200, 0));
@@ -267,10 +267,7 @@ void main() {
       await open(tester);
       await tester.tap(find.text('Custom').first);
       await tester.pump();
-      expect(
-        find.text('Drag to pan, pinch to zoom on the preview above'),
-        findsOne,
-      );
+      expect(find.text('Drag the picture to move it, pinch to zoom'), findsOne);
       final preview = find.byType(ClipRRect).first;
       await tester.drag(preview, const Offset(40, 10));
       await pumpUntil(tester, () => dithered().evaluate().isNotEmpty);
@@ -284,12 +281,13 @@ void main() {
       tester,
     ) async {
       await open(tester);
-      await tester.tap(find.byTooltip('Display on frame'));
+      await tester.tap(find.text('Show now'));
       await tester.pump();
-      expect(find.text('Sending to display...'), findsOneWidget);
+      expect(find.text('Sending it to the frame…'), findsOneWidget);
       await pumpUntil(
         tester,
-        () => find.text('Image displayed').evaluate().isNotEmpty,
+        () =>
+            find.text('The frame shows the new picture').evaluate().isNotEmpty,
       );
       final part = frame.uploads.single.part('image');
       expect(frame.uploads.single.album, isNull);
@@ -304,7 +302,7 @@ void main() {
     ) async {
       frame.config['display_orientation'] = 'portrait';
       await open(tester);
-      await tester.tap(find.byTooltip('Display on frame'));
+      await tester.tap(find.text('Show now'));
       await pumpUntil(tester, () => frame.uploads.isNotEmpty);
       expect(
         gzip.decode(frame.uploads.single.part('image').bytes),
@@ -315,22 +313,22 @@ void main() {
     testWidgets('a refused display says why', (tester) async {
       frame.failures['POST /api/display-image'] = 500;
       await open(tester);
-      await tester.tap(find.byTooltip('Display on frame'));
+      await tester.tap(find.text('Show now'));
       await pumpUntil(
         tester,
         () => find
-            .textContaining('Failed: ApiException(500)')
+            .textContaining('The frame was not updated: ApiException(500)')
             .evaluate()
             .isNotEmpty,
       );
-      expect(find.text('Sending to display...'), findsNothing);
+      expect(find.text('Sending it to the frame…'), findsNothing);
     });
 
     testWidgets('upload stores image and thumbnail in the album and closes', (
       tester,
     ) async {
       await open(tester);
-      await tester.tap(find.byTooltip('Upload to album'));
+      await tester.tap(find.textContaining('Save to '));
       await pumpUntil(tester, () => results.isNotEmpty);
       expect(results.single, isTrue);
       final upload = frame.uploads.single;
@@ -344,16 +342,19 @@ void main() {
       );
       expect(thumb.filename, image.filename.replaceAll('.epdgz', '.jpg'));
       expect(img.decodeJpg(thumb.bytes)!.width, 40);
-      expect(find.text('Image uploaded'), findsWidgets);
+      expect(find.text('Saved on the frame'), findsWidgets);
     });
 
     testWidgets('a refused upload stays in the editor', (tester) async {
       frame.failures['POST /api/upload'] = 507;
       await open(tester);
-      await tester.tap(find.byTooltip('Upload to album'));
+      await tester.tap(find.textContaining('Save to '));
       await pumpUntil(
         tester,
-        () => find.textContaining('Upload failed').evaluate().isNotEmpty,
+        () => find
+            .textContaining('Could not save the photo')
+            .evaluate()
+            .isNotEmpty,
       );
       expect(results, isEmpty);
       expect(find.byType(PreviewScreen), findsOneWidget);
@@ -374,9 +375,9 @@ void main() {
     testWidgets('is woken to display the edited image', (tester) async {
       await open(tester);
       frame.unreachable = true;
-      await tester.tap(find.byTooltip('Display on frame'));
+      await tester.tap(find.text('Show now'));
       await pumpUntil(tester, () => shows('Waking the frame'));
-      await pumpUntil(tester, () => shows('Image displayed'));
+      await pumpUntil(tester, () => shows('The frame shows the new picture'));
       await tester.pumpAndSettle();
       expect(ble.calls, contains('connect $fakeRadioMac'));
       expect(ble.calls, isNot(contains('scan')));
@@ -388,7 +389,7 @@ void main() {
     testWidgets('is woken to upload it', (tester) async {
       await open(tester);
       frame.unreachable = true;
-      await tester.tap(find.byTooltip('Upload to album'));
+      await tester.tap(find.textContaining('Save to '));
       await pumpUntil(tester, () => results.isNotEmpty);
       expect(results.single, isTrue);
       expect(ble.calls, contains('connect $fakeRadioMac'));
@@ -398,8 +399,8 @@ void main() {
 
     testWidgets('one that is awake gets no Bluetooth', (tester) async {
       await open(tester);
-      await tester.tap(find.byTooltip('Display on frame'));
-      await pumpUntil(tester, () => shows('Image displayed'));
+      await tester.tap(find.text('Show now'));
+      await pumpUntil(tester, () => shows('The frame shows the new picture'));
       expect(ble.calls, isEmpty);
     });
 
@@ -407,12 +408,12 @@ void main() {
       await open(tester);
       frame.unreachable = true;
       ble.on = false;
-      await tester.tap(find.byTooltip('Upload to album'));
+      await tester.tap(find.textContaining('Save to '));
       await pumpUntil(tester, () => shows('Turn on Bluetooth'));
       await tester.tap(find.text('Cancel'));
       await pumpUntil(
         tester,
-        () => shows('Upload failed: The frame is still asleep.'),
+        () => shows('Could not save the photo: The frame is still asleep.'),
       );
       expect(results, isEmpty);
       expect(dithered(), findsWidgets);
@@ -420,7 +421,7 @@ void main() {
       // And it can still be sent
       ble.on = true;
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Upload to album'));
+      await tester.tap(find.textContaining('Save to '));
       await pumpUntil(tester, () => results.isNotEmpty);
       expect(frame.uploads, hasLength(1));
     });
@@ -453,7 +454,7 @@ void main() {
       expect(provider.asleep, isTrue);
       expect(ble.calls, isEmpty);
       expect(dithered(), findsWidgets);
-      await tester.tap(find.byTooltip('Display on frame'));
+      await tester.tap(find.text('Show now'));
       await pumpUntil(tester, () => frame.uploads.isNotEmpty);
       await pumpUntil(tester, () => !provider.asleep);
     });

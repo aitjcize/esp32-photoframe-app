@@ -6,6 +6,7 @@ import '../models/device.dart';
 import '../models/server.dart';
 import '../providers/server_provider.dart';
 import '../services/saved_devices.dart';
+import '../widgets/settings_group.dart';
 import '../services/server_client.dart';
 
 final serverProjectUrl = Uri.parse(
@@ -182,8 +183,10 @@ class _SignInState extends State<_SignIn> {
           decoration: const InputDecoration(
             labelText: 'Server address',
             hintText: ServerProvider.usualAddress,
+            border: OutlineInputBorder(),
           ),
         ),
+        const SizedBox(height: 12),
         AutofillGroup(
           child: Column(
             children: [
@@ -193,15 +196,22 @@ class _SignInState extends State<_SignIn> {
                 autocorrect: false,
                 autofillHints: const [AutofillHints.username],
                 textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(labelText: 'Username'),
+                decoration: const InputDecoration(
+                  labelText: 'Username',
+                  border: OutlineInputBorder(),
+                ),
               ),
+              const SizedBox(height: 12),
               TextField(
                 controller: _password,
                 enabled: !_busy,
                 obscureText: true,
                 autofillHints: const [AutofillHints.password],
                 onSubmitted: (_) => _connect(),
-                decoration: const InputDecoration(labelText: 'Password'),
+                decoration: const InputDecoration(
+                  labelText: 'Password',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ],
           ),
@@ -296,51 +306,60 @@ class _ServerFramesState extends State<_ServerFrames> {
   Widget build(BuildContext context) {
     final server = context.watch<ServerProvider>();
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.only(top: 8),
       children: [
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.dns_outlined),
-          title: Text('${server.address}'),
-          subtitle: Text('Signed in as ${server.username}'),
-          trailing: TextButton(
-            onPressed: server.disconnect,
-            child: const Text('Sign out'),
-          ),
+        SettingsGroup(
+          title: 'Account',
+          children: [
+            ListTile(
+              title: Text('${server.address}'),
+              subtitle: Text('Signed in as ${server.username}'),
+              trailing: TextButton(
+                onPressed: server.disconnect,
+                child: const Text('Sign out'),
+              ),
+            ),
+          ],
         ),
-        const Divider(),
-        Text('Your frames', style: Theme.of(context).textTheme.titleMedium),
-        if (_error case final error?) ...[
-          const SizedBox(height: 8),
-          Text(
-            error,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton(onPressed: _load, child: const Text('Try again')),
-          ),
-        ] else if (_devices == null)
-          const Padding(
-            padding: EdgeInsets.all(24),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (_devices!.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
-            child: Text('No frames on your WiFi are saved in the app yet.'),
-          ),
-        for (final device in _devices ?? const <Device>[])
-          _tile(
-            device,
-            matchServerFrame(_frames, frameId: device.id, host: device.host),
-          ),
+        SettingsGroup(
+          title: 'Your frames',
+          children: [
+            if (_error case final error?)
+              ListTile(
+                title: Text(
+                  error,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+                trailing: TextButton(
+                  onPressed: _load,
+                  child: const Text('Try again'),
+                ),
+              )
+            else if (_devices == null)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_devices!.isEmpty)
+              const ListTile(
+                title: Text('No frames on your WiFi are saved in the app yet.'),
+              ),
+            for (final device in _devices ?? const <Device>[])
+              _tile(
+                device,
+                matchServerFrame(
+                  _frames,
+                  frameId: device.id,
+                  host: device.host,
+                ),
+              ),
+          ],
+        ),
       ],
     );
   }
 
   Widget _tile(Device device, ServerFrame? frame) => ListTile(
-    contentPadding: EdgeInsets.zero,
     title: Text(device.name),
     subtitle: Text(
       frame == null

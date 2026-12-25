@@ -18,6 +18,8 @@ import '../services/hostname.dart';
 import '../services/saved_devices.dart';
 import '../services/server_client.dart';
 import '../services/server_schedules.dart';
+import '../services/timezone_label.dart';
+import '../widgets/settings_group.dart';
 import 'bluetooth_wake_dialog.dart';
 import 'frame_screen.dart';
 import 'hotspot_join_dialog.dart';
@@ -61,522 +63,566 @@ class SettingsScreen extends StatelessWidget {
       body: config == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(
+              padding: const EdgeInsets.only(top: 8),
               children: [
-                // === General ===
-                _SectionHeader('General'),
-                ListTile(
-                  title: const Text('Device Name'),
-                  subtitle: Text(config.deviceName),
-                  trailing: const Icon(Icons.edit),
-                  onTap: () => _editText(
-                    context,
-                    provider,
-                    'Device Name',
-                    config.deviceName,
-                    'device_name',
-                  ),
-                ),
-                ListTile(
-                  title: const Text('Orientation'),
-                  subtitle: Text(config.displayOrientation),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _showPicker(
-                    context,
-                    provider,
-                    'Display Orientation',
-                    'display_orientation',
-                    {'landscape': 'Landscape', 'portrait': 'Portrait'},
-                  ),
-                ),
-                ListTile(
-                  title: const Text('Display Rotation'),
-                  subtitle: Text('${config.displayRotationDeg}\u00B0'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _showPicker(
-                    context,
-                    provider,
-                    'Display Rotation',
-                    'display_rotation_deg',
-                    {
-                      0: '0\u00B0',
-                      90: '90\u00B0',
-                      180: '180\u00B0',
-                      270: '270\u00B0',
-                    },
-                  ),
-                ),
-                ListTile(
-                  title: const Text('Timezone'),
-                  subtitle: Text(
-                    config.timezone.isEmpty ? 'Not set' : config.timezone,
-                  ),
-                  trailing: const Icon(Icons.edit),
-                  onTap: () => _editText(
-                    context,
-                    provider,
-                    'Timezone',
-                    config.timezone,
-                    'timezone',
-                  ),
-                ),
-
-                // === Network ===
-                _SectionHeader('Network'),
-                if (config.isHotspot)
-                  ListTile(
-                    title: const Text('WiFi: Hotspot'),
-                    subtitle: const Text('Tap to put the frame on your WiFi'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _switchToHomeWifi(context, provider),
-                  )
-                else ...[
-                  ListTile(
-                    title: const Text('WiFi SSID'),
-                    subtitle: Text(
-                      config.wifiSsid.isEmpty ? 'Not set' : config.wifiSsid,
-                    ),
-                    trailing: const Icon(Icons.edit),
-                    onTap: () => _editWifi(context, provider),
-                  ),
-                  if (config.supportsWifiMode)
+                SettingsGroup(
+                  title: 'General',
+                  children: [
                     ListTile(
-                      title: const Text('Hotspot'),
-                      subtitle: const Text(
-                        'For a place without WiFi: the frame makes its own',
-                      ),
+                      title: const Text('Frame name'),
+                      subtitle: Text(config.deviceName),
                       trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _switchToHotspot(context, provider),
+                      onTap: () => _editText(
+                        context,
+                        provider,
+                        'Frame name',
+                        config.deviceName,
+                        'device_name',
+                      ),
                     ),
-                ],
-                // Static IP and DNS (#43) render only when the firmware reports ip_mode.
-                if (config.supportsStaticIp) ...[
-                  ListTile(
-                    title: const Text('IP Configuration'),
-                    subtitle: Text(
-                      config.ipMode == 'static'
-                          ? 'Static IP'
-                          : 'Automatic (DHCP)',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _showPicker(
-                      context,
-                      provider,
-                      'IP Configuration',
-                      'ip_mode',
-                      {'dhcp': 'Automatic (DHCP)', 'static': 'Static IP'},
-                    ),
-                  ),
-                  if (config.ipMode == 'static') ...[
                     ListTile(
-                      title: const Text('IP Address'),
+                      title: const Text('Orientation'),
                       subtitle: Text(
-                        config.staticIp.isEmpty ? 'Not set' : config.staticIp,
+                        config.displayOrientation == 'portrait'
+                            ? 'Portrait'
+                            : 'Landscape',
                       ),
-                      trailing: const Icon(Icons.edit),
-                      onTap: () => _editText(
-                        context,
-                        provider,
-                        'IP Address',
-                        config.staticIp,
-                        'static_ip',
-                      ),
-                    ),
-                    ListTile(
-                      title: const Text('Netmask'),
-                      subtitle: Text(config.staticNetmask),
-                      trailing: const Icon(Icons.edit),
-                      onTap: () => _editText(
-                        context,
-                        provider,
-                        'Netmask',
-                        config.staticNetmask,
-                        'static_netmask',
-                      ),
-                    ),
-                    ListTile(
-                      title: const Text('Gateway'),
-                      subtitle: Text(
-                        config.staticGateway.isEmpty
-                            ? 'Not set'
-                            : config.staticGateway,
-                      ),
-                      trailing: const Icon(Icons.edit),
-                      onTap: () => _editText(
-                        context,
-                        provider,
-                        'Gateway',
-                        config.staticGateway,
-                        'static_gateway',
-                      ),
-                    ),
-                  ],
-                  ListTile(
-                    title: const Text('DNS Server'),
-                    subtitle: Text(
-                      config.dnsServer.isEmpty
-                          ? (config.ipMode == 'static'
-                                ? 'Gateway (default)'
-                                : 'Automatic (DHCP)')
-                          : config.dnsServer,
-                    ),
-                    trailing: const Icon(Icons.edit),
-                    onTap: () => _editText(
-                      context,
-                      provider,
-                      'DNS Server',
-                      config.dnsServer,
-                      'dns_server',
-                    ),
-                  ),
-                ],
-                ListTile(
-                  title: const Text('NTP Server'),
-                  subtitle: Text(
-                    config.ntpServer.isEmpty ? 'Not set' : config.ntpServer,
-                  ),
-                  trailing: const Icon(Icons.edit),
-                  onTap: () => _editText(
-                    context,
-                    provider,
-                    'NTP Server',
-                    config.ntpServer,
-                    'ntp_server',
-                  ),
-                ),
-                // Only firmware that has the setting reports it.
-                if (config.httpAuthEnabled != null)
-                  ListTile(
-                    title: const Text('Password protection'),
-                    subtitle: Text(
-                      '${config.httpAuthEnabled! ? 'On' : 'Off'} \u2022 '
-                      '${provider.hasPassword ? 'password saved in this app' : 'no password saved in this app'}',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _passwordProtection(
-                      context,
-                      provider,
-                      config.httpAuthEnabled!,
-                    ),
-                  ),
-                ListTile(
-                  title: const Text('Home Assistant URL'),
-                  subtitle: Text(
-                    config.haUrl.isEmpty ? 'Not set' : config.haUrl,
-                  ),
-                  trailing: const Icon(Icons.edit),
-                  onTap: () => _editText(
-                    context,
-                    provider,
-                    'Home Assistant URL',
-                    config.haUrl,
-                    'ha_url',
-                  ),
-                ),
-
-                // === Auto Rotate ===
-                _SectionHeader('Auto Rotate'),
-                SwitchListTile(
-                  title: const Text('Auto Rotate'),
-                  subtitle: const Text('Automatically cycle through images'),
-                  value: config.autoRotate,
-                  onChanged: (v) =>
-                      _save(context, provider, {'auto_rotate': v}),
-                ),
-                if (config.rotateSchedules != null)
-                  // Every source setting is a schedule's (#180)
-                  ListTile(
-                    title: const Text('Rotation Schedule'),
-                    subtitle: Text(
-                      cardsFromSchedules(
-                        config.rotateSchedules!,
-                      ).map(describeSchedule).join('\n'),
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _editSchedules(context, provider, config),
-                  )
-                else ...[
-                  ListTile(
-                    title: const Text('Rotation Schedule'),
-                    subtitle: Text(summarizeSchedule(config.rotateCron)),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _editSchedule(context, provider, config),
-                  ),
-                  ListTile(
-                    title: const Text('Source'),
-                    subtitle: Text(
-                      config.rotationMode == 'url' ? 'URL' : 'Storage',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _showPicker(
-                      context,
-                      provider,
-                      'Rotation Source',
-                      'rotation_mode',
-                      {'storage': 'Storage', 'url': 'URL'},
-                    ),
-                  ),
-                  if (config.rotationMode == 'storage')
-                    ListTile(
-                      title: const Text('Storage Rotation Order'),
-                      subtitle: Text(config.sdRotationMode),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => _showPicker(
                         context,
                         provider,
-                        'Storage Rotation Order',
-                        'sd_rotation_mode',
-                        {'sequential': 'Sequential', 'random': 'Random'},
+                        'Orientation',
+                        'display_orientation',
+                        {'landscape': 'Landscape', 'portrait': 'Portrait'},
                       ),
                     ),
-                  if (config.rotationMode == 'url') ...[
                     ListTile(
-                      title: const Text('Image URL'),
-                      subtitle: Text(
-                        config.imageUrl.isEmpty ? 'Not set' : config.imageUrl,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: const Icon(Icons.edit),
-                      onTap: () => _editText(
+                      title: const Text('Display rotation'),
+                      subtitle: Text('${config.displayRotationDeg}\u00B0'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _showPicker(
                         context,
                         provider,
-                        'Image URL',
-                        config.imageUrl,
-                        'image_url',
-                      ),
-                    ),
-                    SwitchListTile(
-                      title: const Text('Save Downloaded Images'),
-                      value: config.saveDownloadedImages,
-                      onChanged: (v) => _save(context, provider, {
-                        'save_downloaded_images': v,
-                      }),
-                    ),
-                    ListTile(
-                      title: const Text('Access Token'),
-                      subtitle: Text(
-                        config.accessToken.isEmpty ? 'Not set' : '\u2022' * 8,
-                      ),
-                      trailing: const Icon(Icons.edit),
-                      onTap: () => _editText(
-                        context,
-                        provider,
-                        'Access Token',
-                        config.accessToken,
-                        'access_token',
+                        'Display rotation',
+                        'display_rotation_deg',
+                        {
+                          0: '0\u00B0',
+                          90: '90\u00B0',
+                          180: '180\u00B0',
+                          270: '270\u00B0',
+                        },
                       ),
                     ),
                     ListTile(
-                      title: const Text('Custom Header'),
+                      title: const Text('Timezone'),
                       subtitle: Text(
-                        config.httpHeaderKey.isEmpty
+                        config.timezone.isEmpty
                             ? 'Not set'
-                            : '${config.httpHeaderKey}: ${config.httpHeaderValue}',
+                            : timezoneLabel(config.timezone) ?? config.timezone,
                       ),
-                      trailing: const Icon(Icons.edit),
-                      onTap: () => _editHeader(context, provider),
-                    ),
-                  ],
-                ],
-
-                // === Sleep Schedule (legacy quiet-hours, pre-cron firmware
-                // only; cron firmware bounds the active hours in the rules) ===
-                if (!config.supportsCron) ...[
-                  _SectionHeader('Sleep Schedule'),
-                  SwitchListTile(
-                    title: const Text('Sleep Schedule'),
-                    subtitle: config.sleepScheduleEnabled
-                        ? Text(
-                            '${_formatMinutes(config.sleepScheduleStart)} \u2013 ${_formatMinutes(config.sleepScheduleEnd)}',
-                          )
-                        : const Text('Disabled'),
-                    value: config.sleepScheduleEnabled,
-                    onChanged: (v) =>
-                        _save(context, provider, {'sleep_schedule_enabled': v}),
-                  ),
-                  if (config.sleepScheduleEnabled) ...[
-                    ListTile(
-                      title: const Text('Sleep From'),
-                      subtitle: Text(_formatMinutes(config.sleepScheduleStart)),
                       trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _pickTime(
+                      onTap: () => _editText(
                         context,
                         provider,
-                        'sleep_schedule_start',
-                        config.sleepScheduleStart,
-                      ),
-                    ),
-                    ListTile(
-                      title: const Text('Sleep Until'),
-                      subtitle: Text(_formatMinutes(config.sleepScheduleEnd)),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _pickTime(
-                        context,
-                        provider,
-                        'sleep_schedule_end',
-                        config.sleepScheduleEnd,
+                        'Timezone',
+                        config.timezone,
+                        'timezone',
                       ),
                     ),
                   ],
-                ],
-
-                // === Power ===
-                _SectionHeader('Power'),
-                SwitchListTile(
-                  title: const Text('Deep Sleep'),
-                  subtitle: const Text(
-                    'Sleep between rotations to save battery',
-                  ),
-                  value: config.deepSleepEnabled,
-                  onChanged: (v) =>
-                      _save(context, provider, {'deep_sleep_enabled': v}),
                 ),
-
-                if (config.bluetoothWake case final wake?)
-                  ListTile(
-                    title: const Text('Bluetooth Wake'),
-                    subtitle: Text(
-                      !wake.enabled
-                          ? 'Off'
-                          : wake.builtin
-                          ? 'Built-in radio'
-                          : '${wake.effectiveMode.module} · GPIO ${wake.gpio}',
-                    ),
-                    trailing: const Icon(Icons.bluetooth),
-                    onTap: () async {
-                      final result = await showDialog<BluetoothWakeConfig>(
-                        context: context,
-                        builder: (_) => BluetoothWakeSettings(config: wake),
-                      );
-                      if (result == null || !context.mounted) return;
-                      await provider.updateConfig(result.toPatch());
-                      if (context.mounted &&
-                          !mapEquals(
-                            provider.config?.bluetoothWake?.toPatch(),
-                            result.toPatch(),
-                          )) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Could not confirm Bluetooth Wake settings.',
-                            ),
+                SettingsGroup(
+                  title: 'Network',
+                  children: [
+                    if (config.isHotspot)
+                      ListTile(
+                        title: const Text('WiFi: Hotspot'),
+                        subtitle: const Text(
+                          'Tap to put the frame on your WiFi',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _switchToHomeWifi(context, provider),
+                      )
+                    else ...[
+                      ListTile(
+                        title: const Text('WiFi network'),
+                        subtitle: Text(
+                          config.wifiSsid.isEmpty ? 'Not set' : config.wifiSsid,
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _editWifi(context, provider),
+                      ),
+                      if (config.supportsWifiMode)
+                        ListTile(
+                          title: const Text('Hotspot'),
+                          subtitle: const Text(
+                            'For a place without WiFi: the frame makes its own',
                           ),
-                        );
-                      }
-                    },
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _switchToHotspot(context, provider),
+                        ),
+                    ],
+                    // Static IP and DNS (#43) render only when the firmware reports ip_mode.
+                    if (config.supportsStaticIp) ...[
+                      ListTile(
+                        title: const Text('IP configuration'),
+                        subtitle: Text(
+                          config.ipMode == 'static'
+                              ? 'Static IP'
+                              : 'Automatic (DHCP)',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _showPicker(
+                          context,
+                          provider,
+                          'IP configuration',
+                          'ip_mode',
+                          {'dhcp': 'Automatic (DHCP)', 'static': 'Static IP'},
+                        ),
+                      ),
+                      if (config.ipMode == 'static') ...[
+                        ListTile(
+                          title: const Text('IP address'),
+                          subtitle: Text(
+                            config.staticIp.isEmpty
+                                ? 'Not set'
+                                : config.staticIp,
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _editText(
+                            context,
+                            provider,
+                            'IP address',
+                            config.staticIp,
+                            'static_ip',
+                          ),
+                        ),
+                        ListTile(
+                          title: const Text('Netmask'),
+                          subtitle: Text(config.staticNetmask),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _editText(
+                            context,
+                            provider,
+                            'Netmask',
+                            config.staticNetmask,
+                            'static_netmask',
+                          ),
+                        ),
+                        ListTile(
+                          title: const Text('Gateway'),
+                          subtitle: Text(
+                            config.staticGateway.isEmpty
+                                ? 'Not set'
+                                : config.staticGateway,
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _editText(
+                            context,
+                            provider,
+                            'Gateway',
+                            config.staticGateway,
+                            'static_gateway',
+                          ),
+                        ),
+                      ],
+                      ListTile(
+                        title: const Text('DNS server'),
+                        subtitle: Text(
+                          config.dnsServer.isEmpty
+                              ? (config.ipMode == 'static'
+                                    ? 'Gateway (default)'
+                                    : 'Automatic (DHCP)')
+                              : config.dnsServer,
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _editText(
+                          context,
+                          provider,
+                          'DNS server',
+                          config.dnsServer,
+                          'dns_server',
+                        ),
+                      ),
+                    ],
+                    ListTile(
+                      title: const Text('Time server (NTP)'),
+                      subtitle: Text(
+                        config.ntpServer.isEmpty ? 'Not set' : config.ntpServer,
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _editText(
+                        context,
+                        provider,
+                        'Time server (NTP)',
+                        config.ntpServer,
+                        'ntp_server',
+                      ),
+                    ),
+                    // Only firmware that has the setting reports it.
+                    if (config.httpAuthEnabled != null)
+                      ListTile(
+                        title: const Text('Password protection'),
+                        subtitle: Text(
+                          '${config.httpAuthEnabled! ? 'On' : 'Off'} \u2022 '
+                          '${provider.hasPassword ? 'password saved in this app' : 'no password saved in this app'}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _passwordProtection(
+                          context,
+                          provider,
+                          config.httpAuthEnabled!,
+                        ),
+                      ),
+                    ListTile(
+                      title: const Text('Home Assistant URL'),
+                      subtitle: Text(
+                        config.haUrl.isEmpty ? 'Not set' : config.haUrl,
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _editText(
+                        context,
+                        provider,
+                        'Home Assistant URL',
+                        config.haUrl,
+                        'ha_url',
+                      ),
+                    ),
+                  ],
+                ),
+                SettingsGroup(
+                  title: 'Auto rotate',
+                  children: [
+                    SwitchListTile(
+                      title: const Text('Auto rotate'),
+                      subtitle: const Text(
+                        'Automatically cycle through images',
+                      ),
+                      value: config.autoRotate,
+                      onChanged: (v) =>
+                          _save(context, provider, {'auto_rotate': v}),
+                    ),
+                    if (config.rotateSchedules != null)
+                      // Every source setting is a schedule's (#180)
+                      ListTile(
+                        title: const Text('Rotation schedule'),
+                        subtitle: Text(
+                          cardsFromSchedules(
+                            config.rotateSchedules!,
+                          ).map(describeSchedule).join('\n'),
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _editSchedules(context, provider, config),
+                      )
+                    else ...[
+                      ListTile(
+                        title: const Text('Rotation schedule'),
+                        subtitle: Text(summarizeSchedule(config.rotateCron)),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _editSchedule(context, provider, config),
+                      ),
+                      ListTile(
+                        title: const Text('Source'),
+                        subtitle: Text(
+                          config.rotationMode == 'url' ? 'URL' : 'Storage',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _showPicker(
+                          context,
+                          provider,
+                          'Rotation source',
+                          'rotation_mode',
+                          {'storage': 'Storage', 'url': 'URL'},
+                        ),
+                      ),
+                      if (config.rotationMode == 'storage')
+                        ListTile(
+                          title: const Text('Storage rotation order'),
+                          subtitle: Text(
+                            config.sdRotationMode == 'random'
+                                ? 'Random'
+                                : 'Sequential',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _showPicker(
+                            context,
+                            provider,
+                            'Storage rotation order',
+                            'sd_rotation_mode',
+                            {'sequential': 'Sequential', 'random': 'Random'},
+                          ),
+                        ),
+                      if (config.rotationMode == 'url') ...[
+                        ListTile(
+                          title: const Text('Image URL'),
+                          subtitle: Text(
+                            config.imageUrl.isEmpty
+                                ? 'Not set'
+                                : config.imageUrl,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _editText(
+                            context,
+                            provider,
+                            'Image URL',
+                            config.imageUrl,
+                            'image_url',
+                          ),
+                        ),
+                        SwitchListTile(
+                          title: const Text('Save downloaded images'),
+                          value: config.saveDownloadedImages,
+                          onChanged: (v) => _save(context, provider, {
+                            'save_downloaded_images': v,
+                          }),
+                        ),
+                        ListTile(
+                          title: const Text('Access token'),
+                          subtitle: Text(
+                            config.accessToken.isEmpty
+                                ? 'Not set'
+                                : '\u2022' * 8,
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _editText(
+                            context,
+                            provider,
+                            'Access token',
+                            config.accessToken,
+                            'access_token',
+                          ),
+                        ),
+                        ListTile(
+                          title: const Text('Custom header'),
+                          subtitle: Text(
+                            config.httpHeaderKey.isEmpty
+                                ? 'Not set'
+                                : '${config.httpHeaderKey}: ${config.httpHeaderValue}',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _editHeader(context, provider),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+
+                // Quiet hours of firmware before cron schedules, which bound
+                // the active hours themselves
+                if (!config.supportsCron)
+                  SettingsGroup(
+                    title: 'Sleep schedule',
+                    children: [
+                      SwitchListTile(
+                        title: const Text('Sleep schedule'),
+                        subtitle: config.sleepScheduleEnabled
+                            ? Text(
+                                '${_formatMinutes(config.sleepScheduleStart)} \u2013 ${_formatMinutes(config.sleepScheduleEnd)}',
+                              )
+                            : const Text('Disabled'),
+                        value: config.sleepScheduleEnabled,
+                        onChanged: (v) => _save(context, provider, {
+                          'sleep_schedule_enabled': v,
+                        }),
+                      ),
+                      if (config.sleepScheduleEnabled) ...[
+                        ListTile(
+                          title: const Text('Sleep from'),
+                          subtitle: Text(
+                            _formatMinutes(config.sleepScheduleStart),
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _pickTime(
+                            context,
+                            provider,
+                            'sleep_schedule_start',
+                            config.sleepScheduleStart,
+                          ),
+                        ),
+                        ListTile(
+                          title: const Text('Sleep until'),
+                          subtitle: Text(
+                            _formatMinutes(config.sleepScheduleEnd),
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _pickTime(
+                            context,
+                            provider,
+                            'sleep_schedule_end',
+                            config.sleepScheduleEnd,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
 
-                // === AI Generation ===
-                _SectionHeader('AI Generation'),
-                ListTile(
-                  title: const Text('OpenAI API Key'),
-                  subtitle: Text(
-                    config.openaiApiKey.isEmpty ? 'Not set' : '\u2022' * 8,
-                  ),
-                  trailing: const Icon(Icons.edit),
-                  onTap: () => _editText(
-                    context,
-                    provider,
-                    'OpenAI API Key',
-                    config.openaiApiKey,
-                    'openai_api_key',
-                  ),
-                ),
-                ListTile(
-                  title: const Text('Google Gemini API Key'),
-                  subtitle: Text(
-                    config.googleApiKey.isEmpty ? 'Not set' : '\u2022' * 8,
-                  ),
-                  trailing: const Icon(Icons.edit),
-                  onTap: () => _editText(
-                    context,
-                    provider,
-                    'Google Gemini API Key',
-                    config.googleApiKey,
-                    'google_api_key',
-                  ),
-                ),
+                SettingsGroup(
+                  title: 'Power',
+                  children: [
+                    SwitchListTile(
+                      title: const Text('Deep sleep'),
+                      subtitle: const Text(
+                        'Sleep between rotations to save battery',
+                      ),
+                      value: config.deepSleepEnabled,
+                      onChanged: (v) =>
+                          _save(context, provider, {'deep_sleep_enabled': v}),
+                    ),
 
-                // === Firmware Update ===
-                _SectionHeader('Firmware Update'),
-                if (provider.verifiedApiClient case final api?)
-                  _OtaSection(key: ObjectKey(api), api: api),
-                // Only firmware that has the setting reports it.
-                if (config.autoUpdate != null)
-                  SwitchListTile(
-                    title: const Text('Update firmware automatically'),
-                    subtitle: const Text(
-                      'Checks daily and installs eligible firmware updates automatically.',
-                    ),
-                    value: config.autoUpdate!,
-                    onChanged: (v) =>
-                        _save(context, provider, {'auto_update': v}),
-                  ),
-
-                // === Device ===
-                _SectionHeader('Device'),
-                if (battery != null && battery.batteryConnected)
-                  ListTile(
-                    leading: Icon(
-                      battery.charging
-                          ? Icons.battery_charging_full
-                          : battery.level > 75
-                          ? Icons.battery_full
-                          : battery.level > 50
-                          ? Icons.battery_5_bar
-                          : battery.level > 25
-                          ? Icons.battery_3_bar
-                          : Icons.battery_1_bar,
-                      color: battery.level <= 20
-                          ? Theme.of(context).colorScheme.error
-                          : null,
-                    ),
-                    title: Text('Battery ${battery.level}%'),
-                    subtitle: Text(
-                      '${(battery.voltage / 1000).toStringAsFixed(2)}V'
-                      '${battery.charging ? ' \u2022 Charging' : ''}'
-                      '${battery.usbConnected ? ' \u2022 USB' : ''}',
-                    ),
-                  ),
-                if (sysInfo != null)
-                  ListTile(
-                    leading: const Icon(Icons.info_outline),
-                    title: Text(sysInfo.board),
-                    subtitle: Text(
-                      'Firmware: ${sysInfo.firmwareVersion}\n'
-                      'Display: ${sysInfo.displayWidth}\u00D7${sysInfo.displayHeight}\n'
-                      'ID: ${sysInfo.deviceId}',
-                    ),
-                  ),
-                ListTile(
-                  title: const Text('Export Config'),
-                  leading: const Icon(Icons.download),
-                  onTap: () => _exportConfig(context, provider),
+                    if (config.bluetoothWake case final wake?)
+                      ListTile(
+                        title: const Text('Bluetooth wake'),
+                        subtitle: Text(
+                          !wake.enabled
+                              ? 'Off'
+                              : wake.builtin
+                              ? 'Built-in radio'
+                              : '${wake.effectiveMode.module} · GPIO ${wake.gpio}',
+                        ),
+                        trailing: const Icon(Icons.bluetooth),
+                        onTap: () async {
+                          final result = await showDialog<BluetoothWakeConfig>(
+                            context: context,
+                            builder: (_) => BluetoothWakeSettings(config: wake),
+                          );
+                          if (result == null || !context.mounted) return;
+                          await provider.updateConfig(result.toPatch());
+                          if (context.mounted &&
+                              !mapEquals(
+                                provider.config?.bluetoothWake?.toPatch(),
+                                result.toPatch(),
+                              )) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Could not confirm Bluetooth Wake settings.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                  ],
                 ),
-                ListTile(
-                  title: const Text('Import Config'),
-                  leading: const Icon(Icons.upload),
-                  onTap: () => _importConfig(context, provider),
-                ),
-                ListTile(
-                  title: const Text('Put Device to Sleep'),
-                  leading: const Icon(Icons.bedtime),
-                  onTap: () => _sleepDevice(context, provider),
-                ),
-                ListTile(
-                  title: Text(
-                    'Factory Reset',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+                SettingsGroup(
+                  title: 'AI image generation',
+                  children: [
+                    ListTile(
+                      title: const Text('OpenAI API key'),
+                      subtitle: Text(
+                        config.openaiApiKey.isEmpty ? 'Not set' : '\u2022' * 8,
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _editText(
+                        context,
+                        provider,
+                        'OpenAI API key',
+                        config.openaiApiKey,
+                        'openai_api_key',
+                      ),
                     ),
-                  ),
-                  leading: Icon(
-                    Icons.restore,
-                    color: Theme.of(context).colorScheme.error,
-                  ),
-                  onTap: () => _factoryReset(context, provider),
+                    ListTile(
+                      title: const Text('Google Gemini API key'),
+                      subtitle: Text(
+                        config.googleApiKey.isEmpty ? 'Not set' : '\u2022' * 8,
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _editText(
+                        context,
+                        provider,
+                        'Google Gemini API key',
+                        config.googleApiKey,
+                        'google_api_key',
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 24),
+                SettingsGroup(
+                  title: 'Firmware',
+                  children: [
+                    if (provider.verifiedApiClient case final api?)
+                      _OtaSection(key: ObjectKey(api), api: api),
+                    // Only firmware that has the setting reports it.
+                    if (config.autoUpdate != null)
+                      SwitchListTile(
+                        title: const Text('Update firmware automatically'),
+                        subtitle: const Text(
+                          'Checks daily and installs eligible firmware updates automatically.',
+                        ),
+                        value: config.autoUpdate!,
+                        onChanged: (v) =>
+                            _save(context, provider, {'auto_update': v}),
+                      ),
+                  ],
+                ),
+                SettingsGroup(
+                  title: 'This frame',
+                  children: [
+                    if (battery != null && battery.batteryConnected)
+                      ListTile(
+                        leading: Icon(
+                          battery.charging
+                              ? Icons.battery_charging_full
+                              : battery.level > 75
+                              ? Icons.battery_full
+                              : battery.level > 50
+                              ? Icons.battery_5_bar
+                              : battery.level > 25
+                              ? Icons.battery_3_bar
+                              : Icons.battery_1_bar,
+                          color: battery.level <= 20
+                              ? Theme.of(context).colorScheme.error
+                              : null,
+                        ),
+                        title: Text('Battery ${battery.level}%'),
+                        subtitle: Text(
+                          '${(battery.voltage / 1000).toStringAsFixed(2)}V'
+                          '${battery.charging ? ' \u2022 Charging' : ''}'
+                          '${battery.usbConnected ? ' \u2022 USB' : ''}',
+                        ),
+                      ),
+                    if (sysInfo != null)
+                      ListTile(
+                        leading: const Icon(Icons.info_outline),
+                        title: Text(sysInfo.board),
+                        subtitle: Text(
+                          'Firmware: ${sysInfo.firmwareVersion}\n'
+                          'Display: ${sysInfo.displayWidth}\u00D7${sysInfo.displayHeight}\n'
+                          'ID: ${sysInfo.deviceId}',
+                        ),
+                      ),
+                    ListTile(
+                      title: const Text('Export settings'),
+                      leading: const Icon(Icons.download),
+                      onTap: () => _exportConfig(context, provider),
+                    ),
+                    ListTile(
+                      title: const Text('Import settings'),
+                      leading: const Icon(Icons.upload),
+                      onTap: () => _importConfig(context, provider),
+                    ),
+                    ListTile(
+                      title: const Text('Put the frame to sleep'),
+                      leading: const Icon(Icons.bedtime),
+                      onTap: () => _sleepDevice(context, provider),
+                    ),
+                    ListTile(
+                      title: Text(
+                        'Factory reset',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                      leading: Icon(
+                        Icons.restore,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                      onTap: () => _factoryReset(context, provider),
+                    ),
+                  ],
+                ),
               ],
             ),
       bottomNavigationBar: bottomBar,
@@ -965,7 +1011,7 @@ class SettingsScreen extends StatelessWidget {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('WiFi Settings'),
+        title: const Text('WiFi network'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1061,14 +1107,14 @@ class SettingsScreen extends StatelessWidget {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Custom Header'),
+        title: const Text('Custom header'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: keyCtrl,
               decoration: const InputDecoration(
-                labelText: 'Header Name',
+                labelText: 'Header name',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -1076,7 +1122,7 @@ class SettingsScreen extends StatelessWidget {
             TextField(
               controller: valCtrl,
               decoration: const InputDecoration(
-                labelText: 'Header Value',
+                labelText: 'Header value',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -1194,7 +1240,7 @@ class SettingsScreen extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Import Config'),
+        title: const Text('Import settings'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1356,7 +1402,7 @@ class SettingsScreen extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Factory Reset'),
+        title: const Text('Factory reset'),
         content: const Text(
           'This will erase all settings and WiFi credentials. '
           'The device will restart in setup mode.\n\n'
@@ -1532,7 +1578,7 @@ class _HomeWifiDialogState extends State<_HomeWifiDialog> {
                 const SizedBox(height: 12),
                 const LinearProgressIndicator(),
                 const SizedBox(height: 4),
-                const Text('The frame is trying the network...'),
+                const Text('The frame is trying the network…'),
               ],
               if (_error != null) ...[
                 const SizedBox(height: 12),
@@ -1554,24 +1600,6 @@ class _HomeWifiDialogState extends State<_HomeWifiDialog> {
             child: const Text('Switch'),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  const _SectionHeader(this.title);
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-          color: Theme.of(context).colorScheme.primary,
-        ),
       ),
     );
   }
@@ -1752,9 +1780,9 @@ class _OtaSectionState extends State<_OtaSection> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Install Update'),
+        title: const Text('Install update'),
         content: Text(
-          'Install firmware $label? The device will reboot after installation.',
+          'Install firmware $label? The frame restarts afterwards.',
         ),
         actions: [
           TextButton(
@@ -1780,15 +1808,15 @@ class _OtaSectionState extends State<_OtaSection> {
   String get _statusMessage {
     switch (_state) {
       case 'checking':
-        return 'Checking for updates...';
+        return 'Checking for updates…';
       case 'update_available':
         return 'Update available: $_latestVersion';
       case 'downloading':
-        return 'Downloading firmware...';
+        return 'Downloading firmware…';
       case 'installing':
-        return 'Installing firmware...';
+        return 'Installing firmware…';
       case 'success':
-        return 'Update successful! Device will reboot...';
+        return 'Installed. The frame restarts now.';
       case 'error':
         return _errorMessage.isNotEmpty ? _errorMessage : 'Update failed';
       case 'up_to_date':
@@ -1811,9 +1839,9 @@ class _OtaSectionState extends State<_OtaSection> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ListTile(
-          title: const Text('Current Version'),
+          title: const Text('Current version'),
           subtitle: Text(
-            _currentVersion.isEmpty ? 'Loading...' : _currentVersion,
+            _currentVersion.isEmpty ? 'Loading…' : _currentVersion,
           ),
         ),
         if (_channel != null)
@@ -1826,7 +1854,7 @@ class _OtaSectionState extends State<_OtaSection> {
           ),
         if (_latestVersion.isNotEmpty && _latestVersion != '-')
           ListTile(
-            title: const Text('Latest Version'),
+            title: const Text('Latest version'),
             subtitle: Text(_latestVersion),
             trailing: updateAvailable
                 ? const Chip(

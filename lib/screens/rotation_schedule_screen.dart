@@ -183,7 +183,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Rotation Schedule'),
+        title: const Text('Rotation schedule'),
         actions: [
           TextButton(
             onPressed: _canSave
@@ -533,7 +533,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Save Downloaded Images'),
+          title: const Text('Save downloaded images'),
           value: card.saveDownloaded,
           onChanged: (v) => setState(() => card.saveDownloaded = v),
         ),

@@ -150,7 +150,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   Future<void> _startProvisioning({bool wifiOnly = false}) async {
     setState(() {
       _step = _ProvisionStep.scanning;
-      _statusMessage = 'Scanning for PhotoFrame devices...';
+      _statusMessage = 'Looking for frames to set up…';
       _frames = [];
       _viaBle = false;
       _canJoin = true;
@@ -225,10 +225,20 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
             'Make sure your PhotoFrame is in setup mode '
             '(not yet configured or factory reset).';
       } else {
-        _statusMessage = 'Found ${_frames.length} device(s)';
+        _statusMessage = _frames.length == 1
+            ? 'Found a frame'
+            : 'Found ${_frames.length} frames';
       }
     });
   }
+
+  static String _signal(int? dBm) => dBm == null
+      ? 'Signal unknown'
+      : dBm >= -60
+      ? 'Strong signal'
+      : dBm >= -70
+      ? 'Fair signal'
+      : 'Weak signal';
 
   Widget _wifiInstead() => TextButton.icon(
     onPressed: () => _startProvisioning(wifiOnly: true),
@@ -284,7 +294,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
 
   Future<void> _checkIfConnectedToPhotoFrame() async {
     setState(() {
-      _statusMessage = 'Checking connection...';
+      _statusMessage = 'Checking the connection…';
     });
 
     // Try to reach the device at the AP address
@@ -353,7 +363,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
 
     setState(() {
       _step = _ProvisionStep.connecting;
-      _statusMessage = 'Connecting to ${hotspot.ssid}...';
+      _statusMessage = 'Connecting to ${hotspot.ssid}…';
     });
 
     if (hotspot.bleId != null || hotspot.wakeId != null) {
@@ -367,7 +377,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
             if (!mounted) return;
             setState(
               () => _statusMessage =
-                  'Waking the frame. This can take up to a minute...',
+                  'Waking the frame. This can take up to a minute…',
             );
           },
         );
@@ -491,7 +501,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   Future<void> _fetchWifiNetworks() async {
     setState(() {
       _step = _ProvisionStep.connecting;
-      _statusMessage = 'Scanning WiFi networks...';
+      _statusMessage = 'Looking for WiFi networks…';
     });
     try {
       if (!_viaBle && await _addIfHotspotFrame()) return;
@@ -510,7 +520,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
         setState(() {
           _wifiNetworks = networks;
           _step = _ProvisionStep.configuring;
-          _statusMessage = 'Select your WiFi network';
+          _statusMessage = 'Choose your WiFi network';
         });
       }
     } catch (e) {
@@ -630,7 +640,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
 
     setState(() {
       _step = _ProvisionStep.saving;
-      _statusMessage = 'Configuring device...';
+      _statusMessage = 'Sending the settings to the frame…';
     });
 
     try {
@@ -708,7 +718,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
     final name = _deviceNameController.text.trim();
     setState(() {
       _step = _ProvisionStep.saving;
-      _statusMessage = 'Configuring device...';
+      _statusMessage = 'Sending the settings to the frame…';
     });
     try {
       if (_viaBle && !_isIOS) {
@@ -782,7 +792,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Set Up New Device')),
+      appBar: AppBar(title: const Text('Set up a frame')),
       body: Padding(padding: const EdgeInsets.all(16), child: _buildBody()),
     );
   }
@@ -809,7 +819,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
-                  const Text('Tap a device to begin setup:'),
+                  const Text('Tap the one to set up.'),
                   const SizedBox(height: 8),
                   Expanded(
                     child: ListView.builder(
@@ -823,8 +833,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                             ap.bleId != null
                                 ? 'Bluetooth setup'
                                 : ap.wakeId != null
-                                ? 'Bluetooth setup \u2022 Asleep'
-                                : 'Signal: ${ap.signal} dBm',
+                                ? 'Bluetooth setup, asleep'
+                                : 'WiFi setup, ${_signal(ap.signal).toLowerCase()}',
                           ),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => _connect(ap),
@@ -873,7 +883,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
               FilledButton.icon(
                 onPressed: _checkIfConnectedToPhotoFrame,
                 icon: const Icon(Icons.refresh),
-                label: const Text('I\'ve Connected'),
+                label: const Text('I have joined it'),
               ),
               const SizedBox(height: 8),
               TextButton(
@@ -927,7 +937,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
               TextField(
                 controller: _deviceNameController,
                 decoration: const InputDecoration(
-                  labelText: 'Device Name',
+                  labelText: 'Frame name',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -935,11 +945,11 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
               FilledButton.icon(
                 onPressed: _useHotspot,
                 icon: const Icon(Icons.wifi_tethering),
-                label: const Text('Use Hotspot'),
+                label: const Text('Use the hotspot'),
               ),
             ] else ...[
               Text(
-                'WiFi Network',
+                'WiFi network',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
@@ -963,7 +973,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                   ),
                   title: Text(ssid),
                   subtitle: Text(
-                    '${rssi ?? "?"} dBm${authMode > 0 ? ' \u2022 Secured' : ''}',
+                    '${_signal(rssi)}${authMode > 0 ? '' : ', no password'}',
                   ),
                   trailing: isSelected
                       ? TextButton(
@@ -981,7 +991,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                   controller: _passwordController,
                   obscureText: _obscurePassword,
                   decoration: InputDecoration(
-                    labelText: 'WiFi Password',
+                    labelText: 'WiFi password',
                     border: const OutlineInputBorder(),
                     suffixIcon: IconButton(
                       icon: Icon(
@@ -998,7 +1008,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                 TextField(
                   controller: _deviceNameController,
                   decoration: const InputDecoration(
-                    labelText: 'Device Name',
+                    labelText: 'Frame name',
                     border: OutlineInputBorder(),
                     hintText: 'PhotoFrame',
                   ),
@@ -1018,7 +1028,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                   DropdownButtonFormField<String>(
                     initialValue: _ipMode,
                     decoration: const InputDecoration(
-                      labelText: 'IP Configuration',
+                      labelText: 'IP configuration',
                       border: OutlineInputBorder(),
                     ),
                     items: const [
@@ -1039,7 +1049,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                       controller: _staticIpController,
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(
-                        labelText: 'IP Address',
+                        labelText: 'IP address',
                         border: OutlineInputBorder(),
                         hintText: '192.168.1.50',
                       ),
@@ -1069,7 +1079,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                     controller: _dnsServerController,
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
-                      labelText: 'DNS Server',
+                      labelText: 'DNS server',
                       border: const OutlineInputBorder(),
                       hintText: _ipMode == 'static'
                           ? 'Leave empty to use the gateway'
@@ -1080,8 +1090,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   onPressed: _submitCredentials,
-                  icon: const Icon(Icons.send),
-                  label: const Text('Configure Device'),
+                  icon: const Icon(Icons.wifi),
+                  label: const Text('Connect the frame'),
                 ),
               ],
             ],
@@ -1145,7 +1155,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
                   // iOS: back to the hotspot steps once they were chosen
                   onPressed: () =>
                       _startProvisioning(wifiOnly: _isIOS && _wifiOnly),
-                  child: const Text('Retry'),
+                  child: const Text('Try again'),
                 ),
                 if (_viaBle && _hotspotMode) _hotspotDetails(),
                 if (_viaBle || _noneNearby) _wifiInstead(),
