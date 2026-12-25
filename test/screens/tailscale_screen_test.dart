@@ -76,6 +76,7 @@ void main() {
         size: const Size(420, 4000),
       );
       await tester.pumpAndSettle();
+      await openSettingsPage(tester, 'Network');
     }
 
     await settings();

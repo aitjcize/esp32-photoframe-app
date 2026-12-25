@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../data/timezones.dart';
-import '../services/phone_timezone.dart';
-import '../services/timezone_label.dart';
+import '../../data/timezones.dart';
+import '../../services/phone_timezone.dart';
+import '../../services/timezone_label.dart';
 
 typedef _City = ({String name, String region, String rule});
 

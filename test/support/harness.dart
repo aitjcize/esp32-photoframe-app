@@ -178,6 +178,51 @@ Future<void> pumpPushed<T>(
   await tester.pumpAndSettle();
 }
 
+/// Shows the page [name] of the open settings, from their first or another.
+Future<void> openSettingsPage(WidgetTester tester, String name) async {
+  if (find.widgetWithText(AppBar, name).evaluate().isNotEmpty) return;
+  if (find.widgetWithText(AppBar, 'Settings').evaluate().isEmpty) {
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+  }
+  await scrollToAndTap(tester, find.widgetWithText(ListTile, name));
+  expect(find.widgetWithText(AppBar, name), findsOneWidget);
+}
+
+/// The page of the settings that has the one called [title].
+String settingsPageOf(String title) => const {
+  'Auto rotate': 'Rotation',
+  'Rotation schedule': 'Rotation',
+  'Time zone': 'Rotation',
+  'Source': 'Rotation',
+  'Order': 'Rotation',
+  'Custom header': 'Rotation',
+  'Save downloaded images': 'Rotation',
+  'Sleep schedule': 'Rotation',
+  'Sleep until': 'Rotation',
+  'Orientation': 'Picture',
+  'Upside down': 'Picture',
+  'WiFi network': 'Network',
+  'WiFi: Hotspot': 'Network',
+  'Hotspot': 'Network',
+  'IP address': 'Network',
+  'DNS server': 'Network',
+  'Password protection': 'Network',
+  'Tailscale': 'Network',
+  'Home Assistant URL': 'Network',
+  'Deep sleep': 'Power',
+  'Bluetooth wake': 'Power',
+  'Put the frame to sleep': 'Power',
+  'Check': 'Firmware',
+  'Install': 'Firmware',
+  'Release channel': 'Firmware',
+  'Update automatically': 'Firmware',
+  'Frame name': 'About this frame',
+  'Export settings': 'About this frame',
+  'Import settings': 'About this frame',
+  'Factory reset': 'About this frame',
+}[title]!;
+
 /// Scrolls the first scrollable until [finder] is in view, then taps it.
 Future<void> scrollToAndTap(WidgetTester tester, Finder finder) async {
   await tester.scrollUntilVisible(

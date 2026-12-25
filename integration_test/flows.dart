@@ -251,7 +251,12 @@ void appFlows({required bool onDevice}) {
   testWidgets('change settings and see the frame take them', (tester) async {
     await startApp(tester);
     await addFrame(tester);
-    await tapThen(tester, find.text('Settings'), find.text('Frame name'));
+    await tapThen(tester, find.text('Settings'), find.text('About this frame'));
+    await tapThen(
+      tester,
+      find.text('About this frame'),
+      find.text('Frame name'),
+    );
 
     await tapThen(tester, find.text('Frame name'), find.byType(AlertDialog));
     await tester.enterText(find.byType(TextField), 'Hallway');
@@ -264,16 +269,12 @@ void appFlows({required bool onDevice}) {
     // Read back from the frame and shown.
     await pumpUntil(tester, find.widgetWithText(ListTile, 'Hallway'));
 
-    final autoRotate = find.widgetWithText(SwitchListTile, 'Auto rotate');
     await letAnimate(tester); // the name dialog closing
-    await tester.scrollUntilVisible(
-      autoRotate,
-      200,
-      scrollable: find.descendant(
-        of: find.byType(ListView),
-        matching: find.byType(Scrollable),
-      ),
-    );
+    await tapThen(tester, find.byType(BackButton), find.text('Rotation'));
+    await letAnimate(tester);
+    final autoRotate = find.widgetWithText(SwitchListTile, 'Auto rotate');
+    await tapThen(tester, find.text('Rotation'), autoRotate);
+    await letAnimate(tester);
     await tester.tap(autoRotate);
     await waitFor(
       tester,
@@ -281,6 +282,8 @@ void appFlows({required bool onDevice}) {
       'auto rotate off on the frame',
     );
 
+    await tapThen(tester, find.byType(BackButton), find.text('Gallery'));
+    await letAnimate(tester);
     await tapThen(tester, find.text('Gallery'), find.byType(SliverGrid));
   });
 

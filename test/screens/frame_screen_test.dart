@@ -149,6 +149,18 @@ void main() {
     );
   });
 
+  testWidgets('putting the frame to sleep closes it with its settings', (
+    tester,
+  ) async {
+    await openFrame(tester);
+    await tap(tester, find.text('Settings'));
+    await openSettingsPage(tester, 'Power');
+    await tap(tester, find.text('Put the frame to sleep'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Sleep'));
+    expect(find.widgetWithText(AppBar, 'Frames'), findsOneWidget);
+    expect(find.byType(FrameScreen, skipOffstage: false), findsNothing);
+  });
+
   testWidgets('a frame that restarts for an update keeps the settings open', (
     tester,
   ) async {
@@ -164,7 +176,7 @@ void main() {
     await tester.tap(find.text('Gallery'));
     await tester.pumpAndSettle();
     expect(find.byType(FrameScreen), findsNothing);
-    expect(find.text('Device went offline'), findsOneWidget);
+    expect(find.text('The frame went offline'), findsOneWidget);
   });
 
   testWidgets('settings wake a frame that slept before it told them', (

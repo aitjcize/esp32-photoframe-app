@@ -1,4 +1,4 @@
-import 'package:esp32_photoframe_app/screens/timezone_screen.dart';
+import 'package:esp32_photoframe_app/screens/settings/timezone_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

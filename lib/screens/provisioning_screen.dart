@@ -528,7 +528,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       if (mounted) {
         setState(() {
           _step = _ProvisionStep.error;
-          _errorMessage = 'Failed to fetch WiFi networks from device: $e';
+          _errorMessage = 'Failed to fetch WiFi networks from the frame: $e';
         });
       }
     }
@@ -580,7 +580,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       _step = _ProvisionStep.done;
       _statusMessage =
           'This frame is already in hotspot mode.\n\n'
-          'It was added to your device list: open it there.';
+          'It was added to your frames: open it there.';
     });
     return true;
   }
@@ -677,15 +677,15 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
         setState(() {
           _step = _ProvisionStep.done;
           _statusMessage =
-              'Device configured successfully!\n\n'
-              'The device will restart and connect to your WiFi network. '
-              'It appears in your device list once it is online.';
+              'The frame was configured successfully!\n\n'
+              'The frame will restart and connect to your WiFi network. '
+              'It appears among your frames once it is online.';
         });
       } else {
         setState(() {
           _step = _ProvisionStep.error;
           _errorMessage =
-              'Device returned an error. '
+              'The frame answered with an error. '
               'Please check the credentials and try again.';
         });
       }
@@ -705,8 +705,8 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
           _step = _ProvisionStep.done;
           _statusMessage =
               'Credentials sent!\n\n'
-              'The device should restart and connect to your WiFi network. '
-              'It appears in your device list once it is online.';
+              'The frame should restart and connect to your WiFi network. '
+              'It appears among your frames once it is online.';
         });
       }
     }
@@ -762,10 +762,10 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
       final instructions = !_canJoin
           ? _joinHelp
           : !_isIOS
-          ? 'Open the frame from your device list and the app joins its hotspot.'
+          ? 'Open it from your list of frames and the app joins its hotspot.'
           : _viaBle
-          ? 'Join its hotspot in WiFi settings before opening it from your device list.'
-          : 'Your phone knows its hotspot: join it from your WiFi settings, then open the frame from your device list.';
+          ? 'Join its hotspot in WiFi settings before opening it from your list of frames.'
+          : 'Your phone knows its hotspot: join it from your WiFi settings, then open the frame from your list.';
       if (!mounted) return;
       setState(() {
         _step = _ProvisionStep.done;

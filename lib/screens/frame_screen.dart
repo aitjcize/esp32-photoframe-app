@@ -80,12 +80,22 @@ class _FrameScreenState extends State<FrameScreen> {
 }
 
 /// Goes back to the list of frames, closing whatever is open above the frame
-/// [context] is in. The list disconnects from it.
+/// that [context] is in or, as a page of its settings, over. The list
+/// disconnects from it.
 void leaveFrame(BuildContext context) {
   final route = ModalRoute.of(context);
   // On its way out already, below whatever was opened since
   if (route != null && !route.isActive) return;
-  if (route == null || route.isFirst) return context.go('/devices');
-  Navigator.of(context).popUntil((r) => r == route);
-  context.pop();
+  final router = GoRouter.of(context);
+  var first = route == null;
+  if (route != null) {
+    // Only the router's own screens are pages to it
+    final own = route.settings is Page;
+    Navigator.of(context).popUntil((r) {
+      if (own ? r != route : r.settings is! Page) return false;
+      first = r.isFirst;
+      return true;
+    });
+  }
+  first ? router.go('/devices') : router.pop();
 }

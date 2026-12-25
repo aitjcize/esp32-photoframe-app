@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 
-/// Settings that belong together, on one card under their [title].
+/// Settings that belong together, on one card under their [title], if the
+/// page's own doesn't say it.
 class SettingsGroup extends StatelessWidget {
-  const SettingsGroup({super.key, required this.title, required this.children});
+  const SettingsGroup({super.key, this.title, required this.children});
 
-  final String title;
+  final String? title;
   final List<Widget> children;
 
   @override
@@ -13,10 +14,11 @@ class SettingsGroup extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-          child: Text(title, style: Theme.of(context).textTheme.titleMedium),
-        ),
+        if (title case final title?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+          ),
         Card(
           margin: EdgeInsets.zero,
           clipBehavior: Clip.antiAlias,

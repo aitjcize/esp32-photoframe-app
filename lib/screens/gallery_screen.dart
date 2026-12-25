@@ -545,7 +545,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
               content: Text(
                 needsPassword
                     ? 'This frame needs a password \u2014 tap it to enter one'
-                    : 'Device went offline',
+                    : 'The frame went offline',
               ),
             ),
           );

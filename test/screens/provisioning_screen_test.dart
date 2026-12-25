@@ -467,7 +467,7 @@ void main() {
       await tester.pumpAndSettle();
       await configure(tester, 'HomeNet');
       await submit(tester);
-      expect(find.textContaining('returned an error'), findsOneWidget);
+      expect(find.textContaining('answered with an error'), findsOneWidget);
       await tester.tap(find.text('Try again'));
       await tester.pumpAndSettle();
       expect(find.text('I have joined it'), findsOneWidget);
@@ -977,7 +977,7 @@ void main() {
         );
         await wait(tester);
         expect(
-          find.textContaining('Failed to fetch WiFi networks from device'),
+          find.textContaining('Failed to fetch WiFi networks from the frame'),
           findsOneWidget,
         );
       });
@@ -1226,7 +1226,10 @@ void main() {
         await joined(tester);
         await configure(tester, 'HomeNet');
         await submit(tester);
-        expect(find.textContaining('Device returned an error'), findsOne);
+        expect(
+          find.textContaining('The frame answered with an error'),
+          findsOne,
+        );
       });
     });
 

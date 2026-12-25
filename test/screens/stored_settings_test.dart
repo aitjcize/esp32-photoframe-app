@@ -109,6 +109,7 @@ void main() {
   }
 
   Future<void> toggle(WidgetTester tester, String name) async {
+    await openSettingsPage(tester, settingsPageOf(name));
     await tester.tap(find.widgetWithText(SwitchListTile, name));
     await wait(tester);
   }
@@ -126,26 +127,28 @@ void main() {
     await openSettings(tester);
     expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.textContaining('asleep or offline'), findsOneWidget);
-    for (final here in [
-      'Orientation',
-      'Time zone',
-      'Home Assistant URL',
-      'Rotation schedule',
-      'Deep sleep',
-    ]) {
-      expect(find.text(here), findsOneWidget, reason: here);
-    }
-    for (final gone in [
-      'Frame name',
-      'WiFi network',
-      'IP configuration',
-      'Time server (NTP)',
-      'Password protection',
-      'Sleep schedule',
-      'Firmware',
-      'Factory reset',
-    ]) {
+    for (final gone in ['Firmware', 'About this frame']) {
       expect(find.text(gone), findsNothing, reason: gone);
+    }
+    for (final (page, here, gone) in [
+      ('Rotation', ['Rotation schedule', 'Time zone'], ['Sleep schedule']),
+      ('Picture', ['Orientation', 'Upside down'], <String>[]),
+      (
+        'Network',
+        ['Home Assistant URL'],
+        ['WiFi network', 'IP address', 'Password protection'],
+      ),
+      ('Power', ['Deep sleep'], ['Put the frame to sleep']),
+      ('AI pictures', ['OpenAI API key'], <String>[]),
+    ]) {
+      await openSettingsPage(tester, page);
+      expect(find.textContaining('asleep or offline'), findsOneWidget);
+      for (final title in here) {
+        expect(find.text(title), findsOneWidget, reason: title);
+      }
+      for (final title in gone) {
+        expect(find.text(title), findsNothing, reason: title);
+      }
     }
 
     await toggle(tester, 'Deep sleep');
@@ -170,7 +173,9 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(find.byType(BackButton));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byType(DevicesScreen), findsOneWidget);
     expect(provider.stored, isNull);
@@ -269,6 +274,7 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 0.6;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await openSettings(tester);
+    await openSettingsPage(tester, 'Rotation');
     await tester.tap(find.text('Rotation schedule'));
     await wait(tester);
     await tester.tap(find.text('Gallery').last);
@@ -299,6 +305,7 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 0.6;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await openSettings(tester);
+    await openSettingsPage(tester, 'Rotation');
     expect(find.text('Sleep schedule'), findsWidgets);
     await tester.tap(find.text('Rotation schedule'));
     await wait(tester);
@@ -323,6 +330,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await openSettings(tester);
     expect(provider.stored, isNotNull);
+    await openSettingsPage(tester, 'Rotation');
     await tester.tap(find.text('Rotation schedule'));
     await wait(tester);
     expect(find.text('Gallery'), findsWidgets);
@@ -337,7 +345,9 @@ void main() {
     final gate = Completer<void>();
     server.pushGate = gate.future;
     await toggle(tester, 'Deep sleep');
-    await tester.tap(find.byType(BackButton));
+    await tester.pageBack();
+    await wait(tester);
+    await tester.pageBack();
     await wait(tester);
     gate.completeError(http.ClientException('gone'));
     await wait(tester);
@@ -360,6 +370,7 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 0.6;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await openSettings(tester);
+    await openSettingsPage(tester, 'Rotation');
     await tester.tap(find.text('Rotation schedule'));
     await wait(tester);
     await tester.tap(find.text('Gallery').last);
@@ -374,7 +385,9 @@ void main() {
         )
         .onPressed;
     // Meanwhile the frame woke up, and was opened itself
-    await tester.tap(find.byType(BackButton));
+    await tester.pageBack();
+    await wait(tester);
+    await tester.pageBack();
     await wait(tester);
     frame.unreachable = false;
     await open(tester);

@@ -424,7 +424,7 @@ void main() {
       await tester.pump(const Duration(seconds: 61));
       await tester.pumpAndSettle();
       expect(find.text(routeMarker('/devices')), findsOneWidget);
-      expect(find.text('Device went offline'), findsOneWidget);
+      expect(find.text('The frame went offline'), findsOneWidget);
       expect(provider.device, isNull);
     });
 

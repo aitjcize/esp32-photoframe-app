@@ -237,7 +237,7 @@ class DeviceProvider extends ChangeNotifier {
     try {
       if (!await _checkWoken(client, device, target.frameId)) {
         throw const FrameAsleepException(
-          'Another frame answered. Open the frame again from Devices.',
+          'Another frame answered. Open the frame again from the list.',
         );
       }
     } catch (_) {

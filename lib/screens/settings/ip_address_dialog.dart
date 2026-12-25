@@ -2,7 +2,7 @@ import 'dart:io' show InternetAddress, InternetAddressType;
 
 import 'package:flutter/material.dart';
 
-import '../models/config.dart';
+import '../../models/config.dart';
 
 bool _isIpv4(String text) =>
     InternetAddress.tryParse(text)?.type == InternetAddressType.IPv4;

@@ -89,6 +89,7 @@ void main() {
       size: const Size(420, 4000),
     );
     await tester.pumpAndSettle();
+    await openSettingsPage(tester, 'Rotation');
     if (settle) {
       await scrollToAndTap(tester, find.text('Rotation schedule'));
     } else {

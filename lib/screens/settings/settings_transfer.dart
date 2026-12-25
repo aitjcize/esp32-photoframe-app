@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../providers/device_provider.dart';
-import '../services/api_client.dart';
-import '../services/settings_file.dart';
+import '../../providers/device_provider.dart';
+import '../../services/api_client.dart';
+import '../../services/settings_file.dart';
 
 /// Copies the connected frame's settings, for [importSettings] or the frame's
 /// web page.

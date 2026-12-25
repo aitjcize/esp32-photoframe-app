@@ -593,8 +593,8 @@ class _BluetoothWakeSettingsState extends State<BluetoothWakeSettings> {
           ),
           Text(
             _mode != widget.config.mode
-                ? 'Enter the new module MAC or choose it in Devices. On iOS, always choose the module in Devices.'
-                : 'Wake from the Devices list. On iOS or without a MAC, choose the nearby module there.',
+                ? 'Enter the new module MAC or choose it in the list of frames. On iOS, always choose it there.'
+                : 'Wake it from the list of frames. On iOS or without a MAC, choose the nearby module there.',
           ),
         ],
       ),

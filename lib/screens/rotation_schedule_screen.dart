@@ -243,7 +243,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(
-                  'This uses $_totalRules rules, but the device supports at most 7. '
+                  'This uses $_totalRules rules, but the frame takes at most 7. '
                   'Remove a schedule or simplify the specific times.',
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
@@ -268,7 +268,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              "Times shown in this phone's timezone; the device follows its own "
+              "Times shown in this phone's time zone; the frame follows its own "
               'timezone setting.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
