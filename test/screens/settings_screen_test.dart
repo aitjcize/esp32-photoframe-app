@@ -558,7 +558,7 @@ void main() {
           'Timezone',
           'Network',
           'WiFi network',
-          'IP configuration',
+          'IP address',
           'DNS server',
           'Time server (NTP)',
           'Password protection',
@@ -581,42 +581,56 @@ void main() {
       expect(find.text('Mirror the picture'), findsNothing);
     });
 
-    testWidgets('DHCP shows only the DNS server, automatic by default', (
+    testWidgets('address and DNS server are automatic by default', (
       tester,
     ) async {
       frame.config['ip_mode'] = 'dhcp';
       await open(tester);
-      expect(find.text('Automatic (DHCP)'), findsNWidgets(2));
-      expect(find.text('IP address'), findsNothing);
-      expect(find.text('DNS server'), findsOneWidget);
+      expect(find.text('Automatic'), findsNWidgets(2));
     });
 
-    testWidgets('static IP shows address, netmask and gateway', (tester) async {
+    testWidgets('a fixed address is sent whole, once all of it is valid', (
+      tester,
+    ) async {
+      frame.config['ip_mode'] = 'dhcp';
+      await open(tester);
+      await tapTile(tester, 'IP address');
+      await tester.tap(find.text('Fixed'));
+      await tester.pumpAndSettle();
+      Finder field(String label) => find.widgetWithText(TextFormField, label);
+      await tester.enterText(field('Address'), '192.168.1.500');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter an address like 192.168.1.50'), findsOne);
+      expect(find.text('Enter an address like 192.168.1.1'), findsOne);
+      expect(frame.patches, isEmpty);
+      await tester.enterText(field('Address'), ' 192.168.1.50 ');
+      await tester.enterText(field('Gateway'), '192.168.1.1');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(frame.patches.single, {
+        'ip_mode': 'static',
+        'static_ip': '192.168.1.50',
+        'static_netmask': '255.255.255.0',
+        'static_gateway': '192.168.1.1',
+      });
+      expect(find.text('192.168.1.50'), findsOne);
+      expect(find.text('Same as the gateway'), findsOne);
+    });
+
+    testWidgets('back to an automatic address', (tester) async {
       frame.config.addAll({
         'ip_mode': 'static',
         'static_ip': '192.168.1.50',
-        'static_gateway': '',
+        'static_gateway': '192.168.1.1',
       });
       await open(tester);
-      expect(find.text('Static IP'), findsOneWidget);
-      expect(find.text('192.168.1.50'), findsOneWidget);
-      expect(find.text('255.255.255.0'), findsOneWidget);
-      expect(find.text('Gateway (default)'), findsOneWidget);
-      await tapTile(tester, 'Gateway');
-      await tester.enterText(find.byType(TextField), '192.168.1.1');
+      await tapTile(tester, 'IP address');
+      await tester.tap(find.text('Automatic'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect(frame.patches.last, {'static_gateway': '192.168.1.1'});
-    });
-
-    testWidgets('switching to static IP sends ip_mode', (tester) async {
-      frame.config['ip_mode'] = 'dhcp';
-      await open(tester);
-      await tapTile(tester, 'IP configuration');
-      await tester.tap(find.text('Static IP'));
-      await tester.pumpAndSettle();
-      expect(find.text('Not saved: Invalid static gateway'), findsOneWidget);
-      expect(find.text('IP address'), findsNothing);
+      expect(frame.patches.single, {'ip_mode': 'dhcp'});
     });
   });
 

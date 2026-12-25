@@ -21,6 +21,7 @@ import '../widgets/settings_group.dart';
 import 'bluetooth_wake_dialog.dart';
 import 'frame_screen.dart';
 import 'hotspot_join_dialog.dart';
+import 'ip_address_dialog.dart';
 import 'rotation_schedule_screen.dart';
 import 'schedule_editing.dart';
 import 'tailscale_screen.dart';
@@ -176,74 +177,22 @@ class SettingsScreen extends StatelessWidget {
                       // Static IP and DNS (#43) render only when the firmware reports ip_mode.
                       if (stored == null && config.supportsStaticIp) ...[
                         ListTile(
-                          title: const Text('IP configuration'),
+                          title: const Text('IP address'),
                           subtitle: Text(
                             config.ipMode == 'static'
-                                ? 'Static IP'
-                                : 'Automatic (DHCP)',
+                                ? config.staticIp
+                                : 'Automatic',
                           ),
                           trailing: const Icon(Icons.chevron_right),
-                          onTap: () => _showPicker(
-                            context,
-                            provider,
-                            'IP configuration',
-                            'ip_mode',
-                            {'dhcp': 'Automatic (DHCP)', 'static': 'Static IP'},
-                          ),
+                          onTap: () => _editAddress(context, provider, config),
                         ),
-                        if (config.ipMode == 'static') ...[
-                          ListTile(
-                            title: const Text('IP address'),
-                            subtitle: Text(
-                              config.staticIp.isEmpty
-                                  ? 'Not set'
-                                  : config.staticIp,
-                            ),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => _editText(
-                              context,
-                              provider,
-                              'IP address',
-                              config.staticIp,
-                              'static_ip',
-                            ),
-                          ),
-                          ListTile(
-                            title: const Text('Netmask'),
-                            subtitle: Text(config.staticNetmask),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => _editText(
-                              context,
-                              provider,
-                              'Netmask',
-                              config.staticNetmask,
-                              'static_netmask',
-                            ),
-                          ),
-                          ListTile(
-                            title: const Text('Gateway'),
-                            subtitle: Text(
-                              config.staticGateway.isEmpty
-                                  ? 'Not set'
-                                  : config.staticGateway,
-                            ),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => _editText(
-                              context,
-                              provider,
-                              'Gateway',
-                              config.staticGateway,
-                              'static_gateway',
-                            ),
-                          ),
-                        ],
                         ListTile(
                           title: const Text('DNS server'),
                           subtitle: Text(
                             config.dnsServer.isEmpty
                                 ? (config.ipMode == 'static'
-                                      ? 'Gateway (default)'
-                                      : 'Automatic (DHCP)')
+                                      ? 'Same as the gateway'
+                                      : 'Automatic')
                                 : config.dnsServer,
                           ),
                           trailing: const Icon(Icons.chevron_right),
@@ -915,6 +864,22 @@ class SettingsScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _editAddress(
+    BuildContext context,
+    DeviceProvider provider,
+    DeviceConfig config,
+  ) async {
+    final updates = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => IpAddressDialog(
+        config: config,
+        current: Uri.parse(provider.apiClient?.baseUrl ?? '').host,
+      ),
+    );
+    if (updates == null || !context.mounted) return;
+    await saveSettings(context, provider, updates);
   }
 
   void _editWifi(BuildContext context, DeviceProvider provider) {
