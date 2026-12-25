@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart' show setEquals;
@@ -1693,13 +1694,29 @@ class ServerGalleryState extends State<ServerGallery> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
-          child: Text(
-            'There is nothing to browse here: the server gets or makes a '
-            'picture each time a frame asks for one.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 16,
+            children: [
+              Text(
+                'There is nothing to browse here: the server gets or makes a '
+                'picture each time a frame asks for one.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              if (_source == 'url_proxy')
+                OutlinedButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const LinksScreen(),
+                    ),
+                  ),
+                  child: const Text('Choose web addresses'),
+                ),
+            ],
           ),
         ),
       );
@@ -1769,16 +1786,6 @@ class ServerGalleryState extends State<ServerGallery> {
           trailing: const Icon(Icons.chevron_right),
           onTap: _addSource,
         ),
-        ListTile(
-          leading: const Icon(Icons.link),
-          title: const Text('Web addresses'),
-          subtitle: const Text('Pictures the server gets from other sites'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute<void>(builder: (_) => const LinksScreen()),
-          ),
-        ),
       ],
     ),
   );
@@ -1793,72 +1800,103 @@ class ServerGalleryState extends State<ServerGallery> {
         scaler.scale(s?.fontSize ?? 14) * (s?.height ?? 1.5);
     final labels =
         12 + line(theme.textTheme.titleSmall) + line(theme.textTheme.bodySmall);
+    Widget box(String key, double side) => SizedBox(
+      width: side,
+      height: side + labels,
+      child: InkWell(
+        key: ValueKey(key),
+        onTap: () => _look(key),
+        borderRadius: BorderRadius.circular(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox.square(
+              dimension: side,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: switch (_covers[key]?.photo) {
+                  final photo? => _thumbnail(photo),
+                  null => ColoredBox(
+                    color: scheme.surfaceContainerHighest,
+                    child: Icon(
+                      Icons.photo_library_outlined,
+                      color: scheme.outline,
+                    ),
+                  ),
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _sources!.nameInKind(key),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall,
+            ),
+            Text(
+              switch (_covers[key]?.total ?? 0) {
+                0 => 'No photos yet',
+                1 => '1 photo',
+                final total => '$total photos',
+              },
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      sliver: SliverLayoutBuilder(
-        builder: (context, box) {
-          final width = box.crossAxisExtent;
-          // While it is laid out there may be no room yet
-          if (width <= 2 * gap) return const SliverToBoxAdapter();
-          final columns = (width / 240).ceil().clamp(2, 6);
-          final side = (width - gap * (columns - 1)) / columns;
-          return SliverGrid.count(
-            crossAxisCount: columns,
-            crossAxisSpacing: gap,
-            mainAxisSpacing: gap,
-            childAspectRatio: side / (side + labels),
-            children: [
-              for (final MapEntry(:key, value: name) in _choices(
-                _sources!,
-              ).entries)
-                InkWell(
-                  key: ValueKey(key),
-                  onTap: () => _look(key),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox.square(
-                        dimension: side,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: switch (_covers[key]?.photo) {
-                            final photo? => _thumbnail(photo),
-                            null => ColoredBox(
-                              color: scheme.surfaceContainerHighest,
-                              child: Icon(
-                                Icons.photo_library_outlined,
-                                color: scheme.outline,
-                              ),
-                            ),
-                          },
+      sliver: SliverToBoxAdapter(
+        child: LayoutBuilder(
+          builder: (context, space) {
+            final width = space.maxWidth;
+            // While it is laid out there may be no room yet
+            if (width <= 2 * gap) return const SizedBox();
+            final columns = (width / 240).ceil().clamp(2, 6);
+            // Rounded down: a full row must not wrap
+            final side = ((width - gap * (columns - 1)) / columns)
+                .floorToDouble();
+            // Kinds with few accounts share a row
+            return Wrap(
+              spacing: gap,
+              runSpacing: 24,
+              children: [
+                for (final MapEntry(key: kind, value: keys)
+                    in _sources!.kinds.entries)
+                  SizedBox(
+                    width:
+                        side * math.min(keys.length, columns) +
+                        gap * (math.min(keys.length, columns) - 1),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 8,
+                      children: [
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            kind,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall,
-                      ),
-                      Text(
-                        switch (_covers[key]?.total ?? 0) {
-                          0 => 'No photos yet',
-                          1 => '1 photo',
-                          final total => '$total photos',
-                        },
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                        Wrap(
+                          spacing: gap,
+                          runSpacing: gap,
+                          children: [for (final key in keys) box(key, side)],
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }

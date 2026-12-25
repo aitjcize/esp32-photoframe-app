@@ -6,7 +6,7 @@ import 'server_client.dart';
 
 const _builtIn = {
   'gallery': 'Gallery',
-  'url_proxy': 'URL Proxy',
+  'url_proxy': 'Web addresses',
   ServerSources.ai: 'AI Generation',
   'fractal': 'Fractal',
   'dla': 'DLA',
@@ -81,6 +81,22 @@ class ServerSources {
       key.isEmpty ||
       _builtIn.containsKey(key) ||
       _providers.containsKey(sourceOf(key));
+
+  /// The keys of what has photos to browse, by kind.
+  Map<String, List<String>> get kinds => {
+    'Built-in': const [gallery],
+    for (final MapEntry(key: source, value: label) in _providers.entries)
+      if (connections.where((c) => c.source == source).toList() case final of
+          when of.isNotEmpty)
+        label: [for (final c in of) 'conn:${c.id}'],
+  };
+
+  /// What [key] is called below the name of its kind.
+  String nameInKind(String key) {
+    final id = connectionOf(key), kind = kindOf(sourceOf(key));
+    final name = connections.where((c) => c.id == id).firstOrNull?.name ?? '';
+    return name.isEmpty ? kind : name;
+  }
 
   String nameOf(String key) => sources(key)[key]!;
 

@@ -9,7 +9,7 @@ import '../services/server_client.dart';
 import '../widgets/dialogs.dart';
 
 /// The web addresses the server gets pictures from, for the frames that show
-/// its "URL Proxy".
+/// its "Web addresses".
 class LinksScreen extends StatefulWidget {
   const LinksScreen({super.key});
 
@@ -108,8 +108,8 @@ class _LinksScreenState extends State<LinksScreen> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                 child: Text(
-                  'Frames whose photos come from "URL Proxy" show the picture '
-                  'that is at one of these each time.',
+                  'Frames whose photos come from "Web addresses" show the '
+                  'picture that is at one of these each time.',
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),

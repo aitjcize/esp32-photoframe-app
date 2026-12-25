@@ -7,6 +7,7 @@ import '../services/server_client.dart';
 import '../widgets/keys_dialog.dart';
 import '../widgets/settings_group.dart';
 import 'accounts_screen.dart';
+import 'links_screen.dart';
 import 'server_account_screen.dart';
 import 'server_screen.dart';
 import 'server_settings_screen.dart';
@@ -113,6 +114,11 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                     'Accounts',
                     'Where it gets photos and calendars',
                     const AccountsScreen(),
+                  ),
+                  _page(
+                    'Web addresses',
+                    'Pictures from other sites, for your frames',
+                    const LinksScreen(),
                   ),
                   _page(
                     'AI pictures',

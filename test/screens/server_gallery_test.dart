@@ -5,6 +5,7 @@ import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/gallery_screen.dart';
+import 'package:esp32_photoframe_app/screens/links_screen.dart';
 import 'package:esp32_photoframe_app/screens/picture_style_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
@@ -336,6 +337,14 @@ void main() {
       expect(find.textContaining('nothing to browse'), findsOneWidget);
       await tap(tester, find.text('Use for frame'));
       expect(find.text('Shown by this frame'), findsOneWidget);
+    });
+
+    testWidgets('nor web addresses, which can be chosen there', (tester) async {
+      await openServer(tester);
+      await tap(tester, find.text('Immich · Home'));
+      await tap(tester, find.text('Web addresses'));
+      await tap(tester, find.text('Choose web addresses'));
+      expect(find.byType(LinksScreen), findsOneWidget);
     });
 
     testWidgets('and AI Generation asks what to make', (tester) async {
