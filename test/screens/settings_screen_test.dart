@@ -618,6 +618,20 @@ void main() {
     await tapTile(tester, 'Time zone');
     await tester.enterText(find.byType(TextField), 'Taipei');
     await tester.pumpAndSettle();
+  testWidgets('upside down is from how the board is meant to hang', (
+    tester,
+  ) async {
+    // Its picture is turned when it hangs the usual way
+    frame.systemInfo['board_name'] = 'waveshare_photopainter_73';
+    frame.config['display_rotation_deg'] = 180;
+    await open(tester);
+    expect(find.text('Landscape'), findsOneWidget);
+    await tapTile(tester, 'Upside down');
+    expect(frame.patches.last, {'display_rotation_deg': 0});
+    await tapTile(tester, 'Upside down');
+    expect(frame.patches.last, {'display_rotation_deg': 180});
+  });
+
     await tester.tap(find.text('Taipei').last);
     await tester.pumpAndSettle();
     expect(frame.patches.single, {'timezone': 'CST-8'});

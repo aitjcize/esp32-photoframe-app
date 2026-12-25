@@ -37,7 +37,13 @@ void main() {
     frame = FakeFrame()..unreachable = true;
     server = FakeServer()
       ..frames = [
-        {'id': 4, 'name': 'Study', 'host': 'frame', 'frame_id': 'aa:bb:cc'},
+        {
+          'id': 4,
+          'name': 'Study',
+          'host': 'frame',
+          'frame_id': 'aa:bb:cc',
+          'board_name': 'seeedstudio_reterminal_e1002',
+        },
       ]
       ..frameUrls = [url]
       ..frameConfig = {
@@ -225,6 +231,21 @@ void main() {
     expect(find.byType(DevicesScreen), findsOneWidget);
     expect(provider.stored, isNull);
     expect(provider.device, isNull);
+  });
+
+  testWidgets('a board the server does not know cannot be turned', (
+    tester,
+  ) async {
+    server.frames.single.remove('board_name');
+    server.frameConfig!['display_rotation_deg'] = 180;
+    await run(tester);
+    await openSettings(tester);
+    await openSettingsPage(tester, 'Picture');
+    final upsideDown = tester.widget<SwitchListTile>(
+      find.widgetWithText(SwitchListTile, 'Upside down'),
+    );
+    expect(upsideDown.value, isFalse);
+    expect(upsideDown.onChanged, isNull);
   });
 
   testWidgets('opens the frame itself again once it answers', (tester) async {

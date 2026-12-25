@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../models/device.dart';
 import '../../models/server.dart';
 import '../../providers/device_provider.dart';
 import '../../providers/server_provider.dart';
@@ -42,10 +43,14 @@ class PicturePage extends StatelessWidget {
           SwitchListTile(
             title: const Text('Upside down'),
             subtitle: const Text('For a frame hung the other way up'),
-            value: config.displayRotationDeg == 180,
-            onChanged: (v) => saveSettings(context, provider, {
-              'display_rotation_deg': v ? 180 : 0,
-            }),
+            value: isUpsideDown(config.displayRotationDeg, provider.board),
+            onChanged: provider.board.isEmpty
+                ? null
+                : (v) => saveSettings(context, provider, {
+                    'display_rotation_deg': v
+                        ? 180 - usualRotationOf(provider.board)
+                        : usualRotationOf(provider.board),
+                  }),
           ),
         ],
       ),

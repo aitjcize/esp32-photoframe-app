@@ -43,7 +43,7 @@ class SettingsScreen extends StatelessWidget {
               (
                 Icons.image_outlined,
                 'Picture',
-                _picture(config),
+                _picture(provider, config),
                 const PicturePage(),
               ),
               (
@@ -111,9 +111,9 @@ String _rotation(DeviceConfig config) {
       : '${cards.length} schedules';
 }
 
-String _picture(DeviceConfig config) =>
+String _picture(DeviceProvider provider, DeviceConfig config) =>
     '${config.displayOrientation == 'portrait' ? 'Portrait' : 'Landscape'}'
-    '${config.displayRotationDeg == 180 ? ', upside down' : ''}';
+    '${isUpsideDown(config.displayRotationDeg, provider.board) ? ', upside down' : ''}';
 
 String _network(DeviceProvider provider, DeviceConfig config) =>
     config.isHotspot

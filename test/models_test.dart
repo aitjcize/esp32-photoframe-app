@@ -247,4 +247,18 @@ void main() {
       expect(cardsFromCron(['0 8 *', '0 9 *']), hasLength(2));
     });
   });
+
+  test('upside down is from how the board is meant to hang', () {
+    expect(isUpsideDown(180, 'seeedstudio_reterminal_e1002'), isTrue);
+    expect(isUpsideDown(0, 'seeedstudio_reterminal_e1002'), isFalse);
+    expect(isUpsideDown(180, 'waveshare_photopainter_73'), isFalse);
+    expect(isUpsideDown(0, 'waveshare_photopainter_73'), isTrue);
+    // Not said by the frame, or a board its server doesn't know
+    final config = DeviceConfig.fromJson(const {});
+    expect(
+      isUpsideDown(config.displayRotationDeg, 'waveshare_photopainter_73'),
+      isFalse,
+    );
+    expect(isUpsideDown(180, ''), isFalse);
+  });
 }

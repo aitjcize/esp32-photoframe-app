@@ -10,7 +10,9 @@ class DeviceConfig {
   final String wifiMode;
   final bool supportsWifiMode;
   final String displayOrientation;
-  final int displayRotationDeg;
+
+  /// Null when the frame has not said
+  final int? displayRotationDeg;
   // Install a new published firmware release on its own when the frame's
   // once-a-day update check finds one. Null on firmware without the setting,
   // which hides it.
@@ -129,7 +131,7 @@ class DeviceConfig {
       wifiMode: json['wifi_mode'] == 'hotspot' ? 'hotspot' : 'sta',
       supportsWifiMode: json.containsKey('wifi_mode'),
       displayOrientation: json['display_orientation'] as String? ?? 'landscape',
-      displayRotationDeg: (json['display_rotation_deg'] as num?)?.toInt() ?? 0,
+      displayRotationDeg: (json['display_rotation_deg'] as num?)?.toInt(),
       autoUpdate: json['auto_update'] as bool?,
       timezone: json['timezone'] as String? ?? '',
       ntpServer: json['ntp_server'] as String? ?? '',

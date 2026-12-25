@@ -486,6 +486,9 @@ class DeviceProvider extends ChangeNotifier {
   Map<String, dynamic>? get paletteSettings =>
       _stored?.palette ?? _paletteSettings;
 
+  /// The open frame's board, or ''
+  String get board => _systemInfo?.board ?? _stored?.frame.board ?? '';
+
   /// The open frame's panel, as it hangs
   Panel get panel {
     final info = _systemInfo, kept = _stored?.frame;
