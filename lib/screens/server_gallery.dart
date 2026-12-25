@@ -19,6 +19,7 @@ import 'photo_view.dart';
 import 'picture_style_screen.dart';
 import 'schedule_editing.dart';
 import 'server_screen.dart';
+import 'sync_choice_screen.dart';
 
 enum _PhotoAction { show, move, delete }
 
@@ -84,6 +85,11 @@ class ServerGalleryState extends State<ServerGallery> {
   bool _loadingMore = false;
   String? _error;
 
+  /// Whether the server is copying the photos of the source, and what went
+  /// wrong last. Null if it hasn't said.
+  ({bool running, String error})? _sync;
+  Timer? _syncTimer;
+
   /// What an upload is doing
   String? _busy;
 
@@ -106,6 +112,7 @@ class ServerGalleryState extends State<ServerGallery> {
     _source = _none;
     _chosen = false;
     _covers = const {};
+    _sync = null;
     _album = null;
     _marked = const {};
     _schedule = null;
@@ -115,6 +122,7 @@ class ServerGalleryState extends State<ServerGallery> {
 
   @override
   void dispose() {
+    _syncTimer?.cancel();
     _albumRow.dispose();
     super.dispose();
   }
@@ -124,6 +132,7 @@ class ServerGalleryState extends State<ServerGallery> {
     super.didUpdateWidget(oldWidget);
     // The settings can change what the frame shows, another tab add photos
     if (widget.active && !oldWidget.active && _address != null) _load();
+    if (!widget.active) _syncTimer?.cancel();
   }
 
   Future<(ServerSources, FrameSources?)> _survey(
@@ -197,6 +206,7 @@ class ServerGalleryState extends State<ServerGallery> {
         });
         return;
       }
+      if (_copied != null) unawaited(_watchSync());
       final pages = _browsable ? _newPages() : null;
       final photos = pages == null ? null : await server.use(pages.next);
       if (!mounted || view != _view) return;
@@ -430,9 +440,132 @@ class ServerGalleryState extends State<ServerGallery> {
       _album = null;
       _marked = const {};
       _photos = const [];
+      _sync = null;
       _load(again: false);
     });
     _showChip();
+  }
+
+  /// The account open, if the server copies what the owner chooses of it. To
+  /// be changed under Photos only: it concerns every frame.
+  ServerConnection? get _copied => widget.forFrame
+      ? null
+      : _sources?.albumAccount(_source) ?? _sources?.topicAccount(_source);
+
+  /// Asks how the copying goes, until it is done, and then shows the photos.
+  Future<void> _watchSync() async {
+    _syncTimer?.cancel();
+    final account = _copied, address = _address;
+    if (account == null || !widget.active) return;
+    ({bool running, String error})? sync;
+    try {
+      sync = await context.read<ServerProvider>().use(
+        at: address,
+        (c) => c.syncStatus(account.id),
+      );
+    } catch (e) {
+      debugPrint('Sync of ${account.source}: $e');
+    }
+    if (!mounted || address != _address || account.id != _copied?.id) return;
+    final done = _sync?.running == true && sync?.running == false;
+    // One that can't be told now may be later
+    if (sync != null) setState(() => _sync = sync);
+    if (done) return _load();
+    if (_sync?.running == true && widget.active) {
+      _syncTimer?.cancel();
+      _syncTimer = Timer(const Duration(seconds: 3), _watchSync);
+    }
+  }
+
+  Future<void> _syncNow() async {
+    final account = _copied!, address = _address;
+    setState(() => _sync = (running: true, error: ''));
+    try {
+      await context.read<ServerProvider>().use(
+        at: address,
+        (c) => c.sync(account.id),
+      );
+    } catch (e) {
+      if (!mounted || account.id != _copied?.id) return;
+      setState(() => _sync = (running: false, error: _reason(e)));
+      return;
+    }
+    if (!mounted || account.id != _copied?.id) return;
+    _syncTimer?.cancel();
+    _syncTimer = Timer(const Duration(seconds: 1), _watchSync);
+  }
+
+  Future<void> _chooseSynced() async {
+    final account = _copied!;
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => _sources!.topicAccount(_source) != null
+            ? SyncChoiceScreen.topics(account: account)
+            : SyncChoiceScreen.albums(account: account),
+      ),
+    );
+    if (saved != true || !mounted || account.id != _copied?.id) return;
+    // Those no longer copied are gone at once
+    unawaited(_load());
+    await _syncNow();
+  }
+
+  /// How the copying of the open account goes, and what of it is copied.
+  Widget _syncBar(ServerSources sources) {
+    final theme = Theme.of(context);
+    final running = _sync?.running == true, error = _sync?.error ?? '';
+    final total = _loading ? null : _pages?.total;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+      child: Row(
+        spacing: 4,
+        children: [
+          Expanded(
+            child: Text(
+              running
+                  ? 'Getting photos…'
+                  : error.isNotEmpty
+                  ? 'Last sync failed: $error'
+                  : switch (total) {
+                      null => '',
+                      1 => '1 photo',
+                      _ => '$total photos',
+                    },
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: !running && error.isNotEmpty
+                    ? theme.colorScheme.error
+                    : theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: _chooseSynced,
+            child: Text(
+              sources.topicAccount(_source) != null
+                  ? 'Choose topics'
+                  : 'Choose albums',
+            ),
+          ),
+          if (running)
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.sync),
+              tooltip: 'Sync now',
+              onPressed: _syncNow,
+            ),
+        ],
+      ),
+    );
   }
 
   void _showChip() {
@@ -1027,6 +1160,7 @@ class ServerGalleryState extends State<ServerGallery> {
                 if (!_elsewhere) _sourceBar(sources),
               ] else
                 _sourceChips(sources),
+              if (_copied != null) _syncBar(sources),
               if (_source != _none && _browsable) _albumChips(sources),
             ],
             Expanded(child: _content(context)),

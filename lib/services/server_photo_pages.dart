@@ -21,6 +21,10 @@ class ServerPhotoPages {
   final List<_List> _lists;
   final _known = <int>{};
 
+  /// How many there are, as last told. Null for several albums, which can
+  /// share some.
+  int? get total => _lists.length == 1 ? _lists.single.total : null;
+
   bool get more => _lists.any((l) => !l.ended || l.ready.isNotEmpty);
 
   /// The next [count], fewer only at the end or when the server fails after
@@ -60,6 +64,7 @@ class ServerPhotoPages {
     list
       ..ready.addAll(page.photos)
       ..offset += page.photos.length
+      ..total = page.total
       ..ended = page.photos.isEmpty || list.offset >= page.total;
   }
 }
@@ -72,4 +77,5 @@ class _List {
   final ready = Queue<ServerPhoto>();
   int offset = 0;
   bool ended = false;
+  int? total;
 }

@@ -81,6 +81,26 @@ class ServerSources {
 
   String nameOf(String key) => sources(key)[key]!;
 
+  /// The account [key] is, if the server copies albums of it that the owner
+  /// chooses.
+  ServerConnection? albumAccount(String key) =>
+      _account(key, const {'immich', 'nextcloud_memories', 'synology_photos'});
+
+  /// The same if it copies what it finds for topics.
+  ServerConnection? topicAccount(String key) =>
+      _account(key, const {'unsplash', 'pexels'});
+
+  ServerConnection? _account(String key, Set<String> of) {
+    final id = connectionOf(key);
+    return connections
+        .where((c) => c.id == id && of.contains(c.source))
+        .firstOrNull;
+  }
+
+  /// What a kind of source is called.
+  static String kindOf(String source) =>
+      _providers[source] ?? _builtIn[source] ?? source;
+
   /// Whether it has photos to browse, rather than making or fetching one when
   /// a frame asks.
   bool hasPhotos(String key) {
