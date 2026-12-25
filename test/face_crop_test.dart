@@ -25,11 +25,11 @@ void main() {
     // What the server's finds in the same file (backend/pkg/faces)
     void isTheFace(List<Face> found, double slack) {
       final face = found.single;
-      expect(face.x, closeTo(0.3320, slack));
-      expect(face.y, closeTo(0.1537, slack));
-      expect(face.w, closeTo(0.2841, slack));
-      expect(face.h, closeTo(0.3551, slack));
-      expect(face.score, closeTo(0.94, 0.02));
+      expect(face.x, closeTo(0.3342, slack));
+      expect(face.y, closeTo(0.1525, slack));
+      expect(face.w, closeTo(0.2857, slack));
+      expect(face.h, closeTo(0.3565, slack));
+      expect(face.score, closeTo(0.95, 0.02));
     }
 
     test('finds what the server does', () {
@@ -73,83 +73,60 @@ void main() {
     });
   });
 
-  Face face(double x, double y, double w, double h) =>
-      (x: x, y: y, w: w, h: h, score: 0.9);
+  // Shared with the server (backend/pkg/faces/testdata): change both
+  final shared =
+      jsonDecode(File('test/fixtures/cover-position.json').readAsStringSync())
+          as Map;
+  List<Map<String, dynamic>> cases(String key) =>
+      (shared[key] as List).cast<Map<String, dynamic>>();
+  List<double> numbers(Object? list) => [
+    for (final v in list as List) (v as num).toDouble(),
+  ];
 
   group('the subject', () {
-    Area? subject(List<Face> found, {num boxW = 800, num boxH = 480}) =>
-        subjectOf(found, 1000, 1000, boxW, boxH);
-    Matcher area(double x, double y, double w, double h) => predicate<Area?>(
-      (a) =>
-          a != null &&
-          [a.x - x, a.y - y, a.w - w, a.h - h].every((d) => d.abs() < 1e-9),
-      'is at $x, $y and $w × $h',
-    );
-
-    test('is the head of a face large enough', () {
-      expect(subject([]), isNull);
-      // The face counts, though its head is larger
-      expect(subject([face(0.4, 0.4, 0.1, 0.11)]), isNull);
-      expect(subject([face(0.4, 0.4, 0.1, 0.2)]), area(0.37, 0.32, 0.16, 0.3));
-      // Of the shorter side
-      expect(
-        subjectOf([face(0.4, 0.4, 0.07, 0.07)], 2000, 1000, 8, 5),
-        isNotNull,
-      );
-    });
-
-    test('ends where the photo does', () {
-      expect(subject([face(0.02, 0.05, 0.2, 0.2)]), area(0, 0, 0.28, 0.27));
-      expect(
-        subject([face(0.78, 0.79, 0.2, 0.2)]),
-        area(0.72, 0.71, 0.28, 0.29),
-      );
-    });
-
-    test('is all main faces, without those in the background', () {
-      final large = face(0.1, 0.1, 0.2, 0.2);
-      expect(
-        subject([large, face(0.5, 0.2, 0.125, 0.125)]),
-        area(0.04, 0.02, 0.6225, 0.3175),
-      );
-      expect(
-        subject([large, face(0.5, 0.2, 0.12, 0.08)]),
-        area(0.04, 0.02, 0.32, 0.3),
-      );
-    });
-
-    test('is the largest if their heads do not all fit', () {
-      // The faces alone would, in the 0.6 that is seen
-      expect(
-        subject([face(0.1, 0.1, 0.2, 0.2), face(0.5, 0.5, 0.2, 0.18)]),
-        area(0.04, 0.02, 0.32, 0.3),
-      );
-    });
+    for (final c in cases('subjects')) {
+      test('${c['name']}', () {
+        final [photoW, photoH] = numbers(c['photo']);
+        final [boxW, boxH] = numbers(c['box']);
+        final area = subjectOf(
+          [
+            for (final f in c['faces'] as List)
+              if (numbers(f) case [final x, final y, final w, final h])
+                (x: x, y: y, w: w, h: h, score: 0.9),
+          ],
+          photoW,
+          photoH,
+          boxW,
+          boxH,
+        );
+        if (c['area'] == null) return expect(area, isNull);
+        final found = [area!.x, area.y, area.w, area.h];
+        for (final (i, v) in numbers(c['area']).indexed) {
+          expect(found[i], closeTo(v, 1e-9));
+        }
+      });
+    }
 
     test('is moved into view if only the hair is cut', () {
       // From 0.2 to 0.8 is seen of the height
-      final crop = cropAround([face(0.4, 0.22, 0.2, 0.2)], 10, 10, 800, 480);
+      final crop = cropAround(
+        [(x: 0.4, y: 0.22, w: 0.2, h: 0.2, score: 0.9)],
+        10,
+        10,
+        800,
+        480,
+      );
       expect(crop.y, closeTo((0.14 - 0.03) / 0.4, 1e-9));
     });
   });
 
   group('the crop', () {
-    // Shared with the server (backend/pkg/faces/testdata): change both
-    final cases =
-        (jsonDecode(
-                  File('test/fixtures/cover-position.json').readAsStringSync(),
-                )
-                as Map)['cases']
-            as List;
-    for (final c in cases.cast<Map<String, dynamic>>()) {
-      List<double> numbers(String key) => [
-        for (final v in c[key] as List) (v as num).toDouble(),
-      ];
+    for (final c in cases('cases')) {
       test('${c['name']}', () {
-        final [photoW, photoH] = numbers('photo');
-        final [boxW, boxH] = numbers('box');
-        final [x, y, w, h] = numbers('area');
-        final [atX, atY] = numbers('position');
+        final [photoW, photoH] = numbers(c['photo']);
+        final [boxW, boxH] = numbers(c['box']);
+        final [x, y, w, h] = numbers(c['area']);
+        final [atX, atY] = numbers(c['position']);
         final crop = positionOf(
           (x: x, y: y, w: w, h: h),
           photoW,
@@ -161,6 +138,17 @@ void main() {
         expect(crop.y, closeTo(atY, 1e-6));
       });
     }
+
+    test('is around the center of nothing', () {
+      final faces = [(x: 0.1, y: 0.0, w: 0.3, h: 0.4, score: 0.9)];
+      for (final (w, h, boxW, boxH) in [
+        (0, 0, 800, 480),
+        (400, 500, 0, 0),
+        (400, 500, 800, 0),
+      ]) {
+        expect(cropAround(faces, w, h, boxW, boxH), centered);
+      }
+    });
 
     test('is the same for an image widget', () {
       expect(centered.alignment, Alignment.center);
@@ -180,6 +168,16 @@ void main() {
       );
       // Whole as it is
       expect(await cropFor(ScaleMode.cover, portrait, 480, 800), centered);
+    });
+
+    test('keeps someone at the left who looks away', () async {
+      // The International Space Station (NASA, public domain)
+      final side = img.decodeJpg(
+        File('test/fixtures/side.jpg').readAsBytesSync(),
+      )!;
+      final crop = await cropFor(ScaleMode.cover, side, 480, 800);
+      expect(crop.x, closeTo(0.418, 0.01)); // The server's
+      expect(crop.y, 0.5);
     });
 
     test('shows the face of a portrait on a wide frame', () async {

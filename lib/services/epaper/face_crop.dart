@@ -16,16 +16,20 @@ export 'face_detector.dart' show Face;
 // the same cases in its tests.
 
 /// Of a photo's shorter side: a smaller face is not what it is of
-const _minFaceSize = 0.12;
+const _minFaceSize = 0.08;
 
 /// Of the largest face: smaller ones are in the background
 const _minFaceShare = 0.5;
 
 /// A face ends at the forehead. Its head reaches this much further, of the
-/// face's height and width.
+/// face's height, and beside it of its width.
 const _hairAbove = 0.4;
 const _chinBelow = 0.1;
 const _headBeside = 0.3;
+
+/// One turned away is narrower, with the back of its head beside it: up to
+/// this much of its height
+const _headBehind = 0.5;
 
 /// Left around a head that has to be moved into view, of its size
 const _margin = 0.1;
@@ -34,8 +38,9 @@ const _margin = 0.1;
 typedef Area = ({double x, double y, double w, double h});
 
 /// The area of a photo of [photoW] × [photoH] to keep when it is cropped to
-/// the shape [boxW] × [boxH]: the heads of its main faces, or of the
-/// largest when they don't all fit. Null when no face is large enough. [found] has the largest first.
+/// the shape [boxW] × [boxH]: the heads of its main faces, or of as many as
+/// fit together. Null when no face is large enough. [found] has the largest
+/// first.
 Area? subjectOf(List<Face> found, num photoW, num photoH, num boxW, num boxH) {
   final least = _minFaceSize * math.min(photoW, photoH);
   final large = [
@@ -44,31 +49,64 @@ Area? subjectOf(List<Face> found, num photoW, num photoH, num boxW, num boxH) {
   ];
   if (large.isEmpty) return null;
   final area = large.first.w * large.first.h * _minFaceShare * _minFaceShare;
-  final first = _head(large.first);
-  var (x1, y1) = (first.x, first.y);
-  var (x2, y2) = (x1 + first.w, y1 + first.h);
-  for (final f in large.skip(1)) {
-    if (f.w * f.h < area) continue;
-    final head = _head(f);
-    x1 = math.min(x1, head.x);
-    y1 = math.min(y1, head.y);
-    x2 = math.max(x2, head.x + head.w);
-    y2 = math.max(y2, head.y + head.h);
-  }
+  final heads = [
+    for (final f in large)
+      if (f.w * f.h >= area) (head: _head(f, photoW, photoH), size: f.w * f.h),
+  ];
+  // Cover cuts one side only. Along it, each group of heads runs from the
+  // start of one to the end of another.
   final (seenW, seenH) = _visible(photoW, photoH, boxW, boxH);
-  return x2 - x1 > seenW || y2 - y1 > seenH
-      ? first
-      : (x: x1, y: y1, w: x2 - x1, h: y2 - y1);
+  final upright = seenH < 1;
+  final seen = upright ? seenH : seenW;
+  double start(Area a) => upright ? a.y : a.x;
+  double end(Area a) => upright ? a.y + a.h : a.x + a.w;
+  // The largest faces count most, by area
+  var best = heads.first.head;
+  var (most, off) = (0.0, 0.0);
+  for (final (head: first, size: _) in heads) {
+    for (final (head: last, size: _) in heads) {
+      final from = start(first), to = end(last);
+      if (to - from > seen || start(last) < from || end(first) > to) continue;
+      var size = 0.0;
+      var group = first;
+      for (final h in heads) {
+        if (start(h.head) < from || end(h.head) > to) continue;
+        size += h.size;
+        group = _around(group, h.head);
+      }
+      // Of equal ones, that nearest to the center
+      final away = ((from + to) / 2 - 0.5).abs();
+      if (size > most || size == most && away < off) {
+        (best, most, off) = (group, size, away);
+      }
+    }
+  }
+  return best;
+}
+
+Area _around(Area a, Area b) {
+  final x = math.min(a.x, b.x), y = math.min(a.y, b.y);
+  return (
+    x: x,
+    y: y,
+    w: math.max(a.x + a.w, b.x + b.w) - x,
+    h: math.max(a.y + a.h, b.y + b.h) - y,
+  );
 }
 
 /// Where the head of a face is, as far as it is in the photo.
-Area _head(Face f) {
-  final x = math.max(0.0, f.x - _headBeside * f.w);
+Area _head(Face f, num photoW, num photoH) {
+  final h = f.h * photoH / photoW; // On the scale of the width
+  final beside = math.max(
+    _headBeside * f.w,
+    math.min(_headBehind * h, 1.8 * h - 2 * f.w),
+  );
+  final x = math.max(0.0, f.x - beside);
   final y = math.max(0.0, f.y - _hairAbove * f.h);
   return (
     x: x,
     y: y,
-    w: math.min(1.0, f.x + (1 + _headBeside) * f.w) - x,
+    w: math.min(1.0, f.x + f.w + beside) - x,
     h: math.min(1.0, f.y + (1 + _chinBelow) * f.h) - y,
   );
 }
@@ -114,10 +152,12 @@ CropAt cropAround(
   num photoH,
   num boxW,
   num boxH,
-) => switch (subjectOf(faces, photoW, photoH, boxW, boxH)) {
-  final keep? => positionOf(keep, photoW, photoH, boxW, boxH),
-  null => centered,
-};
+) => [photoW, photoH, boxW, boxH].any((side) => side <= 0)
+    ? centered
+    : switch (subjectOf(faces, photoW, photoH, boxW, boxH)) {
+        final keep? => positionOf(keep, photoW, photoH, boxW, boxH),
+        null => centered,
+      };
 
 /// Where [mode] crops [photo] to fill [width] × [height].
 Future<CropAt> cropFor(

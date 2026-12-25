@@ -8,9 +8,9 @@ import 'package:image/image.dart' as img;
 // machine learning runtime. The server has the same one in Go
 // (backend/pkg/faces), with the same weights: a change here goes there too.
 
-/// Longest side of what the detector is given. Faces worth keeping are large,
-/// so a small picture is enough.
-const _inputSize = 320;
+/// Longest side of what the detector is given. At half of it, a face seen from
+/// the side is easily missed.
+const _inputSize = 640;
 
 /// The last level of the network sees blocks of this many pixels
 const _inputStep = 32;
