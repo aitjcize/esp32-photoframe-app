@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/bluetooth_wake.dart';
@@ -24,6 +23,7 @@ import 'hotspot_join_dialog.dart';
 import 'ip_address_dialog.dart';
 import 'rotation_schedule_screen.dart';
 import 'schedule_editing.dart';
+import 'settings_transfer.dart';
 import 'tailscale_screen.dart';
 import 'timezone_screen.dart';
 
@@ -570,12 +570,12 @@ class SettingsScreen extends StatelessWidget {
                       ListTile(
                         title: const Text('Export settings'),
                         leading: const Icon(Icons.download),
-                        onTap: () => _exportConfig(context, provider),
+                        onTap: () => exportSettings(context),
                       ),
                       ListTile(
                         title: const Text('Import settings'),
                         leading: const Icon(Icons.upload),
-                        onTap: () => _importConfig(context, provider),
+                        onTap: () => importSettings(context),
                       ),
                       ListTile(
                         title: const Text('Put the frame to sleep'),
@@ -1067,108 +1067,6 @@ class SettingsScreen extends StatelessWidget {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Failed: $e')));
-      }
-    }
-  }
-
-  static const _secretConfigKeys = {
-    'access_token',
-    'http_header_value',
-    'openai_api_key',
-    'google_api_key',
-    'wifi_password',
-  };
-
-  void _exportConfig(BuildContext context, DeviceProvider provider) async {
-    try {
-      // Without the secrets the frame reports: the clipboard is readable by
-      // other apps and synced to other devices. Import leaves keys that are
-      // missing as they are, so the target frame keeps its own.
-      final config =
-          Map<String, dynamic>.of(await provider.apiClient!.getRawConfig())
-            ..removeWhere(
-              (key, _) =>
-                  _secretConfigKeys.contains(key) ||
-                  key.toLowerCase().startsWith('bt_wake_'),
-            );
-      // A schedule's too; import keeps what a schedule leaves out
-      if (config['rotate_schedules'] is List) {
-        config['rotate_schedules'] = [
-          for (final s in config['rotate_schedules'] as List)
-            s is Map
-                ? (Map<String, dynamic>.of(s.cast<String, dynamic>())
-                    ..removeWhere((key, _) => _secretConfigKeys.contains(key)))
-                : s,
-        ];
-      }
-      final jsonStr = const JsonEncoder.withIndent('  ').convert(config);
-      await Clipboard.setData(ClipboardData(text: jsonStr));
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Config copied to clipboard')),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
-      }
-    }
-  }
-
-  void _importConfig(BuildContext context, DeviceProvider provider) async {
-    final controller = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Import settings'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Paste a previously exported config JSON:'),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              maxLines: 5,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                hintText: '{"device_name": "...", ...}',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Import'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true || controller.text.trim().isEmpty) return;
-
-    try {
-      final config = jsonDecode(controller.text.trim()) as Map<String, dynamic>;
-      // A different frame has its own wiring and module.
-      config.removeWhere((key, _) => key.toLowerCase().startsWith('bt_wake_'));
-      await provider.apiClient!.setRawConfig(config);
-      await provider.refreshConfig();
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Config imported successfully')),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Import failed: $e')));
       }
     }
   }

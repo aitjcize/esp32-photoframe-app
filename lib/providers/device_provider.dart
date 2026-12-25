@@ -1236,6 +1236,9 @@ class DeviceProvider extends ChangeNotifier {
     }
   }
 
+  /// Reads the config, the picture processing and the palette again
+  Future<void> refreshSettings() => _refreshSettingsInBackground();
+
   Future<void> refreshBattery() async {
     if (_apiClient == null) return;
     try {

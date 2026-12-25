@@ -215,6 +215,8 @@ void main() {
 
   testWidgets('without a frame layout, a portrait photo on a landscape '
       'panel is fitted', (tester) async {
+    // As firmware before the setting
+    frame.processingSettings.remove('scaleMode');
     await open(tester, bytes: photo(30, 60), useFrameSettings: false);
     expect(layout(tester), {ScaleMode.fit});
   });

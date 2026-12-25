@@ -140,15 +140,23 @@ class FakeFrame {
     'battery_connected': true,
   };
 
-  Map<String, dynamic> processingSettings = {
+  /// What a color frame starts with (processing_settings.c)
+  static const defaultProcessing = <String, dynamic>{
     'exposure': 1.0,
     'saturation': 1.0,
-    'contrast': 1.0,
     'toneMode': 'contrast',
+    'contrast': 1.0,
+    'strength': 0.9,
+    'shadowBoost': 0.0,
+    'highlightCompress': 1.5,
+    'midpoint': 0.5,
     'colorMethod': 'rgb',
     'ditherAlgorithm': 'floyd-steinberg',
     'compressDynamicRange': true,
+    'scaleMode': 'cover',
+    'backgroundColor': 'white',
   };
+  Map<String, dynamic> processingSettings = {...defaultProcessing};
   Map<String, dynamic> paletteSettings = {};
 
   String currentImage = 'Default/a.epdgz';
@@ -200,6 +208,10 @@ class FakeFrame {
   /// Answer these requests ("METHOD /path") with 400 and this message, as the
   /// firmware puts it
   final Map<String, String> refusals = {};
+
+  /// Settings it leaves as they are without a word, as the firmware does with
+  /// a value of the wrong type
+  final Set<String> keeps = {};
 
   /// Requests ("METHOD /path") that arrive, but whose reply is lost
   final Set<String> lostReplies = {};
@@ -352,7 +364,8 @@ class FakeFrame {
       case 'POST /api/config':
         final raw = jsonDecode(request.body) as Map<String, dynamic>;
         rawConfigs.add(raw);
-        return _apply(raw);
+        if (raw['http_password'] case final String next) password = next;
+        return _apply({...raw}..remove('http_password'));
       case 'POST /api/display-image':
         final upload = Upload(null, parseMultipart(request));
         uploads.add(upload);
@@ -499,6 +512,22 @@ class FakeFrame {
         return _json(processingSettings);
       case 'GET /api/settings/palette':
         return _json(paletteSettings);
+      case 'POST /api/settings/processing':
+        // What is left out goes back to its default
+        processingSettings = {
+          ...defaultProcessing,
+          ...jsonDecode(request.body) as Map<String, dynamic>,
+        };
+        return _json({'success': true});
+      case 'DELETE /api/settings/processing':
+        processingSettings = {...defaultProcessing};
+        return _json(processingSettings);
+      case 'POST /api/settings/palette':
+        paletteSettings = jsonDecode(request.body) as Map<String, dynamic>;
+        return _json({'success': true});
+      case 'DELETE /api/settings/palette':
+        paletteSettings = {};
+        return _json({'success': true});
       case 'POST /api/factory-reset':
         factoryReset = true;
         return _json({'status': 'success'});
@@ -550,6 +579,7 @@ class FakeFrame {
         error = message;
       });
     }
+    values.removeWhere((key, _) => keeps.contains(key));
     config.addAll(values);
     final message = error;
     return message == null ? _json({'status': 'success'}) : _refuse(message);

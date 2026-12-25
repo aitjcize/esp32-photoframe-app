@@ -148,6 +148,12 @@ class ApiClient {
     return SystemInfo.fromJson(jsonDecode(response.body));
   }
 
+  Future<Map<String, dynamic>> getRawSystemInfo() async {
+    final response = await _client.get(_uri('/api/system-info'));
+    _checkResponse(response);
+    return jsonDecode(response.body);
+  }
+
   Future<BatteryInfo> getBattery() async {
     final response = await _client.get(_uri('/api/battery'));
     _checkResponse(response);
@@ -521,6 +527,25 @@ class ApiClient {
     final response = await _client.get(_uri('/api/settings/palette'));
     _checkResponse(response);
     return jsonDecode(response.body);
+  }
+
+  /// Takes every setting: the frame resets one that is left out
+  Future<void> setProcessingSettings(Map<String, dynamic> settings) =>
+      _postSettings('/api/settings/processing', settings);
+
+  /// The colors the panel is measured to show, or a gray panel's tones
+  Future<void> setPaletteSettings(Map<String, dynamic> palette) =>
+      _postSettings('/api/settings/palette', palette);
+
+  Future<void> _postSettings(String path, Map<String, dynamic> body) async {
+    final response = await _awake(
+      () => _client.post(
+        _uri(path),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(body),
+      ),
+    );
+    _checkResponse(response);
   }
 
   // --- Config Backup/Restore ---

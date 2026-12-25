@@ -814,7 +814,9 @@ void main() {
         ),
       );
       await tapTile(tester, 'Export settings');
-      final exported = jsonDecode(clipboard.single) as Map<String, dynamic>;
+      final exported =
+          (jsonDecode(clipboard.single) as Map<String, dynamic>)['config']
+              as Map<String, dynamic>;
       final url = (exported['rotate_schedules'] as List)[1] as Map;
       expect(url['url'], 'http://ha.local/dash.png');
       expect(url.containsKey('access_token'), isFalse);
@@ -883,7 +885,17 @@ void main() {
       await open(tester);
       captureClipboard(tester);
       await tapTile(tester, 'Export settings');
-      final exported = jsonDecode(clipboard.single) as Map<String, dynamic>;
+      final file = jsonDecode(clipboard.single) as Map<String, dynamic>;
+      expect(file['processing'], frame.processingSettings);
+      expect(file['palette'], isNotNull);
+      expect(file['system_info'], {
+        'board_name': 'reTerminal E1002',
+        'display_type': 'spectra6',
+        'width': 800,
+        'height': 480,
+        'version': 'v2.21.0',
+      });
+      final exported = file['config'] as Map<String, dynamic>;
       expect(exported['device_name'], 'Study');
       expect(exported['timezone'], 'UTC0');
       expect(clipboard.single, isNot(contains('bt_wake_')));
@@ -896,7 +908,7 @@ void main() {
       ]) {
         expect(exported.containsKey(secret), isFalse, reason: secret);
       }
-      expect(find.text('Config copied to clipboard'), findsOneWidget);
+      expect(find.textContaining('Settings copied'), findsOneWidget);
     });
 
     testWidgets('a failed export says so', (tester) async {
@@ -919,20 +931,97 @@ void main() {
         'timezone': 'JST-9',
         'deep_sleep_enabled': false,
       });
-      expect(find.text('Config imported successfully'), findsOneWidget);
+      expect(find.text('Settings imported'), findsOneWidget);
       expect(provider.config!.timezone, 'JST-9');
     });
 
-    testWidgets('import of text that is not JSON fails without sending', (
+    Future<void> import(WidgetTester tester, Object text) async {
+      await tapTile(tester, 'Import settings');
+      await tester.enterText(
+        find.byType(TextField),
+        text is String ? text : jsonEncode(text),
+      );
+      await tester.tap(find.text('Import'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("the web page's export goes where each part belongs", (
+      tester,
+    ) async {
+      final provider = await open(tester);
+      final processing = {...FakeFrame.defaultProcessing, 'exposure': 1.2};
+      await import(tester, {
+        'config': {
+          'timezone': 'JST-9',
+          'bt_wake_enabled': true,
+          // Of the frame it is from: this one has no password for it
+          'wifi_ssid': 'Other',
+        },
+        'processing': processing,
+        'palette': {'black_y': 0.01, 'white_y': 0.6, 'gamma': 1.4},
+        'system_info': {'board_name': 'x'},
+      });
+      expect(find.text('Settings imported'), findsOne);
+      expect(frame.rawConfigs.single, {'timezone': 'JST-9'});
+      expect(frame.processingSettings, processing);
+      expect(provider.processingSettings, processing);
+      expect(provider.grayWhiteY, 0.6);
+    });
+
+    testWidgets('a password in it is used from then on', (tester) async {
+      final provider = await open(tester);
+      await import(tester, {
+        'config': {'timezone': 'JST-9', 'http_password': 'new'},
+      });
+      expect(find.text('Settings imported'), findsOne);
+      expect(frame.password, 'new');
+      expect(provider.device!.password, 'new');
+      expect(provider.config!.timezone, 'JST-9');
+      expect(provider.needsPassword, isFalse);
+    });
+
+    testWidgets('says what the frame did not take', (tester) async {
+      await open(tester);
+      frame.keeps.add('deep_sleep_enabled');
+      await import(tester, {
+        'config': {
+          'display_rotation_deg': 90,
+          'deep_sleep_enabled': 'yes',
+          'timezone': 'JST-9',
+        },
+      });
+      expect(
+        find.textContaining('Display rotation must be 0 or 180 degrees.'),
+        findsOne,
+      );
+      expect(
+        find.textContaining('display rotation deg, deep sleep enabled.'),
+        findsOne,
+      );
+      expect(frame.config['timezone'], 'JST-9');
+    });
+
+    testWidgets('text without settings is refused before sending', (
       tester,
     ) async {
       await open(tester);
-      await tapTile(tester, 'Import settings');
-      await tester.enterText(find.byType(TextField), '{not json');
-      await tester.tap(find.text('Import'));
-      await tester.pumpAndSettle();
-      expect(frame.rawConfigs, isEmpty);
-      expect(find.textContaining('Import failed'), findsOneWidget);
+      final sent = frame.requests.length;
+      await import(tester, '{not json');
+      expect(find.textContaining('not the whole text'), findsOne);
+      for (final text in ['[]', '7', '{}', '{"name": "x"}', '{"config": 1}']) {
+        await tester.enterText(find.byType(TextField), text);
+        await tester.tap(find.text('Import'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('no frame settings'), findsOne);
+      }
+      expect(frame.requests, hasLength(sent));
+    });
+
+    testWidgets('a frame that fails during import says so', (tester) async {
+      await open(tester);
+      frame.failures['POST /api/config'] = 500;
+      await import(tester, '{"timezone": "JST-9"}');
+      expect(find.text('Import failed: injected failure'), findsOne);
     });
 
     testWidgets('an empty or cancelled import sends nothing', (tester) async {
@@ -940,7 +1029,6 @@ void main() {
       await tapTile(tester, 'Import settings');
       await tester.tap(find.text('Import'));
       await tester.pumpAndSettle();
-      await tapTile(tester, 'Import settings');
       await tester.enterText(find.byType(TextField), '{}');
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
