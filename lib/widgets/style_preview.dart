@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
@@ -59,6 +60,10 @@ class StylePreview extends StatelessWidget {
         ),
       );
     }
+    // The photos of a collage fill their halves
+    if (frame.around case final around? when !style.collage) {
+      return _whole(photo, around);
+    }
     return LayoutBuilder(
       builder: (context, box) {
         var Size(:width, :height) = box.biggest;
@@ -79,6 +84,35 @@ class StylePreview extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  /// All of [photo]: over a blurred copy where the server lays out the picture,
+  /// else with bars in the frame's color.
+  Widget _whole(ImageProvider photo, String around) {
+    Widget image(BoxFit fit) => Image(
+      image: photo,
+      fit: fit,
+      errorBuilder: (_, _, _) => const ColoredBox(color: Color(0xFF9AA8A3)),
+    );
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (style.hasInfo)
+            ImageFiltered(
+              imageFilter: ImageFilter.blur(
+                sigmaX: 10,
+                sigmaY: 10,
+                tileMode: TileMode.clamp,
+              ),
+              child: image(BoxFit.cover),
+            )
+          else
+            ColoredBox(color: around == 'black' ? Colors.black : Colors.white),
+          image(BoxFit.contain),
+        ],
+      ),
     );
   }
 

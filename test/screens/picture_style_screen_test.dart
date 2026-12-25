@@ -277,6 +277,61 @@ void main() {
     expect(find.textContaining('Sign in to Google Calendar'), findsOneWidget);
   });
 
+  testWidgets('shows a photo whole on a frame that does', (tester) async {
+    Future<void> show(
+      Map<String, Object?> frame, [
+      Map<String, Object?> style = const {},
+    ]) => tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            height: 180,
+            child: StylePreview(
+              frame: ServerFrame.fromJson({
+                'id': 1,
+                'width': 800,
+                'height': 480,
+                ...frame,
+              }),
+              style: const PictureStyle().changed(style),
+              photo: MemoryImage(
+                File('test/fixtures/portrait.jpg').readAsBytesSync(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    List<BoxFit?> fits() => [
+      for (final image in tester.widgetList<Image>(find.byType(Image)))
+        image.fit,
+    ];
+    final fit = {
+      'device_processing_settings':
+          '{"scaleMode":"fit","backgroundColor":"black"}',
+    };
+
+    await show(fit);
+    expect(fits(), [BoxFit.contain]);
+    expect(
+      find.byWidgetPredicate((w) => w is ColoredBox && w.color == Colors.black),
+      findsOneWidget,
+    );
+    // The server puts a blurred copy behind it when it writes on it
+    await show(fit, {'show_date': true});
+    expect(fits(), [BoxFit.cover, BoxFit.contain]);
+    await show(fit, {'enable_collage': true});
+    expect(fits(), [BoxFit.cover, BoxFit.cover]);
+    // A frame that has not told goes by the server's older setting
+    await show({'display_mode': 'fit', 'device_processing_settings': '{}'});
+    expect(fits(), [BoxFit.contain]);
+    await show({
+      'display_mode': 'fit',
+      'device_processing_settings': '{"scaleMode":"cover"}',
+    });
+    expect(fits(), [BoxFit.cover]);
+  });
+
   testWidgets('keeps the face of the photo in view', (tester) async {
     final portrait = MemoryImage(
       File('test/fixtures/portrait.jpg').readAsBytesSync(),

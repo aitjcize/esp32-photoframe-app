@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'device.dart';
 
 /// What pictures to make with AI: the service, its model and a description.
@@ -37,6 +38,22 @@ String? addressProblem(String text) {
   return valid ? null : 'Each line must be an http:// or https:// address';
 }
 
+/// What the frame has set goes before the server's own, older setting, as in
+/// the server's image.go.
+String? _aroundIn(Map<String, dynamic> json) {
+  var own = const <String, dynamic>{};
+  try {
+    final kept = jsonDecode(json['device_processing_settings'] as String);
+    if (kept is Map<String, dynamic>) own = kept;
+  } catch (_) {
+    // None yet, or an older server
+  }
+  String? named(Object? a, Object? b) =>
+      [a, b].whereType<String>().where((name) => name.isNotEmpty).firstOrNull;
+  if (named(own['scaleMode'], json['display_mode']) != 'fit') return null;
+  return named(own['backgroundColor'], json['background_color']) ?? 'white';
+}
+
 /// A frame as a PhotoFrame server lists it.
 class ServerFrame {
   const ServerFrame({
@@ -54,6 +71,7 @@ class ServerFrame {
     this.prompt = noPrompt,
     this.addresses,
     this.style = const PictureStyle(),
+    this.around,
     this.width = 0,
     this.height = 0,
     this.orientation = '',
@@ -104,6 +122,9 @@ class ServerFrame {
 
   /// How the server lays out its pictures
   final PictureStyle style;
+
+  /// The color around a photo it shows whole. Null: it fills the panel.
+  final String? around;
 
   /// Of its panel, 0 if not known yet
   final int width;
@@ -168,6 +189,7 @@ class ServerFrame {
     prompt: _promptIn(json),
     addresses: _addressesOf(json),
     style: PictureStyle.fromJson(json),
+    around: _aroundIn(json),
     width: (json['width'] as num?)?.toInt() ?? 0,
     height: (json['height'] as num?)?.toInt() ?? 0,
     orientation: json['orientation'] as String? ?? '',
