@@ -191,13 +191,13 @@ void main() {
       await open(tester, const AccountsScreen());
       await tap(tester, find.text('Home'));
       expect(find.text('How often'), findsNothing);
-      await tap(tester, find.text('Look for new photos by itself'));
+      await tap(tester, find.text('Sync automatically'));
       expect(bodyOf('PUT /api/connections/3'), {
         'config': {'auto_sync_enabled': true},
       });
       expect(find.text('Every hour'), findsOneWidget);
       server.failing.add('PUT /api/connections/3');
-      await tap(tester, find.text('Look for new photos by itself'));
+      await tap(tester, find.text('Sync automatically'));
       expect(find.textContaining('Not saved'), findsOneWidget);
       expect(find.text('Every hour'), findsOneWidget);
     });
@@ -211,8 +211,10 @@ void main() {
       server
         ..gates[save] = gate.future
         ..failingOnce.add(save);
-      await tap(tester, find.text('Look for new photos by itself'));
-      await tap(tester, find.text('Memories of one year only'));
+      await tap(tester, find.text('Sync automatically'));
+      expect(find.textContaining('For the Memories album'), findsOneWidget);
+      await tap(tester, find.text('All years'));
+      await tap(tester, find.text('Most recent year only').last);
       expect(server.calls.where((c) => c == save), hasLength(1));
       gate.complete();
       await tester.pumpAndSettle();
@@ -220,8 +222,8 @@ void main() {
           .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, title))
           .value;
       // The first failed, which leaves the second alone
-      expect(on('Look for new photos by itself'), isFalse);
-      expect(on('Memories of one year only'), isTrue);
+      expect(on('Sync automatically'), isFalse);
+      expect(find.text('Most recent year only'), findsOneWidget);
       expect(bodyOf(save), {
         'config': {'memory_mode': 'latest'},
       });
@@ -306,6 +308,9 @@ void main() {
       await tap(tester, button('Remove'));
       expect(find.textContaining('used by 1 frame'), findsOneWidget);
       server.inUse = null;
+      // The message covers the button until it is gone
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
       await tap(tester, find.text('Remove this account'));
       await tap(tester, button('Remove'));
       expect(find.byType(AccountsScreen), findsOneWidget);

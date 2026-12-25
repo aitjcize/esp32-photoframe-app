@@ -565,10 +565,10 @@ class _AccountScreenState extends State<AccountScreen> {
     final auto = _config['auto_sync_enabled'] == true;
     final every = (_config['auto_sync_interval_minutes'] as num?)?.toInt();
     return SettingsGroup(
-      title: 'Copying photos',
+      title: 'Syncing photos',
       children: [
         SwitchListTile(
-          title: const Text('Look for new photos by itself'),
+          title: const Text('Sync automatically'),
           value: auto,
           onChanged: _busy ? null : (on) => _set('auto_sync_enabled', on),
         ),
@@ -594,15 +594,28 @@ class _AccountScreenState extends State<AccountScreen> {
             ),
           ),
         if (_config.containsKey('memory_mode'))
-          SwitchListTile(
-            title: const Text('Memories of one year only'),
-            subtitle: const Text(
-              'The latest with photos of this day, not all of them',
+          ListTile(
+            title: const Text('Memory years'),
+            subtitle: const Text('For the Memories album, if you sync it'),
+            trailing: SizedBox(
+              width: 190,
+              child: DropdownButton<String>(
+                value: _config['memory_mode'] == 'latest' ? 'latest' : 'all',
+                isExpanded: true,
+                underline: const SizedBox.shrink(),
+                items: [
+                  for (final (value, title) in const [
+                    ('all', 'All years'),
+                    ('latest', 'Most recent year only'),
+                  ])
+                    DropdownMenuItem(
+                      value: value,
+                      child: Text(title, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: _busy ? null : (v) => _set('memory_mode', v!),
+              ),
             ),
-            value: _config['memory_mode'] == 'latest',
-            onChanged: _busy
-                ? null
-                : (on) => _set('memory_mode', on ? 'latest' : 'all'),
           ),
         if (_isTopics)
           SwitchListTile(
