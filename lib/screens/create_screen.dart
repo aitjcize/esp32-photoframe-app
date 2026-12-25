@@ -194,7 +194,7 @@ class _CreateScreenState extends State<CreateScreen> {
     try {
       await context.read<ServerProvider>().use(
         at: address,
-        (c) => c.upload(picture, name),
+        (c) => c.uploadTo('AI', picture, name),
       );
       if (address == _address) _added = picture;
     } catch (e) {

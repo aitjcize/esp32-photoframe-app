@@ -209,6 +209,27 @@ class ServerClient {
         timeout: const Duration(minutes: 3),
       );
 
+  /// Uploads into the album of that [name] in the gallery, made if there is
+  /// none. A server before it had albums keeps the photo without.
+  Future<void> uploadTo(String name, Uint8List bytes, String filename) async {
+    int? album;
+    try {
+      album =
+          (await allAlbums())
+              .where(
+                (a) =>
+                    a.isGallery &&
+                    a.name.trim().toLowerCase() == name.toLowerCase(),
+              )
+              .firstOrNull
+              ?.id ??
+          (await createAlbum(name)).id;
+    } on ServerException catch (e) {
+      if (e.status != 404 && e.status != 405) rethrow;
+    }
+    await upload(bytes, filename, album: album);
+  }
+
   Future<void> deletePhotos(Set<int> photos) => _forEach(
     photos,
     (all) => _authed('POST', 'gallery/photos/delete', body: {'ids': all}),

@@ -363,6 +363,7 @@ class FakeServer {
       return json({'id': photos.first['id']}, 201);
     }
     if (call == 'POST /api/gallery/albums') {
+      if (!galleryAlbums) return json({'message': 'Not Found'}, 404);
       final album = {
         'id': 50 + albums.length,
         'source': 'gallery',
@@ -533,6 +534,12 @@ class FakeServer {
     }
     return null;
   }
+
+  /// Whether it is new enough to have albums in its gallery
+  bool galleryAlbums = true;
+
+  /// The release channel it knows of a frame. Null: an older server
+  Map<String, String>? channel;
 
   String issue() {
     final token = fakeToken(now);

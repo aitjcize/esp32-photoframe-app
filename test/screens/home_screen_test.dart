@@ -331,12 +331,45 @@ void main() {
         await tap(tester, find.text('Add to your server'));
         final sent = server.bodies.last as String;
         expect(sent, contains('.png"'));
+        // In an album for them, made for the first
+        expect(server.albums.map((a) => a['name']), contains('AI'));
+        final album = server.albums.singleWhere((a) => a['name'] == 'AI');
+        expect(sent, contains('name="album_id"\r\n\r\n${album['id']}\r\n'));
         // Once is enough
         expect(find.text('Added to your server'), findsOneWidget);
         expect(
           tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
           isNull,
         );
+      });
+    });
+
+    testWidgets('are added to the album there is', (tester) async {
+      server
+        ..makers = {'openai'}
+        ..albums = [
+          {'id': 8, 'name': 'AI', 'source': 'immich'},
+          {'id': 9, 'name': 'ai', 'source': 'gallery'},
+        ]
+        ..onMake = () => http.Response.bytes(tinyPng, 200);
+      await run(tester, () async {
+        await create(tester, 'a fox');
+        await tap(tester, find.text('Add to your server'));
+        expect(server.calls, isNot(contains('POST /api/gallery/albums')));
+        expect(server.bodies.last, contains('name="album_id"\r\n\r\n9\r\n'));
+      });
+    });
+
+    testWidgets('are added to a server without albums', (tester) async {
+      server
+        ..makers = {'openai'}
+        ..galleryAlbums = false
+        ..onMake = () => http.Response.bytes(tinyPng, 200);
+      await run(tester, () async {
+        await create(tester, 'a fox');
+        await tap(tester, find.text('Add to your server'));
+        expect(find.text('Added to your server'), findsOneWidget);
+        expect(server.bodies.last, isNot(contains('album_id')));
       });
     });
 
