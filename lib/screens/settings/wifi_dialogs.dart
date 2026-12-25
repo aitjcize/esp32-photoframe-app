@@ -69,7 +69,8 @@ Future<void> _afterWifiModeSwitch(
         password: old.password,
         hotspotSsid: hotspotSsid,
         hotspotPassword: hotspotPassword,
-        wakeKey: provider.systemInfo?.wakeKey ?? '',
+        id: old.id.isNotEmpty ? old.id : provider.systemInfo?.deviceId ?? '',
+        wakeKey: provider.systemInfo?.wakeKey ?? old.wakeKey,
       ),
       provider.systemInfo?.deviceId ?? '',
     );

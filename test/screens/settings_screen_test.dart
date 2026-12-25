@@ -417,6 +417,7 @@ void main() {
       final saved = (await SavedDevices.load()).single;
       await expectMovedWake();
       expect(saved.host, kHotspotHost);
+      expect(saved.id, isNotEmpty);
       expect(
         (saved.hotspotSsid, saved.hotspotPassword),
         ('PhotoFrame - 1A2B', 'newpassword1'),
