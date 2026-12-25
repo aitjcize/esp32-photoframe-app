@@ -288,13 +288,13 @@ void main() {
   testWidgets('Gemini: the key goes in a header and the image is found '
       'among the parts', (tester) async {
     await withScreen(tester, google: 'g-key', (_) async {
-      expect(find.text('Nano Banana 2.1'), findsOneWidget);
+      expect(find.text('Nano Banana 3'), findsOneWidget);
       await generate(tester, 'mountains');
       final request = apis.requests.single;
       expect(
         request.url.toString(),
         'https://generativelanguage.googleapis.com/v1beta/models/'
-        'gemini-nano-banana-2.1:generateContent',
+        'gemini-nano-banana-3:generateContent',
       );
       expect(request.url.query, isEmpty);
       expect(request.headers['x-goog-api-key'], 'g-key');
@@ -302,6 +302,7 @@ void main() {
       expect(body['contents'][0]['parts'][0]['text'], 'mountains');
       expect(body['generationConfig']['imageConfig'], {
         'aspectRatio': '4:3',
+        'background': 'OPAQUE',
         'imageSize': '1K',
       });
       expect(find.text('Use this picture'), findsOneWidget);
@@ -316,6 +317,7 @@ void main() {
         await generate(tester, 'x');
         expect(apis.body(0)['generationConfig']['imageConfig'], {
           'aspectRatio': '3:4',
+          'background': 'OPAQUE',
           'imageSize': size,
         });
       });
@@ -326,9 +328,9 @@ void main() {
     tester,
   ) async {
     await withScreen(tester, google: 'g-key', (_) async {
-      await tester.tap(find.text('Nano Banana 2.1'));
+      await tester.tap(find.text('Nano Banana 3'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Gemini 3.1 Flash Lite Image (budget)').last);
+      await tester.tap(find.text('Gemini 3.1 Flash Lite Image').last);
       await tester.pumpAndSettle();
       await generate(tester, 'x');
       expect(apis.body(0)['generationConfig']['imageConfig'], {
@@ -367,7 +369,7 @@ void main() {
       expect(find.text('GPT Image 2.6 Flare (fast)'), findsOneWidget);
       await tester.tap(find.text('Gemini'));
       await tester.pumpAndSettle();
-      expect(find.text('Nano Banana 2.1'), findsOneWidget);
+      expect(find.text('Nano Banana 3'), findsOneWidget);
       await generate(tester, 'x');
       expect(
         apis.requests.single.url.host,

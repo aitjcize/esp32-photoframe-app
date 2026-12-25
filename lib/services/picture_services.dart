@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 /// PhotoFrame server and the frame's settings have for each.
 const pictureMakers = {'openai': 'OpenAI', 'google': 'Gemini'};
 
+const _nanoBanana3 = 'gemini-nano-banana-3';
+
 /// The models of each service, the usual one first (the frame's web UI and
 /// the server have the same).
 const pictureModels = {
@@ -17,14 +19,16 @@ const pictureModels = {
     'gpt-image-2.5-flare': 'GPT Image 2.5 Flare',
   },
   'google': {
+    _nanoBanana3: 'Nano Banana 3',
     'gemini-nano-banana-2.1': 'Nano Banana 2.1',
-    'gemini-3.1-flash-lite-image': 'Gemini 3.1 Flash Lite Image (budget)',
+    'gemini-3.1-flash-lite-image': 'Gemini 3.1 Flash Lite Image',
     'gemini-3-pro-image': 'Gemini 3 Pro Image',
   },
 };
 
 // Gemini models that take imageConfig.imageSize (1K/2K/4K)
 const _geminiImageSizeModels = {
+  _nanoBanana3,
   'gemini-nano-banana-2.1',
   'gemini-3.1-flash-image',
   'gemini-3-pro-image',
@@ -107,9 +111,11 @@ Future<Uint8List> _gemini(
         },
       ],
       'generationConfig': {
-        'responseModalities': ['Image'],
+        'responseModalities': ['IMAGE'],
         'imageConfig': {
           'aspectRatio': request.portrait ? '3:4' : '4:3',
+          // It may leave parts transparent otherwise; others refuse the field
+          if (request.model == _nanoBanana3) 'background': 'OPAQUE',
           if (_geminiImageSizeModels.contains(request.model))
             'imageSize': longSide > 2048
                 ? '4K'
