@@ -103,22 +103,15 @@ class SettingsScreen extends StatelessWidget {
                         {'landscape': 'Landscape', 'portrait': 'Portrait'},
                       ),
                     ),
-                    ListTile(
-                      title: const Text('Display rotation'),
-                      subtitle: Text('${config.displayRotationDeg}\u00B0'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _showPicker(
-                        context,
-                        provider,
-                        'Display rotation',
-                        'display_rotation_deg',
-                        {
-                          0: '0\u00B0',
-                          90: '90\u00B0',
-                          180: '180\u00B0',
-                          270: '270\u00B0',
-                        },
-                      ),
+                    // Turned by a quarter is Orientation's: the panel's data
+                    // can only be flipped
+                    SwitchListTile(
+                      title: const Text('Upside down'),
+                      subtitle: const Text('For a frame hung the other way up'),
+                      value: config.displayRotationDeg == 180,
+                      onChanged: (v) => saveSettings(context, provider, {
+                        'display_rotation_deg': v ? 180 : 0,
+                      }),
                     ),
                     ListTile(
                       title: const Text('Timezone'),

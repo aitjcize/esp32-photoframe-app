@@ -63,7 +63,6 @@ void main() {
     expect(find.text('Study'), findsOneWidget);
     expect(find.text('HomeNet'), findsOneWidget);
     expect(find.text('Landscape'), findsOneWidget);
-    expect(find.text('0°'), findsOneWidget);
     expect(find.text('UTC'), findsOneWidget);
     expect(find.text('Rotate every 12 hours, every day'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Battery 80%'), 300);
@@ -504,10 +503,10 @@ void main() {
     expect(frame.patches.last, {'display_orientation': 'portrait'});
     expect(find.text('Portrait'), findsOneWidget);
 
-    await tapTile(tester, 'Display rotation');
-    await tester.tap(find.text('180°'));
-    await tester.pumpAndSettle();
+    await tapTile(tester, 'Upside down');
     expect(frame.patches.last, {'display_rotation_deg': 180});
+    await tapTile(tester, 'Upside down');
+    expect(frame.patches.last, {'display_rotation_deg': 0});
 
     await tapTile(tester, 'Storage rotation order');
     await tester.tap(find.text('Random'));
