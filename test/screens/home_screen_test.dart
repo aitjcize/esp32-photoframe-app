@@ -8,12 +8,14 @@ import 'package:esp32_photoframe_app/screens/create_screen.dart';
 import 'package:esp32_photoframe_app/screens/devices_screen.dart';
 import 'package:esp32_photoframe_app/screens/frame_screen.dart';
 import 'package:esp32_photoframe_app/screens/preview_screen.dart';
+import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/services/picture_services.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
 import '../support/fake_discovery.dart';
@@ -118,6 +120,32 @@ void main() {
     matching: find.text(name),
   );
   Finder photo(int id) => find.byKey(ValueKey(id));
+
+  testWidgets('the settings have the server and the version', (tester) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'ESP Frame',
+      packageName: 'x',
+      version: '1.2.3',
+      buildNumber: '45',
+      buildSignature: '',
+    );
+    await run(tester, () async {
+      await tap(tester, tab('Settings'));
+      expect(find.text('1.2.3 (45)'), findsOneWidget);
+      expect(find.text('Connected'), findsOneWidget);
+      await tap(tester, find.text('nas.local'));
+      expect(find.byType(ServerScreen), findsOneWidget);
+    });
+  });
+
+  testWidgets('the settings lead to a server without one', (tester) async {
+    await run(tester, connect: false, () async {
+      expect(tab('Photos'), findsNothing);
+      await tap(tester, tab('Settings'));
+      await tap(tester, find.text('Connect your server'));
+      expect(find.byType(ServerScreen), findsOneWidget);
+    });
+  });
 
   Future<void> create(WidgetTester tester, String prompt) async {
     await tap(tester, tab('Create'));

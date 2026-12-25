@@ -3,15 +3,15 @@ import 'package:provider/provider.dart';
 
 import '../providers/server_provider.dart';
 import '../services/device_discovery.dart';
+import 'app_settings_screen.dart';
 import 'create_screen.dart';
 import 'devices_screen.dart';
 import 'server_gallery.dart';
-import 'server_screen.dart';
 
-enum _Tab { frames, photos, create }
+enum _Tab { frames, photos, create, settings }
 
 /// Where the app opens: the frames, the photos on the server if there is one,
-/// and making pictures. Each keeps its place while another shows.
+/// making pictures, and the app's settings. Each keeps its place while another shows.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, this.createDiscovery});
 
@@ -38,7 +38,10 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final hasServer = context.watch<ServerProvider?>()?.address != null;
-    final tabs = [_Tab.frames, if (hasServer) _Tab.photos, _Tab.create];
+    final tabs = [
+      for (final tab in _Tab.values)
+        if (hasServer || tab != _Tab.photos) tab,
+    ];
     // The server was forgotten
     if (!tabs.contains(_tab)) _tab = _Tab.frames;
     if (!hasServer) _opened.remove(_Tab.photos);
@@ -62,6 +65,11 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: Icon(Icons.auto_awesome_outlined),
               selectedIcon: Icon(Icons.auto_awesome),
               label: 'Create',
+            ),
+            _Tab.settings => const NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings),
+              label: 'Settings',
             ),
           },
       ],
@@ -94,6 +102,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         active: tab == _tab,
                         bottomBar: bar,
                       ),
+                      _Tab.settings => AppSettingsScreen(bottomBar: bar),
                       _Tab.create => CreateScreen(
                         active: tab == _tab,
                         bottomBar: bar,
@@ -134,17 +143,6 @@ class _PhotosScreen extends StatelessWidget {
       toolbarHeight: 72,
       title: const Text('Photos'),
       titleTextStyle: Theme.of(context).textTheme.headlineMedium,
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.dns_outlined),
-          tooltip: 'PhotoFrame server',
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute<void>(builder: (_) => const ServerScreen()),
-          ),
-        ),
-        const SizedBox(width: 4),
-      ],
     ),
     body: ServerGallery(key: gallery, active: active),
     bottomNavigationBar: bottomBar,
