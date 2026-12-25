@@ -15,6 +15,7 @@ import '../services/epaper/processing_settings.dart';
 import '../services/epaper/decode.dart';
 import '../widgets/processing_controls.dart';
 import '../services/epaper/palettes.dart';
+import '../services/photo_upload.dart';
 
 /// Full image processing preview screen with adjustable parameters.
 class PreviewScreen extends StatefulWidget {
@@ -654,30 +655,10 @@ class _PreviewScreenState extends State<PreviewScreen> {
       final thumbnailJpg = results[1]!;
       if (epdgz == null || !mounted) return;
 
-      // Derive a short, unique basename from (filename + upload timestamp)
-      // so two photos that share a name (e.g. "IMG_1234.jpg") don't collide
-      // in the device album. 32-bit FNV-1a over the payload, padded with a
-      // base-36 millisecond suffix for 12 chars total. Matches the webapp
-      // and CLI algorithms so the scheme stays consistent across clients.
-      final uploadTs = DateTime.now().millisecondsSinceEpoch;
-      final payload = '${widget.filename}:$uploadTs';
-      var fnv = 0x811c9dc5;
-      for (var i = 0; i < payload.length; i++) {
-        fnv ^= payload.codeUnitAt(i);
-        fnv = (fnv * 0x01000193) & 0xffffffff;
-      }
-      final tsSuffix = uploadTs
-          .toRadixString(36)
-          .substring(math.max(0, uploadTs.toRadixString(36).length - 4));
-      final baseName = fnv.toRadixString(16).padLeft(8, '0') + tsSuffix;
-
-      await api.uploadImage(
-        album,
-        epdgz,
-        '$baseName.epdgz',
-        thumbnailBytes: thumbnailJpg,
-        thumbnailFilename: '$baseName.jpg',
-      );
+      await storePhoto(api, album, widget.filename, (
+        data: epdgz,
+        thumbnail: thumbnailJpg,
+      ));
       if (!mounted) return;
       Navigator.pop(context); // dismiss spinner
       Navigator.pop(context, true); // close editor
@@ -725,17 +706,21 @@ class _PreviewScreenState extends State<PreviewScreen> {
                 child: const Text('Show now'),
               ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: FilledButton(
-                onPressed: ready ? _uploadToAlbum : null,
-                child: Text(
-                  'Save to ${widget.album ?? 'Default'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+            // Shown at once is all that a frame without storage can do
+            if (context.watch<DeviceProvider>().systemInfo?.keepsPictures ??
+                true) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  onPressed: ready ? _uploadToAlbum : null,
+                  child: Text(
+                    'Save to ${widget.album ?? 'Default'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),

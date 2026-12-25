@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../models/album.dart' show Album, PhotoInfo;
+import '../models/device.dart' show FrameStorage;
 import '../providers/device_provider.dart';
 import '../providers/server_provider.dart';
 import '../services/api_client.dart' show ApiException, FrameAsleepException;
@@ -16,6 +17,7 @@ import 'frame_screen.dart';
 import 'photo_view.dart';
 import 'preview_screen.dart';
 import 'server_gallery.dart';
+import 'upload_photos.dart';
 
 class GalleryScreen extends StatefulWidget {
   const GalleryScreen({
@@ -184,9 +186,22 @@ class _GalleryScreenState extends State<GalleryScreen> {
   }
 
   Future<void> _add() async {
-    final source = await showAddSheet(context, ai: true);
+    // Several are saved: a frame without storage shows one
+    final several =
+        context.read<DeviceProvider>().systemInfo?.keepsPictures ?? true;
+    final source = await showAddSheet(context, several: several, ai: true);
     if (!mounted) return;
     switch (source) {
+      case PhotoSource.library when several:
+        final photos = await ImagePicker().pickMultiImage();
+        if (photos.isEmpty || !mounted) return;
+        if (photos.length == 1) return _process(photos.single);
+        final album = await uploadPhotos(
+          context,
+          photos,
+          album: _selectedAlbum,
+        );
+        if (album != null && mounted) await _selectAlbum(album);
       case PhotoSource.library:
         await _pickAndProcess(ImageSource.gallery);
       case PhotoSource.camera:
@@ -201,7 +216,11 @@ class _GalleryScreenState extends State<GalleryScreen> {
     final picker = ImagePicker();
     final picked = await picker.pickImage(source: source);
     if (picked == null || !mounted) return;
+    await _process(picked);
+  }
 
+  /// Opens a photo of the phone's in the editor.
+  Future<void> _process(XFile picked) async {
     final bytes = await picked.readAsBytes();
     if (!mounted) return;
 
@@ -618,7 +637,35 @@ class _GalleryScreenState extends State<GalleryScreen> {
                   child: ServerGallery(forFrame: true, active: widget.active),
                 )
               else if (_offline)
-                const Expanded(child: _OfflineNote())
+                const Expanded(
+                  child: _Note(
+                    icon: Icons.bedtime_outlined,
+                    title: 'This frame is offline',
+                    text:
+                        'The photos stored on it can only be seen while it is '
+                        'awake. Go back and open it again then.',
+                  ),
+                )
+              else if (provider.systemInfo?.keepsPictures == false)
+                Expanded(
+                  child:
+                      provider.systemInfo?.storage == FrameStorage.missingCard
+                      ? const _Note(
+                          icon: Icons.sd_card_alert_outlined,
+                          title: 'No SD card',
+                          text:
+                              'You can show a photo now. To keep photos and '
+                              'albums on the frame, put a card in and restart '
+                              'it.',
+                        )
+                      : const _Note(
+                          icon: Icons.photo_outlined,
+                          title: 'No storage',
+                          text:
+                              'This frame keeps no photos, but you can show '
+                              'one now.',
+                        ),
+                )
               else ...[
                 _albumChips(albums),
                 if (album != null) _albumLine(album),
@@ -934,9 +981,13 @@ String describeMoveFailure(Object error) {
   return error.message;
 }
 
-/// In place of the frame's own photos, which only it has.
-class _OfflineNote extends StatelessWidget {
-  const _OfflineNote();
+/// In place of the frame's own photos, when there are none to see.
+class _Note extends StatelessWidget {
+  const _Note({required this.icon, required this.title, required this.text});
+
+  final IconData icon;
+  final String title;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
@@ -947,11 +998,10 @@ class _OfflineNote extends StatelessWidget {
         child: Column(
           spacing: 12,
           children: [
-            Icon(Icons.bedtime_outlined, size: 32, color: quiet),
-            Text('This frame is offline', style: theme.textTheme.titleMedium),
+            Icon(icon, size: 32, color: quiet),
+            Text(title, style: theme.textTheme.titleMedium),
             Text(
-              'The photos stored on it can only be seen while it is awake. '
-              'Go back and open it again then.',
+              text,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(color: quiet),
             ),

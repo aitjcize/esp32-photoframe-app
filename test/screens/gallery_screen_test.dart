@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:esp32_photoframe_app/models/device.dart';
@@ -472,8 +474,12 @@ void main() {
     // the test font, whose glyphs are all em-square.
     const wide = Size(1000, 1000);
 
+    XFile picked(String name, [Uint8List? bytes]) =>
+        XFile.fromData(bytes ?? photo, name: name, path: name);
+
     setUp(() {
-      picker = FakeImagePicker(photo, name: 'IMG_1.png');
+      picker = FakeImagePicker(photo, name: 'IMG_1.png')
+        ..several = [picked('IMG_1.png')];
       ImagePickerPlatform.instance = picker;
     });
 
@@ -483,8 +489,7 @@ void main() {
       await open(tester, size: wide);
       await tapAndSettle(tester, find.text('Trips'));
       await tapAndSettle(tester, find.text('Add photo'));
-      await tapAndSettle(tester, find.text('Choose a photo'));
-      expect(picker.sources, [ImageSource.gallery]);
+      await tapAndSettle(tester, find.text('Choose photos'));
       final preview = tester.widget<PreviewScreen>(find.byType(PreviewScreen));
       expect(preview.filename, 'IMG_1.png');
       expect(preview.album, 'Trips');
@@ -507,11 +512,117 @@ void main() {
     });
 
     testWidgets('a cancelled pick opens nothing', (tester) async {
-      picker.picked = null;
+      picker.several = [];
       await open(tester, size: wide);
       await tapAndSettle(tester, find.text('Add photo'));
-      await tapAndSettle(tester, find.text('Choose a photo'));
+      await tapAndSettle(tester, find.text('Choose photos'));
       expect(find.byType(PreviewScreen), findsNothing);
+    });
+
+    /// Lets the image decoding and the isolates run, until [text] is shown.
+    Future<void> until(WidgetTester tester, String text) async {
+      for (
+        var i = 0;
+        i < 300 && find.textContaining(text).evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.textContaining(text), findsOne);
+    }
+
+    /// Picks [photos] for the album Trips.
+    Future<void> pickSeveral(WidgetTester tester, List<XFile> photos) async {
+      frame.systemInfo.addAll({'width': 40, 'height': 24});
+      picker.several = photos;
+      await open(tester, size: wide);
+      await tapAndSettle(tester, find.text('Add photo'));
+      await tapAndSettle(tester, find.text('Choose photos'));
+      expect(find.text('Save ${photos.length} photos to'), findsOne);
+      await tester.tap(find.widgetWithText(SimpleDialogOption, 'Trips'));
+      await tester.pump();
+    }
+
+    testWidgets('several photos are saved in the album chosen', (tester) async {
+      await pickSeveral(tester, [picked('1.png'), picked('2.png')]);
+      await until(tester, 'Saved 2 photos in Trips');
+      await tester.pumpAndSettle();
+      expect(frame.uploads.map((u) => u.album), ['Trips', 'Trips']);
+      for (final upload in frame.uploads) {
+        // 4 bits for each pixel of the panel
+        expect(
+          gzip.decode(upload.part('image').bytes),
+          hasLength(40 * 24 ~/ 2),
+        );
+        expect(upload.part('thumbnail').bytes, isNotEmpty);
+      }
+      expect(tiles(), findsNWidgets(3)); // of Trips, which is open now
+    });
+
+    testWidgets('one that is no photo is left out and named', (tester) async {
+      await pickSeveral(tester, [
+        picked('odd.png', Uint8List.fromList([1, 2, 3])),
+        picked('2.png'),
+      ]);
+      await until(tester, 'Saved 1 of 2 photos');
+      expect(find.text('Not readable as photos: odd.png'), findsOne);
+      expect(frame.uploads, hasLength(1));
+      await tapAndSettle(tester, find.text('OK'));
+      expect(tiles(), findsNWidgets(2));
+    });
+
+    testWidgets('a full frame stops the rest', (tester) async {
+      frame.refusals['POST /api/upload'] = 'Not enough storage';
+      await pickSeveral(tester, [picked('1.png'), picked('2.png')]);
+      await until(tester, 'Saved 0 of 2 photos');
+      expect(find.text('Stopped: Not enough storage'), findsOne);
+      expect(frame.requestsTo('POST', '/api/upload'), hasLength(1));
+      await tapAndSettle(tester, find.text('OK'));
+    });
+
+    testWidgets('it can be stopped', (tester) async {
+      final gate = Completer<void>();
+      await pickSeveral(tester, [picked('1.png'), picked('2.png')]);
+      frame.gate = gate.future;
+      await tester.tap(find.text('Stop'));
+      await tester.pump();
+      expect(find.text('Stopping after this one…'), findsOne);
+      gate.complete();
+      frame.gate = null;
+      for (
+        var i = 0;
+        i < 300 && find.byType(AlertDialog).evaluate().isNotEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(frame.uploads.length, lessThan(2));
+      expect(
+        find.text(
+          frame.uploads.isEmpty ? 'No photos saved' : 'Saved 1 photo in Trips',
+        ),
+        findsOne,
+      );
+    });
+
+    testWidgets('without storage a photo can only be shown', (tester) async {
+      frame.systemInfo['sdcard_inserted'] = false;
+      await open(tester, size: wide);
+      expect(find.text('No SD card'), findsOne);
+      expect(find.text('New album'), findsNothing);
+      await tapAndSettle(tester, find.text('Add photo'));
+      await tapAndSettle(tester, find.text('Choose a photo'));
+      expect(picker.sources, [ImageSource.gallery]);
+      expect(find.text('Show now'), findsOne);
+      expect(find.textContaining('Save to'), findsNothing);
     });
 
     testWidgets('an AI image goes to the editor', (tester) async {

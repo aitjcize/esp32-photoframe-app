@@ -209,18 +209,22 @@ void appFlows({required bool onDevice}) {
       ..['height'] = 48;
     final photo = img.Image(width: 120, height: 72)
       ..clear(img.ColorRgb8(200, 60, 40));
-    ImagePickerPlatform.instance = FakeImagePicker(
-      Uint8List.fromList(img.encodePng(photo)),
-      name: 'beach.png',
-    );
+    ImagePickerPlatform.instance = FakeImagePicker(null)
+      ..several = [
+        XFile.fromData(
+          Uint8List.fromList(img.encodePng(photo)),
+          name: 'beach.png',
+          path: 'beach.png',
+        ),
+      ];
     await startApp(tester);
     await addFrame(tester);
 
-    await tapThen(tester, find.text('Add photo'), find.text('Choose a photo'));
+    await tapThen(tester, find.text('Add photo'), find.text('Choose photos'));
     await letAnimate(tester);
     await tapThen(
       tester,
-      find.text('Choose a photo'),
+      find.text('Choose photos'),
       find.byType(PreviewScreen),
     );
     // Wait for the dithered preview, then upload.
