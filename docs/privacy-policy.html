@@ -55,7 +55,7 @@
 <body>
   <div class="container">
     <h1>Privacy Policy</h1>
-    <p class="last-updated">Last updated: December 22, 2026</p>
+    <p class="last-updated">Last updated: December 26, 2026</p>
 
     <p>ESP Frame ("the App") is the companion app for the open-source
     <a href="https://github.com/aitjcize/esp32-photoframe">esp32-photoframe</a>
@@ -77,15 +77,26 @@
         enabled, the app caches the frame ID, wake mode and wake module identifiers.</li>
       <li><strong>Cached metadata</strong> &mdash; album names and image file names
         for each saved device, used to speed up the user interface.</li>
+      <li><strong>Pictures</strong> &mdash; copies of pictures on your frames and
+        your PhotoFrame server, kept to show them again quickly.</li>
+      <li><strong>PhotoFrame server (optional)</strong> &mdash; its address, your
+        username and a sign-in token, which is kept in the system's secure
+        storage. Your password is not stored.</li>
     </ul>
-    <p>This data never leaves your device and can be cleared at any time by
+    <p>This data stays on your device, except for the sign-in token, which is
+    sent to your own server to identify you. It can be cleared at any time by
     clearing the App's data or uninstalling it.</p>
 
     <h2>3. Network Communication</h2>
     <ul>
-      <li><strong>Local network only</strong> &mdash; the App communicates with
+      <li><strong>Your frames</strong> &mdash; the App communicates with
         your ESP32 photo frame over your local Wi-Fi network (HTTP) to manage
         images, settings, and firmware updates.</li>
+      <li><strong>PhotoFrame server (optional)</strong> &mdash; if you connect the
+        App to a PhotoFrame server, which you run yourself, the App sends it your
+        sign-in, the photos you add and the settings you change, and loads
+        photos from it. What that server contacts, such as your photo accounts,
+        is up to how you set it up.</li>
       <li><strong>mDNS discovery</strong> &mdash; the App uses multicast DNS to
         automatically discover photo frame devices on your network.</li>
       <li><strong>AI image generation (optional)</strong> &mdash; if you choose to

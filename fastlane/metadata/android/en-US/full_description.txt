@@ -3,11 +3,12 @@ ESP Frame is the companion app for <a href="https://github.com/aitjcize/esp32-ph
 <b>Features</b>
 <ul>
 <li><b>Device discovery:</b> finds the frames on your network over mDNS.</li>
-<li><b>Gallery:</b> browse albums, upload photos and delete them in batches.</li>
+<li><b>Gallery:</b> browse albums, upload photos, and move or delete several at once.</li>
+<li><b>PhotoFrame server (optional):</b> connect to the server you run yourself to browse its photos, choose what each frame shows, and change the settings of sleeping frames.</li>
 <li><b>Image processing:</b> dithering, tone mapping and exposure and saturation adjustments, with a live preview of how the photo will look on the panel.</li>
 <li><b>AI image generation:</b> create images with OpenAI or Google Gemini, using the API key set on your frame.</li>
 <li><b>Device settings:</b> Wi-Fi, orientation, rotation, sleep schedule and firmware updates.</li>
 <li><b>Wi-Fi setup:</b> set up a new frame by scanning the QR code on its screen.</li>
 </ul>
 
-The app talks to your frames directly on your local network. Only AI image generation contacts outside services (OpenAI or Google), and only when you use it.
+The app talks to your frames directly on your local network, and to your own PhotoFrame server if you connect one. Only AI image generation contacts outside services (OpenAI or Google), and only when you use it.
