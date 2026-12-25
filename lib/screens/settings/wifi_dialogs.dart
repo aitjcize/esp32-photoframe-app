@@ -11,57 +11,40 @@ import '../../services/hostname.dart';
 import '../../services/saved_devices.dart';
 import '../frame_screen.dart';
 import '../hotspot_join_dialog.dart';
-import '../schedule_editing.dart';
 
-void editWifi(BuildContext context, DeviceProvider provider) {
-  final ssidCtrl = TextEditingController(text: provider.config?.wifiSsid ?? '');
-  final passCtrl = TextEditingController();
-  showDialog(
+/// Moves the frame to another network, or gives it the new password of its own.
+void editWifi(BuildContext context, DeviceProvider provider) async {
+  final saved = provider.config?.wifiSsid ?? '';
+  final ssid = await showDialog<String>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('WiFi network'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: ssidCtrl,
-            decoration: const InputDecoration(
-              labelText: 'SSID',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: passCtrl,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Password (leave empty to keep current)',
-              border: OutlineInputBorder(),
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            final updates = <String, dynamic>{
-              'wifi_ssid': ssidCtrl.text.trim(),
-            };
-            if (passCtrl.text.isNotEmpty) {
-              updates['wifi_password'] = passCtrl.text;
-            }
-            saveSettings(context, provider, updates);
-            Navigator.pop(context);
-          },
-          child: const Text('Save'),
-        ),
-      ],
+    barrierDismissible: false,
+    builder: (_) => _WifiDialog(
+      title: 'WiFi network',
+      action: 'Connect',
+      savedSsid: saved,
+      scan: () => provider.apiClient!.scanWifi(),
+      // It would take the password of its last network for another's
+      problem: (ssid, password) => password.isNotEmpty
+          ? null
+          : ssid == saved
+          ? 'Type it if it has changed'
+          : 'The frame can only move to a network with a password',
+      unanswered:
+          'The frame did not answer. It may be on the network already: put '
+          'this phone on the same one and open the frame again.',
+      join: (ssid, password) async {
+        final error = await provider
+            .updateConfig({'wifi_ssid': ssid, 'wifi_password': password})
+            .timeout(ApiClient.wifiModeTimeout);
+        if (error != null) throw error;
+      },
     ),
   );
+  if (ssid != null && context.mounted) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('The frame is on "$ssid"')));
+  }
 }
 
 // The frame restarts into its other WiFi mode (esp32-photoframe #90) at
@@ -152,7 +135,12 @@ void switchToHomeWifi(BuildContext context, DeviceProvider provider) async {
   final ssid = await showDialog<String>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _HomeWifiDialog(
+    builder: (_) => _WifiDialog(
+      title: 'Switch to home WiFi',
+      action: 'Switch',
+      unanswered:
+          "The frame didn't answer. If it switched, it shows a QR code for its "
+          'address once it is on the network.',
       savedSsid: provider.config?.wifiSsid ?? '',
       scan: () => provider.apiClient!.scanWifi(),
       join: (ssid, password) =>
@@ -170,24 +158,37 @@ void switchToHomeWifi(BuildContext context, DeviceProvider provider) async {
   }
 }
 
-/// Puts a hotspot frame on a network: picked from the frame's scan or typed,
-/// joined by the frame before it switches. Pops the network on success.
-class _HomeWifiDialog extends StatefulWidget {
-  const _HomeWifiDialog({
+/// Puts the frame on a network: picked from the frame's scan or typed, joined
+/// by the frame before it leaves its own. Pops the network on success.
+class _WifiDialog extends StatefulWidget {
+  const _WifiDialog({
+    required this.title,
+    required this.action,
     required this.savedSsid,
     required this.scan,
     required this.join,
+    required this.unanswered,
+    this.problem,
   });
+
+  final String title;
+  final String action;
 
   final String savedSsid;
   final Future<List<WifiNetwork>> Function() scan;
-  final Future<WifiModeResult?> Function(String ssid, String password) join;
+  final Future<void> Function(String ssid, String password) join;
+
+  /// What it may mean that the frame didn't answer
+  final String unanswered;
+
+  /// What keeps the frame from joining with what is entered
+  final String? Function(String ssid, String password)? problem;
 
   @override
-  State<_HomeWifiDialog> createState() => _HomeWifiDialogState();
+  State<_WifiDialog> createState() => _WifiDialogState();
 }
 
-class _HomeWifiDialogState extends State<_HomeWifiDialog> {
+class _WifiDialogState extends State<_WifiDialog> {
   late final _ssid = TextEditingController(text: widget.savedSsid);
   final _password = TextEditingController();
   List<WifiNetwork> _networks = [];
@@ -201,6 +202,7 @@ class _HomeWifiDialogState extends State<_HomeWifiDialog> {
       if (mounted) setState(() => _networks = n);
     }, onError: (_) {});
     _ssid.addListener(() => setState(() {}));
+    _password.addListener(() => setState(() {}));
   }
 
   @override
@@ -226,22 +228,22 @@ class _HomeWifiDialogState extends State<_HomeWifiDialog> {
         _joining = false;
         _error = e is ApiException
             ? e.message
-            : e is TimeoutException
-            ? "The frame didn't answer. If it switched, it shows a QR code "
-                  'for its address once it is on the network.'
-            : 'Failed: $e';
+            : e is FrameAsleepException || e is StateError
+            ? 'Failed: $e'
+            : widget.unanswered;
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final problem = widget.problem?.call(_ssid.text, _password.text);
     final saved = _ssid.text == widget.savedSsid && widget.savedSsid.isNotEmpty;
     // Not closed while the frame tries the network: the switch goes on
     return PopScope(
       canPop: !_joining,
       child: AlertDialog(
-        title: const Text('Switch to home WiFi'),
+        title: Text(widget.title),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -279,7 +281,9 @@ class _HomeWifiDialogState extends State<_HomeWifiDialog> {
                 obscureText: true,
                 decoration: InputDecoration(
                   labelText: 'Password',
-                  helperText: saved
+                  helperText: widget.problem != null
+                      ? problem
+                      : saved
                       ? 'Leave empty to use the saved password'
                       : 'Leave empty for an open network',
                   helperMaxLines: 2,
@@ -308,8 +312,10 @@ class _HomeWifiDialogState extends State<_HomeWifiDialog> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: _joining || _ssid.text.trim().isEmpty ? null : _join,
-            child: const Text('Switch'),
+            onPressed: _joining || _ssid.text.trim().isEmpty || problem != null
+                ? null
+                : _join,
+            child: Text(widget.action),
           ),
         ],
       ),

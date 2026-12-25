@@ -550,25 +550,47 @@ void main() {
     });
   });
 
-  testWidgets('WiFi sends the password only when one is typed', (tester) async {
+  testWidgets('another WiFi network is picked from those the frame sees', (
+    tester,
+  ) async {
     await open(tester);
     await tapTile(tester, 'WiFi network');
-    await tester.enterText(find.widgetWithText(TextField, 'SSID'), 'Other');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(frame.patches.last, {'wifi_ssid': 'Other'});
+    final connect = find.widgetWithText(FilledButton, 'Connect');
+    bool enabled() => tester.widget<FilledButton>(connect).onPressed != null;
+    expect(enabled(), isFalse); // the same network, without a new password
 
-    await tapTile(tester, 'WiFi network');
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Password (leave empty to keep current)'),
-      'secret',
-    );
-    await tester.tap(find.text('Save'));
+    await tester.tap(find.byType(DropdownMenu<String>));
     await tester.pumpAndSettle();
-    expect(frame.patches.last, {
-      'wifi_ssid': 'Other',
-      'wifi_password': 'secret',
-    });
+    await tester.tap(find.text('Cafe').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('only move to a network with a'), findsOne);
+    expect(enabled(), isFalse);
+    await tester.enterText(find.widgetWithText(TextField, 'Password'), 'nope');
+    await tester.pumpAndSettle();
+    frame.refusals['PATCH /api/config'] = 'Failed to connect to WiFi network.';
+    await tester.tap(connect);
+    await tester.pumpAndSettle();
+    expect(find.text('Failed to connect to WiFi network.'), findsOne);
+
+    frame.refusals.clear();
+    await tester.tap(connect);
+    await tester.pumpAndSettle();
+    expect(frame.patches.last, {'wifi_ssid': 'Cafe', 'wifi_password': 'nope'});
+    expect(find.text('The frame is on "Cafe"'), findsOne);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('a frame that moves without a word may have moved', (
+    tester,
+  ) async {
+    await open(tester);
+    await tapTile(tester, 'WiFi network');
+    await tester.enterText(find.widgetWithText(TextField, 'Password'), 'new');
+    await tester.pumpAndSettle();
+    frame.lostReplies.add('PATCH /api/config');
+    await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('may be on the network already'), findsOne);
   });
 
   testWidgets('pickers send the chosen value', (tester) async {
