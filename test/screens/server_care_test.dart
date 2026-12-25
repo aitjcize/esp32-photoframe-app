@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:esp32_photoframe_app/models/bluetooth_wake.dart';
+import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/account_screen.dart';
 import 'package:esp32_photoframe_app/screens/accounts_screen.dart';
@@ -8,6 +10,7 @@ import 'package:esp32_photoframe_app/screens/server_account_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_settings_screen.dart';
+import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -650,6 +653,48 @@ void main() {
       expect(find.text('Use another address?'), findsOneWidget);
       await tap(tester, button('Use it'));
       expect(server.frames.single['host'], '10.0.0.10');
+    });
+
+    testWidgets('is added to the app without waking it', (tester) async {
+      server.frames = [
+        ...server.frames,
+        {'id': 2, 'name': 'Hall', 'host': 'hall.local'},
+      ];
+      await open(tester, const ServerScreen());
+      expect(find.text('Others on this server'), findsOne);
+      await tap(tester, find.text('Add all to this app'));
+      expect(find.text('Others on this server'), findsNothing);
+      expect(find.text('On this server'), findsNWidgets(2));
+      expect((await SavedDevices.load()).map((d) => d.name), ['Study', 'Hall']);
+    });
+
+    testWidgets('is not offered if the app has it by another address', (
+      tester,
+    ) async {
+      server.frames = [
+        {'id': 1, 'name': 'Study', 'host': '10.0.0.9', 'frame_id': 'aa'},
+        {'id': 2, 'name': 'Hall', 'host': '10.0.0.8', 'frame_id': 'bb'},
+        {'id': 3, 'name': '', 'host': 'den.local:8080'},
+      ];
+      const hall = Device(name: 'Big hall', host: 'hall.local');
+      await SavedDevices.save([
+        const Device(name: 'Study', host: 'study.local'),
+        hall,
+      ]);
+      // Known by what wakes it only
+      await SavedDevices.cacheWakeRadio(hall, 'bb', (
+        mac: '',
+        name: 'PhotoFrame-BB',
+        mode: WakeMode.pulse,
+      ));
+      await open(tester, const ServerScreen());
+      expect(find.text('Not on this server'), findsNothing);
+      expect(find.text('Add to app'), findsOne);
+      // Its port is part of its address, and it has no name to go by
+      await tap(tester, find.text('Add to app'));
+      expect(find.text('Others on this server'), findsNothing);
+      expect(find.text('Not on this server'), findsNothing);
+      expect(await SavedDevices.load(), hasLength(3));
     });
 
     testWidgets('is removed', (tester) async {

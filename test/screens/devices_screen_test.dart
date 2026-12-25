@@ -141,6 +141,56 @@ void main() {
       await open(tester);
     }
 
+    testWidgets('hang once a sleeping frame is added from the server', (
+      tester,
+    ) async {
+      saved([]);
+      frame.unreachable = true;
+      fake.frames = [
+        ...fake.frames,
+        {'id': 5, 'name': 'Hall', 'host': 'hall.local:8080', 'frame_id': 'dd'},
+        {'id': 6, 'name': 'Bath', 'host': 'bath.local'},
+        // Found by itself, too
+        {'id': 7, 'name': 'Frame', 'host': 'frame'},
+      ];
+      discovery = FakeDiscovery(found: const [discovered]);
+      await openSignedIn(tester);
+      expect(find.text('No frames here yet'), findsOne);
+      expect(find.text('On your server'), findsOne);
+      expect(find.text('Add'), findsNWidgets(3));
+      await tapAndSettle(
+        tester,
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'Study'),
+          matching: find.text('Add'),
+        ),
+      );
+      expect(shown(tester, 'Study'), sent);
+      expect(find.text('Add'), findsNWidgets(2));
+      await tapAndSettle(tester, find.text('Add all'));
+      expect(find.text('On your server'), findsNothing);
+      expect(find.byType(FrameTile), findsNWidgets(3));
+      final hall = (await SavedDevices.load()).firstWhere(
+        (d) => d.name == 'Hall',
+      );
+      expect((hall.host, hall.port, hall.id), ('hall.local', 8080, 'dd'));
+    });
+
+    testWidgets("are not offered from a server that isn't used any more", (
+      tester,
+    ) async {
+      saved([]);
+      await openSignedIn(tester);
+      expect(find.text('On your server'), findsOne);
+      await server!.disconnect();
+      await tester.pumpAndSettle();
+      expect(find.text('On your server'), findsNothing);
+      fake.host = 'other.local';
+      await server!.connect('other.local', 'admin', 'pw');
+      await tester.pumpAndSettle();
+      expect(find.text('On your server'), findsNothing);
+    });
+
     testWidgets('that were never seen are said to be missing', (tester) async {
       await open(tester);
       expect(find.text(noPictureYet), findsOneWidget);
@@ -793,7 +843,11 @@ void main() {
       tester,
     ) async {
       const question = 'Do you have a PhotoFrame server?';
-      server = ServerProvider(client: FakeServer().client);
+      final fake = FakeServer()
+        ..frames = [
+          {'id': 5, 'name': 'Den', 'host': 'den.local'},
+        ];
+      server = ServerProvider(client: fake.client);
       await setUpFrame(tester, 'Hall');
       expect(find.text(question), findsNothing);
       discovery.frameUp.complete((device: hall, info: info));
@@ -802,6 +856,20 @@ void main() {
       expect(await server!.shouldAsk(), isFalse);
       await tapAndSettle(tester, find.text('Connect'));
       expect(find.byType(ServerScreen), findsOneWidget);
+      for (final (label, text) in [
+        ('Server address', 'nas.local'),
+        ('Username', 'admin'),
+        ('Password', 'pw'),
+      ]) {
+        await tester.enterText(find.widgetWithText(TextField, label), text);
+      }
+      await tapAndSettle(tester, find.widgetWithText(FilledButton, 'Sign in'));
+      await tapAndSettle(tester, find.text('Add to app'));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      // Hangs there at once
+      expect(find.widgetWithText(FrameTile, 'Den'), findsOneWidget);
+      expect(find.text('On your server'), findsNothing);
     });
 
     testWidgets('does not ask about a server it is connected to', (

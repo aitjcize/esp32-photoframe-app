@@ -69,6 +69,12 @@ class DevicesScreenState extends State<DevicesScreen>
   ({DateTime at, Set<String> names})? _heard;
   Completer<void> _stopLooking = Completer();
   List<Device> _savedDevices = [];
+
+  /// Those on the PhotoFrame server, as last told
+  ({Uri? server, List<ServerFrame> frames}) _told = (
+    server: null,
+    frames: const [],
+  );
   final _targets = <Device, WakeTarget>{};
   Set<String> _onlineHosts = {};
   final _pictures = <Device, Uint8List>{};
@@ -203,6 +209,9 @@ class DevicesScreenState extends State<DevicesScreen>
     try {
       await server.use((client) async {
         final frames = await client.frames();
+        if (mounted) {
+          setState(() => _told = (server: client.address, frames: frames));
+        }
         await Future.wait([
           for (final device in _savedDevices)
             if (_onServer(frames, device) case final frame?
@@ -224,16 +233,45 @@ class DevicesScreenState extends State<DevicesScreen>
     }
   }
 
-  ServerFrame? _onServer(List<ServerFrame> frames, Device device) {
-    if (device.isHotspot) return null;
-    final known = device.id.isEmpty ? _targets[device]?.frameId : device.id;
-    final alone = _savedDevices.where((d) => d.name == device.name).length == 1;
-    return matchServerFrame(
-      frames,
-      frameId: known ?? '',
-      host: device.host,
-      name: alone ? device.name : '',
-    );
+  ServerFrame? _onServer(List<ServerFrame> frames, Device device) =>
+      serverFrameOf(
+        frames,
+        device,
+        all: _savedDevices,
+        wakeId: _targets[device]?.frameId,
+      );
+
+  /// Frames on the server that the app has not, and that didn't turn up nearby.
+  List<ServerFrame> _newOnServer() {
+    final server = context.watch<ServerProvider?>();
+    if (server?.isConnected != true || server!.address != _told.server) {
+      return const [];
+    }
+    final frames = _told.frames;
+    final known = {
+      for (final device in _savedDevices) ?_onServer(frames, device)?.id,
+      for (final device in _discoveredDevices)
+        if (!device.isHotspot)
+          ?matchServerFrame(
+            frames,
+            frameId: device.id,
+            host: device.address,
+          )?.id,
+    };
+    return [
+      for (final frame in frames)
+        if (frame.host.isNotEmpty &&
+            !known.contains(frame.id) &&
+            !_radios.keys.any(
+              (name) => setupSsidOfRadio(name) == frame.asDevice.setupSsid,
+            ))
+          frame,
+    ];
+  }
+
+  Future<void> _addFromServer(List<ServerFrame> frames) async {
+    await SavedDevices.addServerFrames(frames);
+    if (mounted) await _loadSavedDevices();
   }
 
   @override
@@ -437,7 +475,8 @@ class DevicesScreenState extends State<DevicesScreen>
       context,
       MaterialPageRoute<void>(builder: (_) => const ServerScreen()),
     );
-    if (mounted) await _askServerForPictures();
+    // Frames may have been added there
+    if (mounted) await _loadSavedDevices();
   }
 
   Future<void> _loadSavedDevices() async {
@@ -976,7 +1015,7 @@ class DevicesScreenState extends State<DevicesScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final empty = _savedDevices.isEmpty && _starting == null;
-    final nearby = _nearby();
+    final nearby = _nearby(), onServer = _newOnServer();
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 72,
@@ -995,27 +1034,28 @@ class DevicesScreenState extends State<DevicesScreen>
         child: CustomScrollView(
           slivers: [
             if (empty) SliverToBoxAdapter(child: _welcome(theme)) else _wall(),
-            if (nearby.isNotEmpty) ...[
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 10),
-                sliver: SliverToBoxAdapter(
-                  child: Text(
-                    'Found nearby',
-                    style: theme.textTheme.titleMedium,
-                  ),
-                ),
+            if (nearby.isNotEmpty) ..._section('Found nearby', nearby),
+            if (onServer.isNotEmpty)
+              ..._section(
+                'On your server',
+                [
+                  for (final frame in onServer)
+                    ListTile(
+                      title: Text(frame.asDevice.name),
+                      subtitle: Text(frame.host),
+                      trailing: TextButton(
+                        onPressed: () => _addFromServer([frame]),
+                        child: const Text('Add'),
+                      ),
+                    ),
+                ],
+                action: onServer.length == 1
+                    ? null
+                    : TextButton(
+                        onPressed: () => _addFromServer(onServer),
+                        child: const Text('Add all'),
+                      ),
               ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                sliver: SliverToBoxAdapter(
-                  child: Card(
-                    margin: EdgeInsets.zero,
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(children: nearby),
-                  ),
-                ),
-              ),
-            ],
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(12, 20, 12, 24),
               sliver: SliverToBoxAdapter(
@@ -1048,6 +1088,35 @@ class DevicesScreenState extends State<DevicesScreen>
       bottomNavigationBar: widget.bottomBar,
     );
   }
+
+  List<Widget> _section(String title, List<Widget> rows, {Widget? action}) => [
+    SliverPadding(
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 10),
+      sliver: SliverToBoxAdapter(
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            ?action,
+          ],
+        ),
+      ),
+    ),
+    SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      sliver: SliverToBoxAdapter(
+        child: Card(
+          margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          child: Column(children: rows),
+        ),
+      ),
+    ),
+  ];
 
   Widget _welcome(ThemeData theme) => Padding(
     padding: const EdgeInsets.fromLTRB(32, 24, 32, 12),
@@ -1142,9 +1211,7 @@ class DevicesScreenState extends State<DevicesScreen>
             : !savedHosts.contains(device.host))
           ListTile(
             title: Text(device.name),
-            subtitle: Text(
-              device.port == 80 ? device.host : '${device.host}:${device.port}',
-            ),
+            subtitle: Text(device.address),
             trailing: const Icon(Icons.chevron_right),
             // Listed until the search starts over, so it may have gone to
             // sleep

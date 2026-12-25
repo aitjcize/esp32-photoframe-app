@@ -82,7 +82,7 @@ class _LookState extends State<_Look> {
         await server.frames(),
         number: provider.stored?.frameAt(server.address)?.id,
         frameId: provider.systemInfo?.deviceId ?? provider.device?.id ?? '',
-        host: provider.device?.host ?? '',
+        host: provider.device?.address ?? '',
       );
       if (mounted) setState(() => _frame = frame);
     } on ServerException catch (e) {

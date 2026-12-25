@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/device.dart';
@@ -280,6 +281,9 @@ class _ServerFrames extends StatefulWidget {
 
 class _ServerFramesState extends State<_ServerFrames> {
   List<Device>? _devices;
+
+  /// Which of the server's each is, if any
+  Map<Device, ServerFrame> _matches = const {};
   List<ServerFrame> _frames = const [];
   Device? _adding;
   String? _error;
@@ -295,11 +299,21 @@ class _ServerFramesState extends State<_ServerFrames> {
     try {
       final devices = await SavedDevices.load();
       final frames = await server.frames();
+      final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       setState(() {
         // A frame in hotspot mode is on no network the server could reach
         _devices = devices.where((d) => !d.isHotspot).toList();
         _frames = frames;
+        _matches = {
+          for (final d in devices)
+            d: ?serverFrameOf(
+              frames,
+              d,
+              all: devices,
+              wakeId: SavedDevices.wakeTarget(prefs, d)?.frameId,
+            ),
+        };
         _error = null;
       });
     } on ServerException catch (e) {
@@ -313,7 +327,7 @@ class _ServerFramesState extends State<_ServerFrames> {
     String? problem;
     try {
       final added = await context.read<ServerProvider>().addFrame(
-        device.host,
+        device.address,
         password: device.password,
       );
       // The server lists a frame it couldn't reach too, without its details
@@ -381,14 +395,7 @@ class _ServerFramesState extends State<_ServerFrames> {
                 title: Text('No frames on your WiFi are saved in the app yet.'),
               ),
             for (final device in _devices ?? const <Device>[])
-              _tile(
-                device,
-                matchServerFrame(
-                  _frames,
-                  frameId: device.id,
-                  host: device.host,
-                ),
-              ),
+              _tile(device, _matches[device]),
           ],
         ),
         if (_others.isNotEmpty)
@@ -399,8 +406,20 @@ class _ServerFramesState extends State<_ServerFrames> {
                 ListTile(
                   title: Text(frame.name.isEmpty ? frame.host : frame.name),
                   subtitle: Text(frame.host),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: frame.host.isEmpty
+                      ? const Icon(Icons.chevron_right)
+                      : TextButton(
+                          onPressed: () => _addHere([frame]),
+                          child: const Text('Add to app'),
+                        ),
                   onTap: () => _open(frame),
+                ),
+              if (_others.where((f) => f.host.isNotEmpty).toList()
+                  case final all when all.length > 1)
+                ListTile(
+                  title: const Text('Add all to this app'),
+                  leading: const Icon(Icons.add),
+                  onTap: () => _addHere(all),
                 ),
             ],
           ),
@@ -410,15 +429,17 @@ class _ServerFramesState extends State<_ServerFrames> {
 
   /// Those on the server the app doesn't have
   List<ServerFrame> get _others {
-    final ours = {
-      for (final d in _devices ?? const <Device>[])
-        ?matchServerFrame(_frames, frameId: d.id, host: d.host)?.id,
-    };
+    final ours = {for (final f in _matches.values) f.id};
     return [
       if (_devices != null)
         for (final f in _frames)
           if (!ours.contains(f.id)) f,
     ];
+  }
+
+  Future<void> _addHere(List<ServerFrame> frames) async {
+    await SavedDevices.addServerFrames(frames);
+    if (mounted) await _load();
   }
 
   Future<void> _open(ServerFrame frame) async {
@@ -450,7 +471,7 @@ class _ServerFramesState extends State<_ServerFrames> {
           )
         : TextButton(
             onPressed: _adding == null ? () => _add(device) : null,
-            child: const Text('Add'),
+            child: const Text('Add to server'),
           ),
   );
 }

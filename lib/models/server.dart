@@ -1,3 +1,5 @@
+import 'device.dart';
+
 /// What pictures to make with AI: the service, its model and a description.
 typedef FramePrompt = ({String maker, String model, String text});
 
@@ -96,6 +98,17 @@ class ServerFrame {
     final long = width > height ? width : height;
     final short = width > height ? height : width;
     return portrait ? short / long : long / short;
+  }
+
+  /// As the app would save it
+  Device get asDevice {
+    final at = RegExp(r'^([^:]+):(\d+)$').firstMatch(host);
+    return Device(
+      name: name.isEmpty ? host : name,
+      host: at?.group(1) ?? host,
+      port: int.tryParse(at?.group(2) ?? '') ?? 80,
+      id: frameId,
+    );
   }
 
   factory ServerFrame.fromJson(Map<String, dynamic> json) => ServerFrame(
@@ -328,6 +341,24 @@ ServerFrame? matchServerFrame(
       ? named.first
       : null;
 }
+
+/// Which of the server's [frames] is [device], one of [all] in the app.
+/// [wakeId] is the frame its saved way to wake it is for.
+ServerFrame? serverFrameOf(
+  List<ServerFrame> frames,
+  Device device, {
+  required List<Device> all,
+  String? wakeId,
+}) => device.isHotspot
+    ? null
+    : matchServerFrame(
+        frames,
+        frameId: device.id.isEmpty ? wakeId ?? '' : device.id,
+        host: device.address,
+        name: all.where((d) => d.name == device.name).length == 1
+            ? device.name
+            : '',
+      );
 
 /// The address of a server as typed, or null if it isn't one. A bare host
 /// gets the server's usual port.

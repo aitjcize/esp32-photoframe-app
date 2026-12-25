@@ -79,7 +79,7 @@ Future<void> editSchedules(BuildContext context, {String? toServer}) async {
                       stored?.frame.frameId ??
                       provider.systemInfo?.deviceId ??
                       '',
-                  host: stored?.frame.host ?? device.host,
+                  host: stored?.frame.host ?? device.address,
                   schedules: schedules,
                 ),
               ),

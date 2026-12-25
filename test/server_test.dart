@@ -586,7 +586,7 @@ void main() {
       // Out of the server's reach
       expect(find.text('Garden'), findsNothing);
 
-      await tester.tap(find.text('Add'));
+      await tester.tap(find.text('Add to server'));
       await tester.pumpAndSettle();
       final added = server.bodies.whereType<Map>().last;
       expect(added, {'host': 'hall.local', 'http_password': 'secret'});

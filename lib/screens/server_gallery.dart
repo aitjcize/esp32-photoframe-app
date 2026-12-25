@@ -195,7 +195,7 @@ class ServerGalleryState extends State<ServerGallery> {
           (c) => _survey(
             c,
             frameId: frames.systemInfo?.deviceId ?? device?.id ?? '',
-            host: device?.host ?? '',
+            host: device?.address ?? '',
             number: stored?.frameAt(server.address)?.id,
             // Those stored are the server's own
             schedules: stored == null ? frames.config?.rotateSchedules : null,
@@ -1156,7 +1156,7 @@ class ServerGalleryState extends State<ServerGallery> {
         final frame = matchServerFrame(
           await client.frames(),
           frameId: info.deviceId,
-          host: device.host,
+          host: device.address,
         );
         if (frame == null) return false;
         if (!current()) return true;

@@ -449,7 +449,7 @@ Future<bool> Function()? serverWakeFor(
   WakeTarget target,
 ) => server == null || server.address == null || device.isHotspot
     ? null
-    : () => server.wakeFrame(frameId: target.frameId, host: device.host);
+    : () => server.wakeFrame(frameId: target.frameId, host: device.address);
 
 /// Wakes the connected frame from any screen, over the navigator of [key].
 WakePrompt wakePromptOn(GlobalKey<NavigatorState> key) =>

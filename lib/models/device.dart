@@ -49,6 +49,9 @@ class Device {
       ? 'Press its button to wake it.'
       : 'Press its wake button ($wakeKey) to wake it.';
 
+  /// As people and servers write it
+  String get address => port == 80 ? host : '$host:$port';
+
   String get baseUrl => 'http://$host:$port';
 
   /// Reached over the frame's own hotspot rather than a home network

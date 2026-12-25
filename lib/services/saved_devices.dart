@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/bluetooth_wake.dart';
 import '../models/device.dart';
+import '../models/server.dart';
 import 'frame_pictures.dart';
 
 /// Saved frames. Name, host, port and hotspot name live in preferences; each
@@ -118,6 +119,15 @@ class SavedDevices {
 
   static Future<void> addDevice(Device device) =>
       _change((devices) => _put(devices, device));
+
+  /// Saves [frames] of a server, which may sleep. One that needs a password
+  /// is asked for it when it is opened.
+  static Future<void> addServerFrames(List<ServerFrame> frames) =>
+      _change((devices) {
+        for (final frame in frames) {
+          if (!devices.contains(frame.asDevice)) _put(devices, frame.asDevice);
+        }
+      });
 
   /// Saves a frame that was just set up, and how to wake it. One saved before
   /// keeps its password.

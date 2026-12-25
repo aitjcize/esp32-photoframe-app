@@ -16,7 +16,7 @@ String fakeToken(DateTime issued, {int session = 7}) {
 class FakeServer {
   FakeServer({this.host = 'nas.local'});
 
-  final String host;
+  String host;
   bool up = true;
   bool initialized = true;
 
