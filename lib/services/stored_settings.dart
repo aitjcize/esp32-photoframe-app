@@ -92,6 +92,17 @@ class StoredSettings {
         : now['rotation_mode'] == 'url' && here(now['image_url']);
   }
 
+  /// As `ServerClient.channel`: the server hands it on by itself, apart from
+  /// the settings.
+  Future<ServerChannel> channel({
+    ServerChannel? known,
+    String? to,
+    String? notTo,
+  }) => _server.use(
+    at: _address,
+    (client) => client.channel(frame, known: known, to: to, notTo: notTo),
+  );
+
   /// Saves [updates], and all of [processing] if given, with others made while an earlier save was under way.
   Future<void> save(
     Map<String, dynamic> updates, {

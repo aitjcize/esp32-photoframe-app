@@ -233,6 +233,82 @@ void main() {
     expect(provider.device, isNull);
   });
 
+  testWidgets('switches the release channel on the server', (tester) async {
+    server.channel = {
+      'channel': 'stable',
+      'pending': '',
+      'device_id': 'aa:bb:cc',
+      'state': 'offline',
+    };
+    await run(tester);
+    await openSettings(tester);
+    await openSettingsPage(tester, 'Firmware');
+    await wait(tester);
+    Future<void> pick(String channel) async {
+      await tester.tap(find.text('Release channel'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SimpleDialog),
+          matching: find.text(channel),
+        ),
+      );
+      await wait(tester);
+    }
+
+    List<Object?> sent(String method) => [
+      for (var i = 0; i < server.calls.length; i++)
+        if (server.calls[i].startsWith('$method /api/devices/4/ota/channel'))
+          server.bodies[i],
+    ];
+
+    expect(find.text('Stable'), findsOneWidget);
+    await pick('Stable');
+    expect(sent('PUT'), isEmpty);
+    await pick('Dev');
+    expect(sent('PUT'), [
+      {'host': 'frame', 'device_id': 'aa:bb:cc', 'channel': 'dev'},
+    ]);
+    expect(
+      find.text(
+        'Stable. Changes to Dev when the frame next fetches a picture.',
+      ),
+      findsOneWidget,
+    );
+    // Back to what it has drops the change
+    await pick('Stable');
+    expect(sent('DELETE'), [
+      {'host': 'frame', 'device_id': 'aa:bb:cc', 'channel': 'dev'},
+    ]);
+    expect(find.text('Stable'), findsOneWidget);
+    expect(saved(), isEmpty);
+  });
+
+  testWidgets('drops a channel change the frame will not fetch', (
+    tester,
+  ) async {
+    server
+      ..frameConfig!['auto_rotate'] = false
+      ..channel = {
+        'channel': 'stable',
+        'pending': 'dev',
+        'device_id': 'aa:bb:cc',
+        'state': 'offline',
+      };
+    await run(tester);
+    await openSettings(tester);
+    await openSettingsPage(tester, 'Firmware');
+    await wait(tester);
+    await tester.tap(find.textContaining('Tap to cancel'));
+    await wait(tester);
+    expect(server.channel!['pending'], isEmpty);
+    expect(find.text('Stable'), findsOneWidget);
+    // Nor can it be given another
+    await tester.tap(find.text('Release channel'));
+    await wait(tester);
+    expect(find.byType(SimpleDialog), findsNothing);
+  });
+
   testWidgets('a board the server does not know cannot be turned', (
     tester,
   ) async {

@@ -6,6 +6,16 @@ typedef FramePrompt = ({String maker, String model, String text});
 
 const FramePrompt noPrompt = (maker: '', model: '', text: '');
 
+/// The firmware a frame is updated to, as the server last knew. [pending] is
+/// what it changes to when the frame next fetches a picture, [deviceId] the
+/// frame it is for. All empty: not known.
+typedef ServerChannel = ({
+  String channel,
+  String pending,
+  String deviceId,
+  String state,
+});
+
 FramePrompt _promptIn(Map<String, dynamic> json) => (
   maker: json['ai_provider'] as String? ?? '',
   model: json['ai_model'] as String? ?? '',

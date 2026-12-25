@@ -515,6 +515,17 @@ class FakeServer {
       ];
       return _json({'status': 'ok'});
     }
+    if (call.endsWith('/ota/channel')) {
+      final kept = channel;
+      if (kept == null) return _json({'message': 'Not Found'}, 404);
+      switch (request.method) {
+        case 'PUT':
+          kept['pending'] = body!['channel'] as String;
+        case 'DELETE':
+          kept['pending'] = '';
+      }
+      return _json(kept);
+    }
     if (call.endsWith('/http-password')) {
       final frame = frames.firstWhere(
         (f) => '${f['id']}' == request.url.pathSegments[2],

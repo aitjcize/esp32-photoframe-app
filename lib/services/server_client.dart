@@ -653,6 +653,43 @@ class ServerClient {
   Future<void> deleteFrame(ServerFrame frame) =>
       _authed('DELETE', 'devices/${frame.id}');
 
+  /// The release channel of [frame], or what comes of switching it [to] another
+  /// or of dropping the change to [notTo]. [known] is what was read before.
+  Future<ServerChannel> channel(
+    ServerFrame frame, {
+    ServerChannel? known,
+    String? to,
+    String? notTo,
+  }) async {
+    final change = to ?? notTo;
+    final json = await _authed(
+      change == null
+          ? 'GET'
+          : to != null
+          ? 'PUT'
+          : 'DELETE',
+      'devices/${frame.id}/ota/channel',
+      query: change == null ? {'host': frame.host} : null,
+      body: change == null
+          ? null
+          : {
+              'host': frame.host,
+              'device_id': known?.deviceId ?? '',
+              'channel': change,
+            },
+      // It asks the frame first
+      timeout: _slow,
+    );
+    String of(String key) =>
+        json is Map && json[key] is String ? json[key] as String : '';
+    return (
+      channel: of('channel'),
+      pending: of('pending'),
+      deviceId: of('device_id'),
+      state: of('state'),
+    );
+  }
+
   /// Tells the server the [password] the frame has; empty forgets it. Returns
   /// a warning if it could not try it.
   Future<String> setFramePassword(ServerFrame frame, String password) async {

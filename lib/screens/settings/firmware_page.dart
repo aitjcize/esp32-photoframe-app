@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../models/server.dart';
 import '../../services/api_client.dart';
+import '../../services/stored_settings.dart';
 import '../../widgets/settings_group.dart';
 import '../schedule_editing.dart';
 import 'settings_page.dart';
@@ -40,7 +42,7 @@ class FirmwarePage extends StatelessWidget {
                       : stored.frame.firmware,
                 ),
               ),
-              const SettingRow('Release channel', notKnownAsleep, onTap: null),
+              _StoredChannel(key: ObjectKey(stored), stored: stored),
               const SettingRow(
                 'Look for updates',
                 'And install them',
@@ -65,6 +67,132 @@ class FirmwarePage extends StatelessWidget {
   );
 }
 
+const _channels = {'stable': 'Stable', 'dev': 'Dev'};
+
+/// Null if left as it is.
+Future<String?> _askChannel(
+  BuildContext context,
+  String? now,
+) => showDialog<String>(
+  context: context,
+  builder: (context) => SimpleDialog(
+    title: const Text('Release channel'),
+    children: [
+      for (final entry in _channels.entries)
+        ListTile(
+          title: Text(entry.value),
+          subtitle: Text(
+            entry.key == 'dev'
+                ? 'Development builds may be unstable. Automatic updates will also use Dev.'
+                : 'Published releases. To return from Dev, select Stable and tap Check, then Install.',
+          ),
+          trailing: entry.key == now ? const Icon(Icons.check) : null,
+          onTap: () => Navigator.pop(context, entry.key),
+        ),
+    ],
+  ),
+);
+
+/// The channel of a frame that doesn't answer. The server knows it, and keeps a
+/// change until the frame next fetches a picture.
+class _StoredChannel extends StatefulWidget {
+  const _StoredChannel({super.key, required this.stored});
+
+  final StoredSettings stored;
+
+  @override
+  State<_StoredChannel> createState() => _StoredChannelState();
+}
+
+class _StoredChannelState extends State<_StoredChannel> {
+  ServerChannel? _known;
+  bool _busy = true;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.stored.channel().then(
+      _show,
+      // An older server, or it can't be reached: only the frame can tell
+      onError: (Object e) {
+        debugPrint('Release channel: $e');
+        if (mounted) setState(() => _busy = false);
+      },
+    );
+  }
+
+  void _show(ServerChannel channel) {
+    if (!mounted) return;
+    setState(() {
+      _known = channel;
+      _busy = false;
+    });
+  }
+
+  Future<void> _change() async {
+    final known = _known!, pending = known.pending;
+    final now = pending.isEmpty ? known.channel : pending;
+    // One that no longer fetches here can only have its change dropped
+    final to = widget.stored.delivers
+        ? await _askChannel(context, now)
+        : known.channel;
+    if (to == null || to == now || !mounted) return;
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    String? problem;
+    try {
+      final back = to == known.channel;
+      final channel = await widget.stored.channel(
+        known: known,
+        to: back ? null : to,
+        notTo: back ? pending : null,
+      );
+      _show(channel);
+      problem = switch (channel.state) {
+        'auth' => 'Your server needs the password of this frame first.',
+        'changed' => 'Another frame answered at this address.',
+        'unsupported' => "The frame's firmware has no release channels.",
+        'error' => 'The frame refused the change.',
+        _ => null,
+      };
+    } catch (e) {
+      problem = 'Not changed: $e';
+      if (mounted) setState(() => _busy = false);
+    }
+    if (problem == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(problem)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final known = _known;
+    if (known == null || known.channel.isEmpty) {
+      return SettingRow(
+        'Release channel',
+        _busy ? 'Asking your server…' : notKnownAsleep,
+        onTap: null,
+      );
+    }
+    String named(String channel) => _channels[channel] ?? channel;
+    return SettingRow(
+      'Release channel',
+      known.pending.isEmpty
+          ? named(known.channel)
+          : '${named(known.channel)}. Changes to ${named(known.pending)} when '
+                '${widget.stored.delivers ? 'the frame next fetches a picture.' : 'the frame fetches a picture from your server. Tap to cancel.'}',
+      // The server checks that it is still the same frame
+      onTap:
+          _busy ||
+              known.deviceId.isEmpty ||
+              !widget.stored.delivers && known.pending.isEmpty
+          ? null
+          : _change,
+    );
+  }
+}
+
 class _OtaSection extends StatefulWidget {
   final ApiClient api;
   const _OtaSection({super.key, required this.api});
@@ -74,7 +202,6 @@ class _OtaSection extends StatefulWidget {
 }
 
 class _OtaSectionState extends State<_OtaSection> {
-  static const _channels = {'stable': 'Stable', 'dev': 'Dev'};
   String? _channel;
   String _state = 'idle';
   String _currentVersion = '';
@@ -221,25 +348,7 @@ class _OtaSectionState extends State<_OtaSection> {
   }
 
   Future<void> _pickChannel() async {
-    final selected = await showDialog<String>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('Release channel'),
-        children: [
-          for (final entry in _channels.entries)
-            ListTile(
-              title: Text(entry.value),
-              subtitle: Text(
-                entry.key == 'dev'
-                    ? 'Development builds may be unstable. Automatic updates will also use Dev.'
-                    : 'Published releases. To return from Dev, select Stable and tap Check, then Install.',
-              ),
-              trailing: entry.key == _channel ? const Icon(Icons.check) : null,
-              onTap: () => Navigator.pop(context, entry.key),
-            ),
-        ],
-      ),
-    );
+    final selected = await _askChannel(context, _channel);
     if (selected == null || selected == _channel) return;
     await _run(
       'change release channel',
