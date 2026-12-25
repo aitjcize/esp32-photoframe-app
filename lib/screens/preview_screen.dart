@@ -711,20 +711,40 @@ class _PreviewScreenState extends State<PreviewScreen> {
     );
   }
 
+  /// Made after the layout, so that it is cropped and zoomed as the picture on
+  /// the frame is.
+  Future<Uint8List> _thumbnail() => epaper.generateThumbnailJpegInBackground(
+    _prepared!,
+    maxDimension: 400,
+    quality: 85,
+  );
+
   /// Display on frame — stays in editor after completion.
   Future<void> _displayImage() async {
     if (_prepared == null) return;
-    final api = context.read<DeviceProvider>().apiClient;
+    final provider = context.read<DeviceProvider>();
+    final api = provider.apiClient;
     if (api == null) return;
 
     setState(() => _uploading = true);
     _showSendingDialog('Sending it to the frame…');
 
     try {
-      final epdgz = await _processForDevice();
+      final [epdgz, thumbnail] = await Future.wait([
+        _processForDevice(),
+        _thumbnail(),
+      ]);
       if (epdgz == null || !mounted) return;
 
-      await api.displayImage(epdgz, '${widget.filename}.epdgz');
+      // The panel's data can't be shown elsewhere: without a thumbnail the
+      // frame has no picture to tell of
+      await api.displayImage(
+        epdgz,
+        '${widget.filename}.epdgz',
+        thumbnailBytes: thumbnail,
+        thumbnailFilename: '${widget.filename}.jpg',
+      );
+      if (identical(provider.apiClient, api)) await provider.refreshPicture();
       if (!mounted) return;
       Navigator.pop(context); // dismiss spinner
       setState(() => _uploading = false);
@@ -753,19 +773,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
     _showSendingDialog('Saving it on the frame…');
 
     try {
-      // Process for device and generate thumbnail in parallel.
-      // The thumbnail is encoded from the post-layout prepared image so
-      // cover / fit / custom scale modes (and zoom+pan) are reflected in
-      // the gallery preview, matching what the device actually shows.
       if (_prepared == null) return;
-      final results = await Future.wait([
-        _processForDevice(),
-        epaper.generateThumbnailJpegInBackground(
-          _prepared!,
-          maxDimension: 400,
-          quality: 85,
-        ),
-      ]);
+      final results = await Future.wait([_processForDevice(), _thumbnail()]);
 
       final epdgz = results[0];
       final thumbnailJpg = results[1]!;

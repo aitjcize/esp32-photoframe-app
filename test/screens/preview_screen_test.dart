@@ -6,6 +6,7 @@ import 'package:esp32_photoframe_app/screens/gallery_screen.dart';
 import 'package:esp32_photoframe_app/screens/preview_screen.dart';
 import 'package:esp32_photoframe_app/services/epaper/image_processor.dart';
 import 'package:esp32_photoframe_app/services/epaper/presets.dart';
+import 'package:esp32_photoframe_app/services/frame_pictures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -280,7 +281,7 @@ void main() {
     testWidgets('display sends the dithered panel image and stays', (
       tester,
     ) async {
-      await open(tester);
+      final provider = await open(tester);
       await tester.tap(find.text('Show now'));
       await tester.pump();
       expect(find.text('Sending it to the frame…'), findsOneWidget);
@@ -295,6 +296,10 @@ void main() {
       // 4 bits per pixel of the 40x24 panel.
       expect(gzip.decode(part.bytes), hasLength(40 * 24 ~/ 2));
       expect(find.byType(PreviewScreen), findsOneWidget);
+      // The list of frames and the frame's page show it too
+      final thumbnail = frame.uploads.single.part('thumbnail').bytes;
+      expect(provider.picture, thumbnail);
+      expect((await FramePictures.load(frameDevice))?.picture, thumbnail);
     });
 
     testWidgets('a portrait frame gets its image in panel orientation', (

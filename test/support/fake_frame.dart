@@ -156,6 +156,9 @@ class FakeFrame {
   static Uint8List pictureOf(String image) =>
       Uint8List.fromList([...tinyPng, ...image.codeUnits]);
 
+  /// Whether it shows one it can't tell of
+  bool pictureless = false;
+
   /// /api/ota/status answers, in order; the last one repeats.
   List<Map<String, dynamic>> otaStatus = [
     {'state': 'idle', 'current_version': 'v2.21.0', 'latest_version': '-'},
@@ -335,7 +338,14 @@ class FakeFrame {
         config.addAll(raw);
         return _json({'status': 'success'});
       case 'POST /api/display-image':
-        uploads.add(Upload(null, parseMultipart(request)));
+        final upload = Upload(null, parseMultipart(request));
+        uploads.add(upload);
+        // As the frame does: panel data can't be shown, a thumbnail can
+        picture = upload.parts
+            .where((p) => p.field == 'thumbnail')
+            .firstOrNull
+            ?.bytes;
+        pictureless = picture == null;
         return _json({'status': 'success'});
       case 'POST /api/display':
         currentImage =
@@ -352,6 +362,7 @@ class FakeFrame {
         _rotate();
         return _json({'status': 'success'});
       case 'GET /api/albums':
+        if (pictureless) return http.Response('No image', 404);
         return _json([
           for (final name in albums.keys)
             {'name': name, 'enabled': albumEnabled[name] ?? true},
