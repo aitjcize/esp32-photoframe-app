@@ -111,6 +111,89 @@ void main() {
     expect(find.text('Add photo'), findsOneWidget);
   });
 
+  group('is shown first', () {
+    const url = 'http://nas.local:9607/image';
+    List<Map<String, Object?>> schedules(List<String?> urls) => [
+      for (final (i, at) in urls.indexed)
+        {
+          'id': '0000000$i',
+          'cron': ['0 8 *'],
+          'source': at == null ? 'storage' : 'url',
+          'url': ?at,
+        },
+    ];
+    Future<bool> opened(WidgetTester tester) async {
+      await open(tester);
+      return find.byType(ServerGallery).evaluate().isNotEmpty;
+    }
+
+    setUp(() => frame.config['auto_rotate'] = true);
+
+    testWidgets('for a frame that gets its pictures there', (tester) async {
+      frame.config['rotate_schedules'] = schedules([null, url]);
+      expect(await opened(tester), isTrue);
+      // The choice stays theirs
+      await tap(tester, find.text('On frame'));
+      expect(find.byType(ServerGallery), findsNothing);
+    });
+
+    testWidgets('and one with older firmware', (tester) async {
+      frame.config
+        ..remove('rotate_schedules')
+        ..['rotation_mode'] = 'url'
+        ..['image_url'] = url;
+      expect(await opened(tester), isTrue);
+    });
+
+    for (final (name, urls, rotates) in [
+      ('its storage', [null], true),
+      ('another address', ['http://elsewhere/image'], true),
+      ('nothing', <String?>[], true),
+      ('the server, but not by itself', [url], false),
+    ]) {
+      testWidgets('not for one that shows $name', (tester) async {
+        // As when last opened
+        resetStorage({'device_${frameDevice.onlineKey}_on_server': true});
+        frame.config['rotate_schedules'] = schedules(urls);
+        frame.config['auto_rotate'] = rotates;
+        expect(await opened(tester), isFalse);
+        expect(await frames.loadRotatesFromServer(), isFalse);
+      });
+    }
+
+    testWidgets('not once the page is used', (tester) async {
+      frame.config['rotate_schedules'] = schedules([url]);
+      final answer = Completer<void>();
+      server.gates['GET /api/settings'] = answer.future;
+      expect(await opened(tester), isFalse);
+      await tester.tapAt(tester.getCenter(find.byType(Scaffold).first));
+      answer.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(ServerGallery), findsNothing);
+      expect(await frames.loadRotatesFromServer(), isTrue);
+    });
+
+    testWidgets('not once a side is chosen without a touch', (tester) async {
+      resetStorage({'device_${frameDevice.onlineKey}_on_server': true});
+      frame.config['rotate_schedules'] = schedules([url]);
+      final answer = Completer<void>();
+      server.gates['GET /api/settings'] = answer.future;
+      expect(await opened(tester), isTrue);
+      tester
+          .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
+          .onSelectionChanged!({false});
+      answer.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(ServerGallery), findsNothing);
+    });
+
+    testWidgets('at once the next time', (tester) async {
+      frame.config['rotate_schedules'] = schedules([url]);
+      await opened(tester);
+      expect(await frames.loadRotatesFromServer(), isTrue);
+    });
+  });
+
   testWidgets('opens a photo in more detail', (tester) async {
     await openServer(tester);
     await tap(tester, photo(11));

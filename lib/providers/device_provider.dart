@@ -1576,6 +1576,23 @@ class DeviceProvider extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Whether the frame got its pictures from the server when last opened.
+  Future<bool> loadRotatesFromServer() async {
+    final key = '${_cachePrefix}_on_server';
+    try {
+      return (await SharedPreferences.getInstance()).getBool(key) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> saveRotatesFromServer(bool does) async {
+    final key = '${_cachePrefix}_on_server';
+    try {
+      await (await SharedPreferences.getInstance()).setBool(key, does);
+    } catch (_) {}
+  }
+
   /// Load cached images for an album (per-device).
   Future<List<PhotoInfo>> loadCachedImages(String album) async {
     try {

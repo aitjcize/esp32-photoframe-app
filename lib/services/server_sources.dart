@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../models/config.dart';
 import '../models/server.dart';
 import 'cron.dart';
 import 'server_client.dart';
@@ -162,6 +163,35 @@ bool isServerImageUrl(String url, String imageUrl, Set<String> urls) {
       ? u.substring(imageUrl.length + 1)
       : null;
   return u == imageUrl || (rest != null && !rest.contains(RegExp(r'[/?#]')));
+}
+
+/// Whether the frame with [config], [frameId] and [host] changes its picture
+/// by itself to one of the server's.
+Future<bool> rotatesFromServer(
+  ServerClient client,
+  DeviceConfig config, {
+  required String frameId,
+  required String host,
+}) async {
+  if (!config.autoRotate) return false;
+  final urls = switch (config.rotateSchedules) {
+    final schedules? => [
+      for (final s in schedules)
+        if (s case {'source': 'url', 'url': final String url}) url,
+    ],
+    null => [if (config.rotationMode == 'url') config.imageUrl],
+  };
+  if (urls.isEmpty) return false;
+  final frame = matchServerFrame(
+    await client.frames(),
+    frameId: frameId,
+    host: host,
+  );
+  if (frame == null) return false;
+  final address = client.imageUrl(), known = client.frameUrls(frame);
+  await Future.wait<Object?>([address, known]);
+  final imageUrl = await address, own = await known;
+  return urls.any((url) => isServerImageUrl(url, imageUrl, own));
 }
 
 /// Where a schedule gets its pictures.

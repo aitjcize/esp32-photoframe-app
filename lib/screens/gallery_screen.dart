@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +12,7 @@ import '../providers/device_provider.dart';
 import '../providers/server_provider.dart';
 import '../services/api_client.dart' show ApiException, FrameAsleepException;
 import '../services/saved_devices.dart';
+import '../services/server_sources.dart';
 import '../widgets/add_sheet.dart';
 import '../widgets/now_showing.dart';
 import '../widgets/selectable_photo.dart';
@@ -53,6 +56,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
   // while the screen slides away, disconnected
   late final _offline = context.read<DeviceProvider>().stored != null;
   late bool _onServer = _offline;
+  // Then it stays on the side they are on
+  bool _touched = false;
 
   @override
   void initState() {
@@ -60,7 +65,10 @@ class _GalleryScreenState extends State<GalleryScreen> {
     Future.microtask(() async {
       if (!mounted || _offline) return;
       final provider = context.read<DeviceProvider>();
+      // As it was last time, until the frame says
+      _showSide(await provider.loadRotatesFromServer());
       await provider.refreshAll();
+      unawaited(_findSide());
       // Re-save device with real name from system-info
       if (provider.device != null) {
         await SavedDevices.addDevice(provider.device!);
@@ -72,6 +80,37 @@ class _GalleryScreenState extends State<GalleryScreen> {
         await _editPicture(picture, provider.albums.firstOrNull?.name);
       }
     });
+  }
+
+  /// Shows the server's photos first for a frame that gets its pictures there.
+  Future<void> _findSide() async {
+    if (!mounted) return;
+    final provider = context.read<DeviceProvider>();
+    final server = context.read<ServerProvider?>();
+    final device = provider.device, config = provider.config;
+    if (server?.address == null || device == null || config == null) return;
+    if (device.isHotspot) return;
+    try {
+      final answer = await server!.use(
+        (client) => rotatesFromServer(
+          client,
+          config,
+          frameId: provider.systemInfo?.deviceId ?? device.id,
+          host: device.address,
+        ),
+      );
+      // Another frame is open by now
+      if (!mounted || provider.device?.onlineKey != device.onlineKey) return;
+      _showSide(answer);
+      await provider.saveRotatesFromServer(answer);
+    } catch (e) {
+      debugPrint('Could not tell if the frame uses the server: $e');
+    }
+  }
+
+  void _showSide(bool server) {
+    if (!mounted || _touched || server == _onServer) return;
+    setState(() => _onServer = server);
   }
 
   /// [refresh]: the user asked for the frame's own list. [tapped]: they asked
@@ -618,72 +657,75 @@ class _GalleryScreenState extends State<GalleryScreen> {
       onPopInvokedWithResult: (popped, _) {
         if (!popped) setState(_selectedImages.clear);
       },
-      child: Scaffold(
-        appBar: _isSelecting ? _selectionBar(albums) : _frameBar(provider),
-        // The picture makes room for the photos on the way down
-        body: NestedScrollView(
-          headerSliverBuilder: (_, _) => [
-            SliverToBoxAdapter(
-              child: NowShowing(
-                onNext: _offline ? null : _nextPicture,
-                busy: _updating,
+      child: Listener(
+        onPointerDown: (_) => _touched = true,
+        child: Scaffold(
+          appBar: _isSelecting ? _selectionBar(albums) : _frameBar(provider),
+          // The picture makes room for the photos on the way down
+          body: NestedScrollView(
+            headerSliverBuilder: (_, _) => [
+              SliverToBoxAdapter(
+                child: NowShowing(
+                  onNext: _offline ? null : _nextPicture,
+                  busy: _updating,
+                ),
               ),
-            ),
-          ],
-          body: Column(
-            children: [
-              if (hasServer) _placeSwitch(onServer),
-              if (onServer)
-                Expanded(
-                  child: ServerGallery(forFrame: true, active: widget.active),
-                )
-              else if (_offline)
-                const Expanded(
-                  child: _Note(
-                    icon: Icons.bedtime_outlined,
-                    title: 'This frame is offline',
-                    text:
-                        'The photos stored on it can only be seen while it is '
-                        'awake. Go back and open it again then.',
-                  ),
-                )
-              else if (provider.systemInfo?.keepsPictures == false)
-                Expanded(
-                  child:
-                      provider.systemInfo?.storage == FrameStorage.missingCard
-                      ? const _Note(
-                          icon: Icons.sd_card_alert_outlined,
-                          title: 'No SD card',
-                          text:
-                              'You can show a photo now. To keep photos and '
-                              'albums on the frame, put a card in and restart '
-                              'it.',
-                        )
-                      : const _Note(
-                          icon: Icons.photo_outlined,
-                          title: 'No storage',
-                          text:
-                              'This frame keeps no photos, but you can show '
-                              'one now.',
-                        ),
-                )
-              else ...[
-                _albumChips(albums),
-                if (album != null) _albumLine(album),
-                Expanded(child: _grid(provider)),
-              ],
             ],
+            body: Column(
+              children: [
+                if (hasServer) _placeSwitch(onServer),
+                if (onServer)
+                  Expanded(
+                    child: ServerGallery(forFrame: true, active: widget.active),
+                  )
+                else if (_offline)
+                  const Expanded(
+                    child: _Note(
+                      icon: Icons.bedtime_outlined,
+                      title: 'This frame is offline',
+                      text:
+                          'The photos stored on it can only be seen while it is '
+                          'awake. Go back and open it again then.',
+                    ),
+                  )
+                else if (provider.systemInfo?.keepsPictures == false)
+                  Expanded(
+                    child:
+                        provider.systemInfo?.storage == FrameStorage.missingCard
+                        ? const _Note(
+                            icon: Icons.sd_card_alert_outlined,
+                            title: 'No SD card',
+                            text:
+                                'You can show a photo now. To keep photos and '
+                                'albums on the frame, put a card in and restart '
+                                'it.',
+                          )
+                        : const _Note(
+                            icon: Icons.photo_outlined,
+                            title: 'No storage',
+                            text:
+                                'This frame keeps no photos, but you can show '
+                                'one now.',
+                          ),
+                  )
+                else ...[
+                  _albumChips(albums),
+                  if (album != null) _albumLine(album),
+                  Expanded(child: _grid(provider)),
+                ],
+              ],
+            ),
           ),
+          // The server's photos have their own
+          floatingActionButton: onServer || _offline || _isSelecting
+              ? null
+              : FloatingActionButton.extended(
+                  onPressed: _add,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add photo'),
+                ),
+          bottomNavigationBar: widget.bottomBar,
         ),
-        // The server's photos have their own
-        floatingActionButton: onServer || _offline || _isSelecting
-            ? null
-            : FloatingActionButton.extended(
-                onPressed: _add,
-                icon: const Icon(Icons.add),
-                label: const Text('Add photo'),
-              ),
-        bottomNavigationBar: widget.bottomBar,
       ),
     );
   }
@@ -774,6 +816,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
         selected: {onServer},
         onSelectionChanged: (choice) => setState(() {
           _onServer = choice.single;
+          // Not by a touch with a screen reader or a keyboard
+          _touched = true;
           _selectedImages.clear();
         }),
       ),
