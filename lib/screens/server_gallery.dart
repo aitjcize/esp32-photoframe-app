@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -17,8 +17,8 @@ import '../services/stored_settings.dart';
 import '../widgets/add_sheet.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/picture_maker_fields.dart';
+import '../widgets/web_addresses.dart';
 import 'account_screen.dart';
-import 'links_screen.dart';
 import 'photo_view.dart';
 import 'picture_style_screen.dart';
 import 'schedule_editing.dart';
@@ -858,6 +858,11 @@ class ServerGalleryState extends State<ServerGallery> {
     final frame = _frame!, sources = _sources!, source = _source;
     final id = _schedule!, name = sources.nameOf(source), who = _who;
     FramePrompt? prompt;
+    List<String>? addresses;
+    if (source == ServerSources.web && _current!.addresses != null) {
+      addresses = await _askAddresses();
+      if (addresses == null || !mounted) return;
+    }
     if (source == ServerSources.ai) {
       prompt = await _askPrompt();
       if (prompt == null || !mounted) return;
@@ -865,7 +870,15 @@ class ServerGalleryState extends State<ServerGallery> {
     // As they are marked here, else as it had them last
     final albums = _marked.isEmpty ? null : _marked;
     await _tell(
-      (c) => frame.use(c, sources, source, id, albums: albums, prompt: prompt),
+      (c) => frame.use(
+        c,
+        sources,
+        source,
+        id,
+        albums: albums,
+        prompt: prompt,
+        addresses: addresses,
+      ),
       '$who shows $name from its next picture on',
     );
   }
@@ -936,9 +949,49 @@ class ServerGalleryState extends State<ServerGallery> {
     );
   }
 
+  Future<List<String>?> _askAddresses() => showDialog<List<String>>(
+    context: context,
+    builder: (_) => WebAddressesDialog(addresses: _current!.addresses!),
+  );
+
+  Future<void> _changeAddresses() async {
+    final frame = _frame!, sources = _sources!, id = _schedule!, who = _who;
+    final last = _current!.addresses!;
+    final addresses = await _askAddresses();
+    if (addresses == null || listEquals(addresses, last) || !mounted) return;
+    await _tell(
+      (c) => frame.setAddresses(c, sources, id, addresses),
+      '$who shows them from its next picture on',
+    );
+  }
+
   /// What the server makes for the schedule, to be changed.
-  Widget _promptShown(FramePrompt prompt) {
-    final theme = Theme.of(context), none = prompt.text.isEmpty;
+  Widget _promptShown(FramePrompt prompt) => _toChange(
+    prompt.text,
+    none:
+        'Your server can make pictures for ${_who.toLowerCase()} once you say '
+        'what they should show.',
+    set: 'Describe the pictures',
+    change: _changePrompt,
+  );
+
+  /// The web addresses the schedule shows, to be changed.
+  Widget _addressesShown(List<String> addresses) => _toChange(
+    addresses.join('\n'),
+    none:
+        'Your server can show pictures from the web to ${_who.toLowerCase()} '
+        'once you say where they are.',
+    set: 'Enter addresses',
+    change: _changeAddresses,
+  );
+
+  Widget _toChange(
+    String now, {
+    required String none,
+    required String set,
+    required VoidCallback change,
+  }) {
+    final theme = Theme.of(context);
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
@@ -946,20 +999,17 @@ class ServerGalleryState extends State<ServerGallery> {
           spacing: 16,
           children: [
             Text(
-              none
-                  ? 'Your server can make pictures for ${_who.toLowerCase()} '
-                        'once you say what they should show.'
-                  : prompt.text,
+              now.isEmpty ? none : now,
               textAlign: TextAlign.center,
-              style: none
+              style: now.isEmpty
                   ? theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     )
                   : theme.textTheme.titleMedium,
             ),
             FilledButton.tonal(
-              onPressed: _binding ? null : _changePrompt,
-              child: Text(none ? 'Describe the pictures' : 'Change'),
+              onPressed: _binding ? null : change,
+              child: Text(now.isEmpty ? set : 'Change'),
             ),
           ],
         ),
@@ -1690,6 +1740,10 @@ class ServerGalleryState extends State<ServerGallery> {
     if (_source == ServerSources.ai && _used) {
       return _promptShown(_current!.prompt);
     }
+    if (_current?.addresses case final addresses?
+        when _source == ServerSources.web && _used) {
+      return _addressesShown(addresses);
+    }
     if (!_browsable) {
       return Center(
         child: Padding(
@@ -1706,16 +1760,8 @@ class ServerGalleryState extends State<ServerGallery> {
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
-              if (_source == 'url_proxy')
-                OutlinedButton(
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => const LinksScreen(),
-                    ),
-                  ),
-                  child: const Text('Choose web addresses'),
-                ),
+              if (_source == ServerSources.web && _used)
+                const Text(oldServerAddresses, textAlign: TextAlign.center),
             ],
           ),
         ),

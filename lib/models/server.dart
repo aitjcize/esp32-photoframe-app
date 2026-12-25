@@ -11,6 +11,32 @@ FramePrompt _promptIn(Map<String, dynamic> json) => (
   text: json['ai_prompt'] as String? ?? '',
 );
 
+/// Null from a server that keeps them elsewhere, before v1.28
+List<String>? _addressesOf(Map<String, dynamic> json) =>
+    switch (json['image_urls']) {
+      final List<dynamic> all => [...all.whereType<String>()],
+      _ => null,
+    };
+
+/// The web addresses in [text], one on each line.
+List<String> addressesIn(String text) => [
+  for (final line in text.split('\n'))
+    if (line.trim().isNotEmpty) line.trim(),
+];
+
+/// What is wrong with the web addresses in [text], if anything.
+String? addressProblem(String text) {
+  final addresses = addressesIn(text);
+  if (addresses.isEmpty) return 'Enter the address of a picture';
+  final valid = addresses.every((address) {
+    final url = Uri.tryParse(address);
+    return url != null &&
+        (url.isScheme('http') || url.isScheme('https')) &&
+        url.host.isNotEmpty;
+  });
+  return valid ? null : 'Each line must be an http:// or https:// address';
+}
+
 /// A frame as a PhotoFrame server lists it.
 class ServerFrame {
   const ServerFrame({
@@ -25,6 +51,7 @@ class ServerFrame {
     this.bindings = const [],
     this.pictureAt,
     this.prompt = noPrompt,
+    this.addresses,
     this.style = const PictureStyle(),
     this.width = 0,
     this.height = 0,
@@ -65,6 +92,10 @@ class ServerFrame {
 
   /// What the server makes with AI for a schedule without its own
   final FramePrompt prompt;
+
+  /// On the web, of the pictures for a schedule without its own. Null if the
+  /// server is too old for that.
+  final List<String>? addresses;
 
   /// How the server lays out its pictures
   final PictureStyle style;
@@ -129,6 +160,7 @@ class ServerFrame {
     ],
     pictureAt: _toTheSecond(json['picture_at']),
     prompt: _promptIn(json),
+    addresses: _addressesOf(json),
     style: PictureStyle.fromJson(json),
     width: (json['width'] as num?)?.toInt() ?? 0,
     height: (json['height'] as num?)?.toInt() ?? 0,
@@ -162,6 +194,7 @@ class ServerBinding {
     this.connection,
     this.order = 'random',
     this.prompt,
+    this.addresses,
   });
 
   final String schedule;
@@ -175,12 +208,16 @@ class ServerBinding {
   /// the frame.
   final FramePrompt? prompt;
 
+  /// Its own web addresses. Null or empty: as set for the frame.
+  final List<String>? addresses;
+
   factory ServerBinding.fromJson(Map<String, dynamic> json) => ServerBinding(
     schedule: json['schedule_id'] as String? ?? '',
     source: json['source'] as String? ?? '',
     connection: (json['image_connection_id'] as num?)?.toInt(),
     order: json['rotation_order'] as String? ?? 'random',
     prompt: _promptIn(json),
+    addresses: _addressesOf(json),
   );
 }
 
@@ -490,10 +527,6 @@ typedef RemoteAlbum = ({String id, String name, int? count, String note});
 /// What a photo source has besides albums, by the ID the server gives it
 const everyPhoto = '__all__', favorites = '__favorites__';
 const memories = '__memories__';
-
-/// A web address the server gets a picture from, and the frames that show it.
-/// None is every frame.
-typedef PictureLink = ({int id, String url, Set<int> frames});
 
 /// Someone signed in to the server.
 typedef ServerSession = ({

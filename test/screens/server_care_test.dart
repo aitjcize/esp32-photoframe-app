@@ -5,7 +5,6 @@ import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/account_screen.dart';
 import 'package:esp32_photoframe_app/screens/accounts_screen.dart';
-import 'package:esp32_photoframe_app/screens/links_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_account_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
@@ -432,41 +431,6 @@ void main() {
     await tap(tester, find.text('Delete its photos too'));
     await tap(tester, button('Delete'));
     expect(queryOf('DELETE /api/gallery/albums/1'), {'photos': 'true'});
-  });
-
-  testWidgets('web addresses are added, changed and removed', (tester) async {
-    server.frames = [
-      {'id': 1, 'name': 'Study', 'host': 'a'},
-      {'id': 2, 'name': 'Hall', 'host': 'b'},
-    ];
-    await open(tester, const LinksScreen());
-    await tap(tester, find.text('Add address'));
-    await type(tester, 'Address of a picture', 'example.com/x.jpg');
-    expect(tester.widget<FilledButton>(button('Save')).enabled, isFalse);
-    await type(tester, 'Address of a picture', 'https://example.com/x.jpg');
-    await tap(tester, button('Save'));
-    expect(find.text('For all frames'), findsOneWidget);
-    await tap(tester, find.text('https://example.com/x.jpg'));
-    await tap(tester, find.text('Hall'));
-    await tap(tester, button('Save'));
-    expect(find.text('For Hall'), findsOneWidget);
-    expect(server.urls.single['device_ids'], [2]);
-    await tap(tester, find.byTooltip('Remove'));
-    await tap(tester, button('Remove'));
-    expect(server.urls, isEmpty);
-  });
-
-  testWidgets('web addresses notice that the login has ended', (tester) async {
-    await open(tester, const LinksScreen());
-    server.tokens.clear();
-    await pumpScreen(
-      tester,
-      providerFor(FakeFrame()),
-      LinksScreen(key: UniqueKey()),
-      server: provider,
-    );
-    await tester.pumpAndSettle();
-    expect(provider.needsSignIn, isTrue);
   });
 
   group("the server's settings", () {

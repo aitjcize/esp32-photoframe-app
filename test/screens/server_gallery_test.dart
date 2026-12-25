@@ -5,7 +5,6 @@ import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/gallery_screen.dart';
-import 'package:esp32_photoframe_app/screens/links_screen.dart';
 import 'package:esp32_photoframe_app/screens/picture_style_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
@@ -339,12 +338,46 @@ void main() {
       expect(find.text('Shown by this frame'), findsOneWidget);
     });
 
-    testWidgets('nor web addresses, which can be chosen there', (tester) async {
+    testWidgets('and web addresses are asked for', (tester) async {
+      server.frames.single['image_urls'] = ['http://cam/a.jpg'];
+      final field = find.widgetWithText(TextField, 'Addresses');
+      List<Object?> sent() => [
+        for (final (i, c) in server.calls.indexed)
+          if (c == 'PUT /api/devices/4/schedules/00000001')
+            (server.bodies[i]! as Map)['image_urls'],
+      ];
       await openServer(tester);
       await tap(tester, find.text('Immich · Home'));
       await tap(tester, find.text('Web addresses'));
-      await tap(tester, find.text('Choose web addresses'));
-      expect(find.byType(LinksScreen), findsOneWidget);
+      await tap(tester, find.text('Use for frame'));
+      // Those of the frame, to begin with
+      expect(find.text('http://cam/a.jpg'), findsOneWidget);
+      await tester.enterText(field, 'cam/b.jpg');
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('Save'));
+      expect(field, findsOneWidget);
+      expect(sent(), isEmpty);
+      await tester.enterText(field, 'http://cam/b.jpg\n\nhttps://cam/c.jpg ');
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('Save'));
+      expect(sent().single, ['http://cam/b.jpg', 'https://cam/c.jpg']);
+
+      // Shown from then on, to be changed
+      expect(find.text('http://cam/b.jpg\nhttps://cam/c.jpg'), findsOneWidget);
+      await tap(tester, find.text('Change'));
+      await tester.enterText(field, 'http://cam/d.jpg');
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('Save'));
+      expect(sent().last, ['http://cam/d.jpg']);
+      expect(server.frames.single['image_urls'], ['http://cam/a.jpg']);
+    });
+
+    testWidgets('unless the server keeps them elsewhere', (tester) async {
+      server.frames.single['schedule_bindings'] = [
+        {'schedule_id': '00000001', 'source': 'url_proxy'},
+      ];
+      await openServer(tester);
+      expect(find.textContaining('update your PhotoFrame'), findsOneWidget);
     });
 
     testWidgets('and AI Generation asks what to make', (tester) async {

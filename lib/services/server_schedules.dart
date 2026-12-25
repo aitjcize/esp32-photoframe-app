@@ -77,6 +77,9 @@ class ServerSchedules extends ServerSources {
           b.prompt == null || b.prompt!.text.isEmpty ? frame.prompt : b.prompt!,
           makers,
         ),
+        addresses:
+            (b.addresses?.isNotEmpty == true ? b.addresses : frame.addresses)
+                ?.join('\n'),
       );
     }
     String text(Map<String, dynamic> s, String key) =>
@@ -142,9 +145,15 @@ class ServerSchedules extends ServerSources {
   /// Whether the server makes the pictures of [pick] with AI.
   static bool usesAi(ServerPick pick) => pick.source == ServerSources.ai;
 
+  /// Whether [pick] shows pictures at web addresses.
+  static bool usesWeb(ServerPick pick) => pick.source == ServerSources.web;
+
   /// One of [source] for a schedule that had none
-  ServerPick _newPick(String source) =>
-      ServerPick(source, prompt: usablePrompt(frame.prompt, makers));
+  ServerPick _newPick(String source) => ServerPick(
+    source,
+    prompt: usablePrompt(frame.prompt, makers),
+    addresses: frame.addresses?.join('\n'),
+  );
 
   void setSource(ServerPick pick, String source) {
     // Another kind of source has none of these albums
@@ -224,6 +233,10 @@ class ServerSchedules extends ServerSources {
           connection: connectionOf(pick.source),
           order: pick.order,
           prompt: usesAi(pick) ? pick.prompt : null,
+          addresses: switch (pick.addresses) {
+            final text? when usesWeb(pick) => addressesIn(text),
+            _ => null,
+          },
         ),
       );
       if (ordered(pick)) {

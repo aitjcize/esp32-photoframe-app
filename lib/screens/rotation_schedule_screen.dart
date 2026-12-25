@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../models/server.dart';
 import '../services/cron.dart';
 import '../services/server_schedules.dart';
 import '../widgets/picture_maker_fields.dart';
+import '../widgets/web_addresses.dart';
 
 /// Full-screen editor for the rotation schedule. Pops with the compiled
 /// `List<String>` of cron expressions, or with [schedules] given, the frame's
@@ -192,6 +194,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
       pick.source,
       ...pick.albums.toList()..sort(),
       if (ServerSchedules.usesAi(pick)) pick.prompt.text.trim(),
+      if (ServerSchedules.usesWeb(pick)) ...addressesIn(pick.addresses ?? ''),
     ].join('\n'),
     null => card.source == 'url' ? 'url ${card.url.trim()}' : 'storage',
   };
@@ -356,6 +359,10 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     // The frame refuses these, and with them all the others
     if (card.source == 'storage' && !widget.hasStorage) {
       return 'This frame has no storage to rotate from';
+    }
+    if (card.pick case ServerPick(:final addresses?) && final pick
+        when ServerSchedules.usesWeb(pick)) {
+      return addressProblem(addresses);
     }
     return _aiProblem(card);
   }
@@ -635,6 +642,16 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
           prompt: pick.prompt,
           onChanged: (prompt) => setState(() => pick.prompt = prompt),
         ),
+      ],
+      if (ServerSchedules.usesWeb(pick)) ...[
+        const SizedBox(height: 12),
+        if (pick.addresses case final addresses?)
+          WebAddressesField(
+            text: addresses,
+            onChanged: (text) => setState(() => pick.addresses = text),
+          )
+        else
+          const Text(oldServerAddresses),
       ],
       if (server.ordered(pick)) ...[
         if (albums.isNotEmpty) ...[

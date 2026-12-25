@@ -72,7 +72,6 @@ class FakeServer {
   /// Whether it is an app of Home Assistant
   bool inHomeAssistant = false;
 
-  List<Map<String, Object?>> urls = [];
   List<Map<String, Object?>> sessions = [];
 
   /// The address it was given for frames, if any
@@ -481,29 +480,11 @@ class FakeServer {
             : _json({'error': 'wrong password'}, 400);
       case 'GET /api/auth/sessions':
         return _json(sessions);
-      case 'GET /api/gallery/urls':
-        return _json(urls);
-      case 'POST /api/gallery/urls':
-        urls = [
-          ...urls,
-          {'id': 70 + urls.length, ...body!},
-        ];
-        return _json(urls.last, 201);
     }
     if (call.startsWith('DELETE /api/auth/sessions/')) {
       sessions = [
         for (final s in sessions)
           if ('${s['id']}' != id) s,
-      ];
-      return _json({'status': 'ok'});
-    }
-    if (call.contains(' /api/gallery/urls/')) {
-      urls = [
-        for (final u in urls)
-          if ('${u['id']}' != id)
-            u
-          else if (request.method == 'PUT')
-            {...u, ...body!},
       ];
       return _json({'status': 'ok'});
     }

@@ -354,6 +354,10 @@ class ServerClient {
   Future<void> setPrompt(ServerFrame frame, FramePrompt prompt) =>
       updateFrame(frame, _promptJson(prompt));
 
+  /// Sets the web addresses for the schedules of [frame] without their own.
+  Future<void> setAddresses(ServerFrame frame, List<String> addresses) =>
+      updateFrame(frame, {'image_urls': addresses});
+
   /// The calendars of a Google [account].
   Future<List<ServerCalendar>> calendars(int account) async {
     try {
@@ -534,34 +538,6 @@ class ServerClient {
       rethrow;
     }
   }
-
-  /// The web addresses it gets pictures from.
-  Future<List<PictureLink>> links() async {
-    final json = await _authed('GET', 'gallery/urls');
-    return [
-      for (final l in json as List? ?? const [])
-        (
-          id: ((l as Map)['id'] as num).toInt(),
-          url: l['url'] as String? ?? '',
-          frames: {
-            for (final f in l['device_ids'] as List? ?? const [])
-              (f as num).toInt(),
-          },
-        ),
-    ];
-  }
-
-  /// Adds a link, or changes the one with that [id].
-  Future<void> saveLink(String url, Set<int> frames, {int? id}) => _authed(
-    id == null ? 'POST' : 'PUT',
-    id == null ? 'gallery/urls' : 'gallery/urls/$id',
-    body: {
-      'url': url,
-      'device_ids': [...frames],
-    },
-  );
-
-  Future<void> deleteLink(int id) => _authed('DELETE', 'gallery/urls/$id');
 
   /// The server's own settings, all of them text or whether a secret is set.
   Future<Map<String, dynamic>> settings() async =>
@@ -816,6 +792,7 @@ class ServerClient {
         'image_connection_id': binding.connection,
         'rotation_order': binding.order,
         if (prompt != null) ..._promptJson(prompt),
+        'image_urls': ?binding.addresses,
       },
     );
     // An older server has one for all of a frame's schedules

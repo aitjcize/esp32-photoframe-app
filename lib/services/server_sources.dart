@@ -34,7 +34,7 @@ class ServerSources {
   final List<ServerAlbum> albums;
 
   /// The key of the pictures the server makes with AI
-  static const ai = 'ai_generation';
+  static const ai = 'ai_generation', web = 'url_proxy';
 
   /// The server's own photos
   static const gallery = 'gallery';
@@ -179,6 +179,7 @@ class FrameSchedule {
     this.own = false,
     this.albums = const {},
     this.prompt = noPrompt,
+    this.addresses,
   });
 
   /// Empty for firmware without schedules: the frame itself
@@ -199,6 +200,9 @@ class FrameSchedule {
 
   /// What the server makes for it with AI
   final FramePrompt prompt;
+
+  /// On the web, of its pictures. Null if the server is too old for that.
+  final List<String>? addresses;
 
   bool get served => from == PicturesFrom.server;
 }
@@ -261,6 +265,7 @@ class FrameSources {
                     own: !_hasUsual(s),
                     albums: _with(sources, s.key, s.albums, albums),
                     prompt: s.prompt,
+                    addresses: s.addresses,
                   ),
         ],
       );
@@ -279,6 +284,7 @@ class FrameSources {
     FrameSchedule schedule,
     String key, {
     FramePrompt? prompt,
+    List<String>? addresses,
   }) => client.bindSchedule(
     frame,
     ServerBinding(
@@ -287,6 +293,7 @@ class FrameSources {
       connection: sources.connectionOf(key),
       order: schedule.order,
       prompt: prompt,
+      addresses: addresses,
     ),
   );
 
@@ -319,8 +326,27 @@ class FrameSources {
     await _bind(client, sources, of(id)!, ServerSources.ai, prompt: prompt);
   }
 
+  /// Has the schedule [id], which shows web addresses, show [addresses].
+  Future<void> setAddresses(
+    ServerClient client,
+    ServerSources sources,
+    String id,
+    List<String> addresses,
+  ) async {
+    if (id.isEmpty) return client.setAddresses(frame, addresses);
+    if (news) await client.readFrame(frame);
+    await _bind(
+      client,
+      sources,
+      of(id)!,
+      ServerSources.web,
+      addresses: addresses,
+    );
+  }
+
   /// Has the schedule [id] show the photos of [key] from now on, of [albums]
-  /// if given, else of those it showed of them last, or what [prompt] says.
+  /// if given, else of those it showed of them last, or what [prompt] says, or
+  /// [addresses].
   Future<void> use(
     ServerClient client,
     ServerSources sources,
@@ -328,9 +354,17 @@ class FrameSources {
     String id, {
     Set<int>? albums,
     FramePrompt? prompt,
+    List<String>? addresses,
   }) async {
     if (news) await client.readFrame(frame);
-    await _bind(client, sources, of(id)!, key, prompt: prompt);
+    await _bind(
+      client,
+      sources,
+      of(id)!,
+      key,
+      prompt: prompt,
+      addresses: addresses,
+    );
     if (albums == null || !sources.hasPhotos(key)) return;
     final source = sources.sourceOf(key);
     final last = {...await client.scheduleAlbums(frame, id, source)};
@@ -408,6 +442,9 @@ class FrameSources {
         own: own != null,
         albums: await albums(own),
         prompt: prompt == null || prompt.text.isEmpty ? frame.prompt : prompt,
+        addresses: own?.addresses?.isNotEmpty == true
+            ? own!.addresses
+            : frame.addresses,
       );
     }
 

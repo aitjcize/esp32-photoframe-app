@@ -263,6 +263,58 @@ void main() {
     );
   });
 
+  testWidgets('each schedule has its own web addresses', (tester) async {
+    server.frames.single.addAll({
+      'image_urls': ['http://cam/a.jpg'],
+      'schedule_bindings': [
+        {
+          'schedule_id': '00000002',
+          'source': 'url_proxy',
+          'image_urls': ['http://own/b.jpg'],
+        },
+      ],
+    });
+    await open(tester);
+    await tap(tester, find.text('Schedule 2'));
+    expect(find.text('http://own/b.jpg'), findsOneWidget);
+    await tap(tester, find.text('Schedule 2'));
+    await tap(tester, find.text('Schedule 1'));
+    await pick(tester, 'Source', 'Server');
+    await pick(tester, 'Photos from', 'Web addresses');
+    // What the frame is set to
+    expect(find.text('http://cam/a.jpg'), findsOneWidget);
+    final field = find.widgetWithText(TextField, 'Addresses');
+    for (final bad in ['', 'cam/a.jpg']) {
+      await tester.enterText(field, bad);
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('Save'));
+      expect(writes(), isEmpty);
+    }
+    await tester.enterText(field, 'http://cam/c.jpg\n http://cam/d.jpg\n');
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Save'));
+    expect(writes().last, 'PUT /api/devices/4/schedules/00000001');
+    expect(server.bodies.whereType<Map>().single, {
+      'source': 'url_proxy',
+      'image_connection_id': null,
+      'rotation_order': 'random',
+      'image_urls': ['http://cam/c.jpg', 'http://cam/d.jpg'],
+    });
+  });
+
+  testWidgets('an older server keeps web addresses for itself', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Schedule 1'));
+    await pick(tester, 'Source', 'Server');
+    await pick(tester, 'Photos from', 'Web addresses');
+    expect(find.textContaining('update your PhotoFrame'), findsOneWidget);
+    await tap(tester, find.text('Save'));
+    expect(
+      server.bodies.whereType<Map>().single,
+      isNot(contains('image_urls')),
+    );
+  });
+
   testWidgets('an older server has one AI description per frame', (
     tester,
   ) async {

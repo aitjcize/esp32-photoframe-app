@@ -257,6 +257,7 @@ class ServerPick {
     this.order = 'random',
     List<int>? albums,
     this.prompt = noPrompt,
+    this.addresses,
   }) : albums = albums ?? [];
 
   /// A source of the server's own ('gallery'), one account ('conn:3'), every
@@ -268,14 +269,24 @@ class ServerPick {
   /// What the server makes for it with AI
   FramePrompt prompt;
 
-  ServerPick copy() =>
-      ServerPick(source, order: order, albums: [...albums], prompt: prompt);
+  /// The web addresses of its pictures, one on each line. Null if the server
+  /// is too old for that.
+  String? addresses;
+
+  ServerPick copy() => ServerPick(
+    source,
+    order: order,
+    albums: [...albums],
+    prompt: prompt,
+    addresses: addresses,
+  );
 
   bool sameAs(ServerPick? o) =>
       o != null &&
       source == o.source &&
       order == o.order &&
       prompt == o.prompt &&
+      addresses == o.addresses &&
       albums.length == o.albums.length &&
       albums.toSet().containsAll(o.albums);
 }
