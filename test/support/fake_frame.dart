@@ -130,6 +130,9 @@ class FakeFrame {
     'status': 'ok',
   };
 
+  /// What it logged, if anything
+  String? debugLog;
+
   /// The servers with certificates of their own
   Set<String> selfSigned = {};
 
@@ -561,6 +564,21 @@ class FakeFrame {
           ..clear()
           ..['Default'] = [];
         systemInfo['storage_used'] = 0;
+        return _json({'status': 'success'});
+      case 'GET /api/debug/log':
+        final log = debugLog;
+        return log == null
+            ? http.Response('No debug logs available', 404)
+            : http.Response.bytes(
+                utf8.encode(log),
+                200,
+                headers: {'content-type': 'text/plain'},
+              );
+      case 'DELETE /api/debug/log':
+        debugLog = null;
+        return _json({'status': 'success'});
+      case 'POST /api/crash/clear':
+        systemInfo['last_crash'] = null;
         return _json({'status': 'success'});
       case 'POST /api/factory-reset':
         factoryReset = true;

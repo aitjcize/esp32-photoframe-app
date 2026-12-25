@@ -9,6 +9,7 @@ import '../frame_screen.dart';
 import 'panel_dialog.dart';
 import 'settings_page.dart';
 import 'settings_transfer.dart';
+import 'troubleshooting_page.dart';
 
 /// What the frame is, and what concerns all of it.
 class AboutPage extends StatelessWidget {
@@ -60,6 +61,17 @@ class AboutPage extends StatelessWidget {
           ],
         ),
         if (info != null) const _Climate(),
+        if (TroubleshootingPage.has(provider))
+          SettingsGroup(
+            children: [
+              SettingRow(
+                'Troubleshooting',
+                info?.lastCrash == null ? 'Debug log' : 'The frame crashed',
+                onTap: () =>
+                    openSettingsPage(context, const TroubleshootingPage()),
+              ),
+            ],
+          ),
         SettingsGroup(
           title: 'Settings',
           children: [

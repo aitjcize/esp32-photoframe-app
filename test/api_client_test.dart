@@ -49,6 +49,14 @@ final _endpoints = <_Endpoint>[
     '/api/time',
     body: {'timestamp': 1796957956},
   ),
+  _Endpoint('getDebugLog', (a) => a.getDebugLog(), 'GET', '/api/debug/log'),
+  _Endpoint(
+    'clearDebugLog',
+    (a) => a.clearDebugLog(),
+    'DELETE',
+    '/api/debug/log',
+  ),
+  _Endpoint('clearCrash', (a) => a.clearCrash(), 'POST', '/api/crash/clear'),
   _Endpoint(
     'setPanel',
     (a) => a.setPanel('gdem075f52'),

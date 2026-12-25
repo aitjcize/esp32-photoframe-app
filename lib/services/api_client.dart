@@ -613,6 +613,31 @@ class ApiClient {
     _checkStatus(response);
   }
 
+  // --- Troubleshooting ---
+
+  /// What the frame logged, oldest first; null if there is nothing.
+  Future<String?> getDebugLog() async {
+    final response = await _awake(
+      () => _client.get(_uri('/api/debug/log')),
+      timeout: const Duration(minutes: 1),
+    );
+    if (response.statusCode == 404) return null;
+    _checkResponse(response);
+    // A crash may have cut a character short
+    return utf8.decode(response.bodyBytes, allowMalformed: true);
+  }
+
+  Future<void> clearDebugLog() async {
+    final response = await _awake(() => _client.delete(_uri('/api/debug/log')));
+    _checkResponse(response);
+  }
+
+  /// Forgets the crash that system info tells of.
+  Future<void> clearCrash() async {
+    final response = await _awake(() => _client.post(_uri('/api/crash/clear')));
+    _checkResponse(response);
+  }
+
   // --- Factory Reset ---
 
   Future<void> factoryReset() async {

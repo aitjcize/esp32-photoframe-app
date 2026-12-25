@@ -125,6 +125,39 @@ class Device {
 /// Where a frame keeps its pictures
 enum FrameStorage { sdCard, flash, missingCard, none }
 
+/// Why the frame last restarted by itself, for a bug report
+class CrashReport {
+  const CrashReport({
+    required this.summary,
+    required this.reason,
+    required this.firmware,
+    required this.at,
+  });
+
+  /// All of it, in a line
+  final String summary;
+  final String reason;
+  final String firmware;
+
+  /// Null if the frame didn't know the time
+  final DateTime? at;
+
+  static CrashReport? fromJson(Object? json) => switch (json) {
+    {'summary': final String summary} => CrashReport(
+      summary: summary,
+      reason: json['reason'] as String? ?? '',
+      firmware: json['firmware'] as String? ?? '',
+      at: switch (json['time']) {
+        final num seconds => DateTime.fromMillisecondsSinceEpoch(
+          seconds.toInt() * 1000,
+        ),
+        _ => null,
+      },
+    ),
+    _ => null,
+  };
+}
+
 /// A panel that a driver board can have on it
 class PanelChoice {
   const PanelChoice({required this.id, required this.label, this.connector});
@@ -167,6 +200,7 @@ class SystemInfo {
 
   /// What is printed on or known as the button that wakes it
   final String wakeKey;
+  final CrashReport? lastCrash;
 
   const SystemInfo({
     required this.deviceName,
@@ -184,6 +218,7 @@ class SystemInfo {
     this.wakeRadio,
     this.tailscaleSupported = false,
     this.wakeKey = '',
+    this.lastCrash,
   });
 
   double get storageUsedPercent =>
@@ -233,6 +268,7 @@ class SystemInfo {
       wakeRadio: parseWakeRadio(json),
       tailscaleSupported: json['tailscale_supported'] == true,
       wakeKey: json['wakeup_key_name'] as String? ?? '',
+      lastCrash: CrashReport.fromJson(json['last_crash']),
     );
   }
 }
