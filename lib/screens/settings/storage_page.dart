@@ -51,14 +51,12 @@ class StoragePage extends StatelessWidget {
                   color: Theme.of(context).colorScheme.error,
                 ),
                 title: Text(
-                  'Erase all pictures',
+                  'Format storage',
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
                 subtitle: Text(
-                  'Formats the ${storageName(info).toLowerCase()}'.replaceFirst(
-                    'sd card',
-                    'SD card',
-                  ),
+                  'Erases all pictures on the ${storageName(info).toLowerCase()}'
+                      .replaceFirst('sd card', 'SD card'),
                 ),
                 onTap: () => showDialog<void>(
                   context: context,
@@ -162,7 +160,7 @@ class _EraseDialogState extends State<_EraseDialog> {
     return PopScope(
       canPop: !_erasing,
       child: AlertDialog(
-        title: const Text('Erase all pictures?'),
+        title: const Text('Format storage?'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -200,7 +198,7 @@ class _EraseDialogState extends State<_EraseDialog> {
               foregroundColor: scheme.onError,
             ),
             onPressed: _sure && !_erasing ? _erase : null,
-            child: const Text('Erase'),
+            child: const Text('Format'),
           ),
         ],
       ),

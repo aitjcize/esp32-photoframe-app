@@ -327,7 +327,7 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
                 ),
               ),
               SettingsGroup(
-                title: 'On the picture',
+                title: 'Overlay',
                 children: [
                   SwitchListTile(
                     title: const Text("Today's date"),
@@ -406,14 +406,14 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
                       title: const Text('Events to show'),
                       subtitle: Text(
                         style.maxEvents == 0
-                            ? 'As many as fit'
-                            : 'Up to ${style.maxEvents}',
+                            ? 'Automatic'
+                            : '${style.maxEvents}',
                       ),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () async {
                         final most = await _choose('Events to show', {
-                          0: 'As many as fit',
-                          for (var i = 1; i <= 10; i++) i: 'Up to $i',
+                          0: 'Automatic',
+                          for (var i = 1; i <= 10; i++) i: '$i',
                         }, style.maxEvents);
                         if (most != null) {
                           _change({'max_calendar_events': most});
@@ -425,7 +425,7 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
               ),
               if (style.hasInfo)
                 SettingsGroup(
-                  title: 'Where it goes',
+                  title: 'Layout',
                   children: [
                     Padding(
                       padding: const EdgeInsets.all(12),

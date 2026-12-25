@@ -163,7 +163,7 @@ void main() {
     expect(find.text('1.37'), findsOneWidget);
     expect(find.text('Sierra'), findsOneWidget);
     expect(find.text('LAB'), findsOneWidget);
-    expect(find.text('S-Curve'), findsOneWidget);
+    expect(find.text('S-curve'), findsOneWidget);
     expect(find.text('Strength'), findsOneWidget);
     expect(find.text('Contrast'), findsNothing);
   });
@@ -198,7 +198,7 @@ void main() {
     );
     final slider = tester.widget<Slider>(
       find.byWidgetPredicate(
-        (w) => w is Slider && w.label == 'Highlight compression',
+        (w) => w is Slider && w.label == 'Highlight compress',
       ),
     );
     expect((slider.min, slider.value), (0, 0));
@@ -266,7 +266,7 @@ void main() {
     await pumpUntil(tester, () => selected(tester, 'Vivid'));
     expect(find.text('1.10'), findsOneWidget); // exposure
     expect(find.text('1.60'), findsOneWidget); // saturation
-    expect(find.text('S-Curve'), findsOneWidget);
+    expect(find.text('S-curve'), findsOneWidget);
     await tester.tap(find.text('Soft'));
     await tester.pumpAndSettle();
     expect(find.text('Stucki'), findsOneWidget);
@@ -278,7 +278,7 @@ void main() {
     await choose<DitherAlgorithm>(tester, 'Burkes');
     expect(selected(tester, 'Custom'), isTrue);
     await choose<ColorMethod>(tester, 'LAB');
-    await choose<ToneMode>(tester, 'S-Curve');
+    await choose<ToneMode>(tester, 'S-curve');
     expect(find.text('Midpoint'), findsOneWidget);
     await tester.tap(find.text('Compress dynamic range'));
     await tester.pump(const Duration(milliseconds: 500));

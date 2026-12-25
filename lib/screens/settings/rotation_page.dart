@@ -155,7 +155,7 @@ Widget _quietHours(
     ),
     if (config.sleepScheduleEnabled) ...[
       SettingRow(
-        'Sleep from',
+        'From',
         _formatMinutes(config.sleepScheduleStart),
         onTap: () => _pickTime(
           context,
@@ -165,7 +165,7 @@ Widget _quietHours(
         ),
       ),
       SettingRow(
-        'Sleep until',
+        'To',
         _formatMinutes(config.sleepScheduleEnd),
         onTap: () => _pickTime(
           context,
@@ -291,7 +291,7 @@ void _editHeader(BuildContext context, DeviceProvider provider) {
           TextField(
             controller: keyCtrl,
             decoration: const InputDecoration(
-              labelText: 'Header name',
+              labelText: 'Custom header name',
               border: OutlineInputBorder(),
             ),
           ),
@@ -299,7 +299,7 @@ void _editHeader(BuildContext context, DeviceProvider provider) {
           TextField(
             controller: valCtrl,
             decoration: const InputDecoration(
-              labelText: 'Header value',
+              labelText: 'Custom header value',
               border: OutlineInputBorder(),
             ),
           ),

@@ -489,7 +489,7 @@ class _AccountScreenState extends State<AccountScreen> {
               ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Accept any certificate'),
+              title: const Text('Skip certificate verification'),
               subtitle: const Text(
                 'For a NAS with a certificate of its own. Less secure.',
               ),
@@ -619,7 +619,7 @@ class _AccountScreenState extends State<AccountScreen> {
           ),
         if (_isTopics)
           SwitchListTile(
-            title: const Text('Mix the results'),
+            title: const Text('Randomize results'),
             subtitle: const Text('Not only the most popular photos'),
             value: _config['randomize_results'] == true,
             onChanged: _busy ? null : (on) => _set('randomize_results', on),

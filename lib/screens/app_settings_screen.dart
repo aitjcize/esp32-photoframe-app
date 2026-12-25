@@ -130,7 +130,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                     const ServerSettingsScreen.telegram(),
                   ),
                   _page(
-                    'Address for frames',
+                    'Server URL for frames',
                     'Where they get their pictures',
                     const ServerSettingsScreen.address(),
                   ),

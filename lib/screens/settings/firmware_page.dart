@@ -53,7 +53,7 @@ class FirmwarePage extends StatelessWidget {
             // Only firmware that has the setting reports it.
             if (config.autoUpdate case final on?)
               SwitchListTile(
-                title: const Text('Update automatically'),
+                title: const Text('Update firmware automatically'),
                 subtitle: const Text(
                   'The frame looks for new firmware once a day and installs it',
                 ),

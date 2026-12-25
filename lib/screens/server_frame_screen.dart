@@ -44,7 +44,7 @@ class _ServerFrameScreenState extends State<ServerFrameScreen> {
   Future<void> _move() async {
     final host = await askText(
       context,
-      title: 'Address of the frame',
+      title: 'Host / IP',
       label: 'Name or IP address',
       initial: _frame.host,
       plain: true,
@@ -70,7 +70,7 @@ class _ServerFrameScreenState extends State<ServerFrameScreen> {
   Future<void> _password() async {
     final password = await askText(
       context,
-      title: 'Password of the frame',
+      title: 'Frame password',
       label: 'Password',
       obscure: true,
     );
@@ -140,13 +140,13 @@ class _ServerFrameScreenState extends State<ServerFrameScreen> {
             title: 'How the server reaches it',
             children: [
               ListTile(
-                title: const Text('Address'),
+                title: const Text('Host / IP'),
                 subtitle: Text(frame.host),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _busy ? null : _move,
               ),
               ListTile(
-                title: const Text('Password'),
+                title: const Text('Frame password'),
                 subtitle: Text(
                   frame.refused
                       ? 'The frame refused what the server has'

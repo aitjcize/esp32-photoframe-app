@@ -492,7 +492,7 @@ void main() {
       await openSettingsPage(tester, 'Firmware');
       expect(find.text('v2.21.0'), findsOne);
       expect(find.text('Check'), findsNothing);
-      expect(find.text('Update automatically'), findsNothing);
+      expect(find.text('Update firmware automatically'), findsNothing);
     });
 
     testWidgets('a hotspot frame joins a network: the saved one by default, '
@@ -650,7 +650,7 @@ void main() {
     expect(frame.patches.last, {'auto_rotate': false});
     await tapTile(tester, 'Deep sleep');
     expect(frame.patches.last, {'deep_sleep_enabled': false});
-    await tapTile(tester, 'Update automatically');
+    await tapTile(tester, 'Update firmware automatically');
     expect(frame.patches.last, {'auto_update': true});
   });
 
@@ -664,14 +664,14 @@ void main() {
       'low_battery_threshold': 10,
     });
     await open(tester);
-    await tapTile(tester, 'Shown at');
+    await tapTile(tester, 'Low battery threshold');
     await tester.tap(find.text('25% or less'));
     await tester.pumpAndSettle();
     expect(frame.patches.last, {'low_battery_threshold': 25});
     expect(find.text('25% or less'), findsOne);
     await tapTile(tester, 'Low battery badge');
     expect(frame.patches.last, {'low_battery_indicator': false});
-    expect(find.text('Shown at'), findsNothing);
+    expect(find.text('Low battery threshold'), findsNothing);
   });
 
   testWidgets('a frame kept awake is warned about', (tester) async {
@@ -685,7 +685,7 @@ void main() {
   testWidgets('firmware without auto update hides it', (tester) async {
     await open(tester, 'Firmware');
     expect(find.text('IP configuration'), findsNothing);
-    expect(find.text('Update automatically'), findsNothing);
+    expect(find.text('Update firmware automatically'), findsNothing);
   });
 
   group('network', () {
@@ -767,11 +767,11 @@ void main() {
       await open(tester, 'Auto rotate');
       await tapTile(tester, 'Custom header');
       await tester.enterText(
-        find.widgetWithText(TextField, 'Header name'),
+        find.widgetWithText(TextField, 'Custom header name'),
         ' Authorization ',
       );
       await tester.enterText(
-        find.widgetWithText(TextField, 'Header value'),
+        find.widgetWithText(TextField, 'Custom header value'),
         'Bearer x',
       );
       await tester.tap(find.text('Save'));
@@ -814,7 +814,7 @@ void main() {
 
     testWidgets('picking a time sends minutes from midnight', (tester) async {
       await open(tester, 'Auto rotate');
-      await tapTile(tester, 'Sleep until');
+      await tapTile(tester, 'To');
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
       expect(frame.patches.last, {'sleep_schedule_end': 7 * 60});
@@ -845,7 +845,7 @@ void main() {
         find.widgetWithText(SwitchListTile, 'Sleep schedule'),
       );
       expect(frame.patches.last, {'sleep_schedule_enabled': false});
-      expect(find.text('Sleep from'), findsNothing);
+      expect(find.text('From'), findsNothing);
     });
   });
 

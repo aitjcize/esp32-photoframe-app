@@ -82,7 +82,7 @@ class ServerSettingsScreen extends StatefulWidget {
       more = null;
 
   const ServerSettingsScreen.address({super.key})
-    : title = 'Address for frames',
+    : title = 'Server URL for frames',
       text =
           'Where your frames get their pictures. Only needed if they reach '
           'your server at another address than this phone, for example over '
@@ -90,7 +90,7 @@ class ServerSettingsScreen extends StatefulWidget {
       fields = const [
         ServerField(
           'device_image_base_url',
-          'Server address',
+          'Server URL',
           hint: 'http://192.168.1.10:9607',
           help: 'Leave it empty if they reach it like this phone does',
           url: true,
@@ -106,11 +106,13 @@ class ServerSettingsScreen extends StatefulWidget {
           'Send photos to a Telegram bot of yours to add them to the gallery, '
           'and show them on your frames. Create the bot with @BotFather.',
       fields = const [
-        ServerField('telegram_bot_token', 'Bot token', secret: true),
+        ServerField('telegram_bot_token', 'Telegram bot token', secret: true),
         ServerField(
           'telegram_allowed_chat_ids',
-          'Chats that may send photos',
-          help: 'Their numbers, with commas between them',
+          'Allowed chats',
+          help:
+              'IDs of the chats whose photos the bot takes, with commas between '
+              'them',
         ),
       ],
       check = null,
@@ -415,7 +417,7 @@ class _TelegramPhotosState extends State<_TelegramPhotos> {
       title: 'Photos sent to the bot',
       children: [
         ListTile(
-          title: const Text('Album'),
+          title: const Text('Upload to album'),
           trailing: DropdownButton<String>(
             value: _albums.any((a) => '${a.id}' == album) ? album : '',
             underline: const SizedBox.shrink(),

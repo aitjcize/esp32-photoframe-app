@@ -41,12 +41,12 @@ class PowerPage extends StatelessWidget {
               ),
               if (config.lowBatteryThreshold case final percent? when on)
                 SettingRow(
-                  'Shown at',
+                  'Low battery threshold',
                   '$percent% or less',
                   onTap: () => pickSetting(
                     context,
                     provider,
-                    'Shown at',
+                    'Low battery threshold',
                     'low_battery_threshold',
                     {for (var p = 5; p <= 50; p += 5) p: '$p% or less'},
                   ),

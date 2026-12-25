@@ -92,7 +92,7 @@ void main() {
     tester,
   ) async {
     await open(tester);
-    expect(find.text('Where it goes'), findsNothing);
+    expect(find.text('Layout'), findsNothing);
     await tap(tester, "Today's date");
     expect(on(tester, "Today's date"), isTrue);
     expect(shown(tester).date, isTrue);
@@ -256,8 +256,9 @@ void main() {
     expect(frame()['calendar_connection_id'], 8);
     expect(frame()['calendar_id'], 'fam');
     expect(find.text('Family'), findsOneWidget);
+    expect(find.text('Automatic'), findsOneWidget);
     await tap(tester, 'Events to show');
-    await tester.tap(find.text('Up to 3'));
+    await tester.tap(find.text('3'));
     await tester.pumpAndSettle();
     expect(frame()['max_calendar_events'], 3);
   });

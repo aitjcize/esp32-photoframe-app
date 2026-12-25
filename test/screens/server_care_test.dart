@@ -598,11 +598,11 @@ void main() {
       await tap(tester, find.text('Study'));
       expect(find.textContaining('40%'), findsOneWidget);
       expect(find.text('2.27.0'), findsOneWidget);
-      await tap(tester, find.text('Password'));
+      await tap(tester, find.text('Frame password'));
       await type(tester, 'Password', 'bad');
       await tap(tester, button('Save'));
       expect(find.textContaining('rejected this password'), findsOneWidget);
-      await tap(tester, find.text('Password'));
+      await tap(tester, find.text('Frame password'));
       await type(tester, 'Password', ' good');
       await tap(tester, button('Save'));
       expect(bodyOf('PUT /api/devices/1/http-password'), {
@@ -612,11 +612,11 @@ void main() {
       await tap(tester, find.text('Forget the password'));
       expect(bodyOf('PUT /api/devices/1/http-password'), {'http_password': ''});
       expect(find.text('Forget the password'), findsNothing);
-      await tap(tester, find.text('Password'));
+      await tap(tester, find.text('Frame password'));
       await type(tester, 'Password', ' good');
       await tap(tester, button('Save'));
       // The password would go to whatever is there
-      await tap(tester, find.text('Address'));
+      await tap(tester, find.text('Host / IP'));
       await type(tester, 'Name or IP address', '10.0.0.10');
       await tap(tester, button('Save'));
       expect(find.text('Use another address?'), findsOneWidget);

@@ -106,7 +106,7 @@ void editFramePassword(BuildContext context, DeviceProvider provider) {
   showDialog(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text("Frame's password"),
+      title: const Text('Frame password'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,

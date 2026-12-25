@@ -23,7 +23,7 @@ void main() {
   }
 
   FilledButton erase(WidgetTester tester) =>
-      tester.widget(find.widgetWithText(FilledButton, 'Erase'));
+      tester.widget(find.widgetWithText(FilledButton, 'Format'));
 
   testWidgets('says how full it is, and erases it once that is certain', (
     tester,
@@ -34,12 +34,12 @@ void main() {
     expect(find.text('SD card'), findsOne);
     expect(find.text('1 MB of 4 MB used'), findsOne);
 
-    await tester.tap(find.text('Erase all pictures'));
+    await tester.tap(find.text('Format storage'));
     await tester.pumpAndSettle();
     expect(erase(tester).onPressed, isNull);
     await tester.tap(find.byType(Checkbox));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Erase'));
+    await tester.tap(find.text('Format'));
     await tester.pumpAndSettle();
     expect(frame.requestsTo('POST', '/api/format-storage'), hasLength(1));
     expect(find.byType(AlertDialog), findsNothing);
@@ -53,11 +53,11 @@ void main() {
     await open(tester);
     await openSettingsPage(tester, 'Storage');
     frame.refusals['POST /api/format-storage'] = 'Failed to format storage';
-    await tester.tap(find.text('Erase all pictures'));
+    await tester.tap(find.text('Format storage'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(Checkbox));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Erase'));
+    await tester.tap(find.text('Format'));
     await tester.pumpAndSettle();
     expect(find.text('Not erased: Failed to format storage'), findsOne);
     expect(erase(tester).onPressed, isNotNull);
@@ -74,7 +74,7 @@ void main() {
     await openSettingsPage(tester, 'Storage');
     expect(find.text('No SD card'), findsOne);
     expect(find.textContaining('put a card in'), findsOne);
-    expect(find.text('Erase all pictures'), findsNothing);
+    expect(find.text('Format storage'), findsNothing);
   });
 
   testWidgets('a frame that has none says so', (tester) async {
@@ -87,6 +87,6 @@ void main() {
     await open(tester);
     await openSettingsPage(tester, 'Storage');
     expect(find.text('No storage'), findsOne);
-    expect(find.text('Erase all pictures'), findsNothing);
+    expect(find.text('Format storage'), findsNothing);
   });
 }

@@ -39,7 +39,7 @@ class ProcessingControls extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Preset', style: theme.textTheme.titleSmall),
+        Text('Processing preset', style: theme.textTheme.titleSmall),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -84,7 +84,7 @@ class ProcessingControls extends StatelessWidget {
           ),
         _choice(context, 'Tone mapping', p.toneMode, const {
           ToneMode.contrast: 'Contrast',
-          ToneMode.scurve: 'S-Curve',
+          ToneMode.scurve: 'S-curve',
         }, (v) => p.copyWith(toneMode: v)),
         const SizedBox(height: 8),
         if (p.toneMode == ToneMode.contrast)
@@ -115,7 +115,7 @@ class ProcessingControls extends StatelessWidget {
           ),
           _slider(
             context,
-            'Highlight compression',
+            'Highlight compress',
             p.highlightCompress,
             0, // None, as some frames have
             5,
@@ -137,7 +137,7 @@ class ProcessingControls extends StatelessWidget {
           contentPadding: EdgeInsets.zero,
           onChanged: (v) => onChanged(p.copyWith(compressDynamicRange: v)),
         ),
-        _choice(context, 'Dithering', p.ditherAlgorithm, const {
+        _choice(context, 'Dithering algorithm', p.ditherAlgorithm, const {
           DitherAlgorithm.floydSteinberg: 'Floyd-Steinberg',
           DitherAlgorithm.stucki: 'Stucki',
           DitherAlgorithm.burkes: 'Burkes',
