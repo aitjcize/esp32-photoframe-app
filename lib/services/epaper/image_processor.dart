@@ -6,12 +6,12 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+import '../background.dart';
 import 'palettes.dart';
 import 'presets.dart';
 
@@ -820,7 +820,7 @@ Future<Uint8List> processPreviewInBackground(
   ProcessingParams params = const ProcessingParams(),
   String backgroundColor = 'white',
   PalettePair palette = defaultPalette,
-}) => Isolate.run(
+}) => inBackground(
   () => processPreview(
     prepared,
     params: params,
@@ -840,7 +840,7 @@ Future<Uint8List> processForDeviceInBackground(
   String backgroundColor = 'white',
   PalettePair palette = defaultPalette,
 }) {
-  return Isolate.run(
+  return inBackground(
     () => _processInIsolate(
       _ProcessParams(
         rgbaData: prepared.rgbaData,
@@ -871,7 +871,7 @@ Future<Uint8List> generateThumbnailJpegInBackground(
   int maxDimension = 400,
   int quality = 85,
 }) {
-  return Isolate.run(
+  return inBackground(
     () => _encodeThumbnailJpeg(
       rgbaData: prepared.rgbaData,
       width: prepared.width,

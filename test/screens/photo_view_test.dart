@@ -62,15 +62,16 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pump();
     final places = <double>[];
-    for (var i = 0; i < 120; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 15)),
-      );
-      await tester.pump(const Duration(milliseconds: 15));
-      // While it flies here, only that is on the screen
-      expect(find.byType(Image), findsOneWidget);
-      if (places.lastOrNull != top(tester)) places.add(top(tester));
-    }
+    await letWork(
+      tester,
+      steps: 120,
+      step: const Duration(milliseconds: 15),
+      each: () {
+        // While it flies here, only that is on the screen
+        expect(find.byType(Image), findsOneWidget);
+        if (places.lastOrNull != top(tester)) places.add(top(tester));
+      },
+    );
     return places;
   }
 

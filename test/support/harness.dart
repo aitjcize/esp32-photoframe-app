@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:esp32_photoframe_app/services/background.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
@@ -27,6 +28,8 @@ const frameDevice = Device(name: 'Study', host: 'frame');
 /// Empty preferences and secure storage, as on a fresh install.
 void resetStorage([Map<String, Object> prefs = const {}]) {
   useMemoryForFramePictures();
+  // What a test before this one didn't wait for never ends
+  backgroundWork.clear();
   SharedPreferences.setMockInitialValues(prefs);
   FlutterSecureStorage.setMockInitialValues({});
 }
@@ -237,4 +240,24 @@ Future<void> scrollToAndTap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
   await tester.tap(finder);
   await tester.pumpAndSettle();
+}
+
+/// Pumps, letting the engine decode images and the isolates run, until [done]
+/// or nothing has run in the background for [steps] times.
+Future<void> letWork(
+  WidgetTester tester, {
+  int steps = 40,
+  Duration step = const Duration(milliseconds: 50),
+  bool Function()? done,
+  VoidCallback? each,
+}) async {
+  final waited = Stopwatch()..start();
+  for (var quiet = 0; quiet < steps && !(done?.call() ?? false); quiet++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 15)),
+    );
+    await tester.pump(step);
+    each?.call();
+    if (backgroundWork.isNotEmpty && waited.elapsed.inMinutes < 2) quiet = -1;
+  }
 }

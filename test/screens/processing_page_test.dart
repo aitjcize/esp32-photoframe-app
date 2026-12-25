@@ -41,14 +41,7 @@ void main() {
   });
 
   /// Lets the engine decode the photo and an isolate make the preview.
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-  }
+  Future<void> settle(WidgetTester tester) => letWork(tester, steps: 20);
 
   Finder preview() => find.byWidgetPredicate(
     (w) => w is Image && w.semanticLabel == 'What the frame would show',

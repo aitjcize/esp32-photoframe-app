@@ -41,12 +41,7 @@ void main() {
   /// Pumps, letting the engine's image decoding and background isolates
   /// run, until [done] holds.
   Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
-    for (var i = 0; i < 300 && !done(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
+    await letWork(tester, steps: 200, done: done);
     expect(done(), isTrue, reason: 'timed out waiting');
   }
 
@@ -148,12 +143,7 @@ void main() {
     expect(letterboxed(), isTrue);
     await tester.tap(find.text('Cover'));
     await tester.tap(find.widgetWithText(FilterChip, 'Vivid'));
-    for (var i = 0; i < 40; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-    }
+    await letWork(tester);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(letterboxed(), isFalse);
   });
@@ -383,12 +373,7 @@ void main() {
       );
       await open(tester, bytes: img.encodePng(wide));
       Future<double> filled() async {
-        for (var i = 0; i < 40; i++) {
-          await tester.pump(const Duration(milliseconds: 50));
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)),
-          );
-        }
+        await letWork(tester);
         final shown = tester.widget<Image>(dithered()).image as MemoryImage;
         final picture = img.decodePng(shown.bytes)!;
         final all = [for (final p in picture) (p.r, p.g, p.b)];

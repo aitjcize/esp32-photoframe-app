@@ -521,16 +521,11 @@ void main() {
 
     /// Lets the image decoding and the isolates run, until [text] is shown.
     Future<void> until(WidgetTester tester, String text) async {
-      for (
-        var i = 0;
-        i < 300 && find.textContaining(text).evaluate().isEmpty;
-        i++
-      ) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await letWork(
+        tester,
+        steps: 200,
+        done: () => find.textContaining(text).evaluate().isNotEmpty,
+      );
       expect(find.textContaining(text), findsOne);
     }
 
@@ -592,16 +587,11 @@ void main() {
       expect(find.text('Stopping after this one…'), findsOne);
       gate.complete();
       frame.gate = null;
-      for (
-        var i = 0;
-        i < 300 && find.byType(AlertDialog).evaluate().isNotEmpty;
-        i++
-      ) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await letWork(
+        tester,
+        steps: 200,
+        done: () => find.byType(AlertDialog).evaluate().isEmpty,
+      );
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
       expect(frame.uploads.length, lessThan(2));

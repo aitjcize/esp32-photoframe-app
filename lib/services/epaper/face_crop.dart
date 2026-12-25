@@ -1,4 +1,3 @@
-import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +5,7 @@ import 'package:flutter/painting.dart' show Alignment;
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 
+import '../background.dart';
 import 'face_detector.dart';
 import 'image_processor.dart' show CropAt, ScaleMode, centered;
 
@@ -187,7 +187,7 @@ Future<List<Face>> facesIn(img.Image photo) =>
 
 Future<List<Face>> _look(img.Image photo) async {
   final weights = await rootBundle.load('assets/yunet.bin');
-  return Isolate.run(() => detectFaces(photo, weights));
+  return inBackground(() => detectFaces(photo, weights));
 }
 
 /// Names the detector on the page of licenses, which knows only packages.
