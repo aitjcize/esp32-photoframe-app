@@ -189,6 +189,22 @@ void main() {
       expect(find.text('Living room'), findsOneWidget);
     });
 
+    testWidgets('select all keeps what is selected in another album', (
+      tester,
+    ) async {
+      frame.albums['Trips']!.add('d.epdgz');
+      await open(tester);
+      await tester.longPress(tiles().first);
+      await tester.pumpAndSettle();
+      await tapAndSettle(tester, tiles().at(1));
+      await tapAndSettle(tester, find.text('Trips'));
+      // As many as this album has, but none of it
+      await tapAndSettle(tester, find.byTooltip('Select all'));
+      expect(find.text('4 selected'), findsOneWidget);
+      await tapAndSettle(tester, find.byTooltip('Select all'));
+      expect(find.text('2 selected'), findsOneWidget);
+    });
+
     testWidgets('deleting the selection removes those images', (tester) async {
       await open(tester);
       await tester.longPress(tiles().first);

@@ -690,8 +690,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
       IconButton(
         icon: const Icon(Icons.select_all),
         onPressed: () => setState(() {
-          if (_selectedImages.length == _images.length) {
-            _selectedImages.clear();
+          // The selection may hold some of another album
+          if (_images.every((i) => _selectedImages.contains(i.filepath))) {
+            _selectedImages.removeAll(_images.map((i) => i.filepath));
           } else {
             _selectedImages.addAll(_images.map((i) => i.filepath));
           }
