@@ -960,15 +960,6 @@ class DevicesScreenState extends State<DevicesScreen>
         title: const Text('Frames'),
         titleTextStyle: theme.textTheme.headlineMedium,
         actions: [
-          if (context.watch<ServerProvider?>() case final server?)
-            IconButton(
-              icon: Badge(
-                isLabelVisible: server.needsSignIn,
-                child: const Icon(Icons.dns_outlined),
-              ),
-              tooltip: 'PhotoFrame server',
-              onPressed: _openServer,
-            ),
           IconButton(
             icon: const Icon(Icons.add),
             tooltip: 'Set up a frame',

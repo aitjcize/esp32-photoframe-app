@@ -10,6 +10,7 @@ import '../providers/server_provider.dart';
 import '../services/picture_services.dart';
 import '../services/saved_devices.dart';
 import '../services/server_client.dart';
+import '../widgets/keys_dialog.dart';
 import '../widgets/picture_form.dart';
 
 /// Makes pictures with AI, for any frame or the server's gallery. The server's
@@ -203,17 +204,7 @@ class _CreateScreenState extends State<CreateScreen> {
   }
 
   Future<void> _editKeys() async {
-    final given = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (_) => _KeysDialog(_keys ?? const {}),
-    );
-    if (given == null || !mounted) return;
-    try {
-      await PictureKeys.save(given);
-    } catch (e) {
-      _say('The keys were not saved: $e');
-    }
-    if (mounted) await _look();
+    if (await editPictureKeys(context) && mounted) await _look();
   }
 
   Widget _actions(Uint8List picture) => Column(
@@ -304,71 +295,5 @@ class _CreateScreenState extends State<CreateScreen> {
         ],
       ),
     ),
-  );
-}
-
-/// Edits the API keys on this phone. Pops with them.
-class _KeysDialog extends StatefulWidget {
-  const _KeysDialog(this.keys);
-
-  final Map<String, String> keys;
-
-  @override
-  State<_KeysDialog> createState() => _KeysDialogState();
-}
-
-class _KeysDialogState extends State<_KeysDialog> {
-  static const _labels = {
-    'openai': 'OpenAI API key',
-    'google': 'Google Gemini API key',
-  };
-  late final _fields = {
-    for (final maker in _labels.keys)
-      maker: TextEditingController(text: widget.keys[maker]),
-  };
-
-  @override
-  void dispose() {
-    for (final field in _fields.values) {
-      field.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('API keys'),
-    scrollable: true,
-    content: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 16,
-      children: [
-        const Text('One is enough. They are kept on this phone only.'),
-        for (final MapEntry(key: maker, value: label) in _labels.entries)
-          TextField(
-            controller: _fields[maker],
-            obscureText: true,
-            autocorrect: false,
-            enableSuggestions: false,
-            decoration: InputDecoration(
-              labelText: label,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, {
-          for (final MapEntry(key: maker, value: field) in _fields.entries)
-            maker: field.text.trim(),
-        }),
-        child: const Text('Save'),
-      ),
-    ],
   );
 }

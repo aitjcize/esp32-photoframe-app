@@ -21,6 +21,9 @@ const _providers = {
   'pexels': 'Pexels',
 };
 
+/// Not of photos, but an account like theirs
+const _calendar = 'google_calendar';
+
 /// Where the PhotoFrame server gets photos from. A source goes by a key: its
 /// name, 'conn:' and the account's number, or 'any:' and the name for every
 /// account of it.
@@ -99,7 +102,9 @@ class ServerSources {
 
   /// What a kind of source is called.
   static String kindOf(String source) =>
-      _providers[source] ?? _builtIn[source] ?? source;
+      _providers[source] ??
+      _builtIn[source] ??
+      (source == _calendar ? 'Google Calendar' : source);
 
   /// Whether it has photos to browse, rather than making or fetching one when
   /// a frame asks.
@@ -316,6 +321,15 @@ class FrameSources {
     await client.setScheduleAlbums(frame, id, source, [
       ..._with(sources, key, last, albums),
     ]);
+  }
+
+  /// Has the schedule [id] show the frame's usual photos again.
+  Future<void> useUsual(ServerClient client, String id) async {
+    if (news) await client.readFrame(frame);
+    await client.bindSchedule(
+      frame,
+      ServerBinding(schedule: id, source: '', order: of(id)!.order),
+    );
   }
 
   /// Null if the server doesn't have the frame. [own] are the schedules on the

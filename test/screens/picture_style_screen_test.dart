@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:esp32_photoframe_app/models/server.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/picture_style_screen.dart';
+import 'package:esp32_photoframe_app/screens/place_search_screen.dart';
 import 'package:esp32_photoframe_app/widgets/style_preview.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -152,6 +155,41 @@ void main() {
     expect(frame()['weather_lat'], 25.05);
     expect(frame()['weather_lon'], 121.53);
     expect(find.text('Taipei'), findsOneWidget);
+  });
+
+  testWidgets('forgets the name of a place the server refused', (tester) async {
+    frame().addAll({
+      'show_weather': true,
+      'weather_lat': 48.1,
+      'weather_lon': 11.6,
+    });
+    await open(tester);
+    server.failing.add('PUT /api/devices/4');
+    await tap(tester, 'Weather for');
+    await tester.enterText(find.byType(TextField), 'taip');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Taipei City, Taiwan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Not saved: it broke'), findsOneWidget);
+    expect(find.text('Taipei'), findsNothing);
+  });
+
+  testWidgets('stops looking for a place when the name is cleared', (
+    tester,
+  ) async {
+    final answer = Completer<List<WeatherPlace>?>();
+    await tester.pumpWidget(
+      MaterialApp(home: PlaceSearchScreen(search: (_) => answer.future)),
+    );
+    await tester.enterText(find.byType(TextField), 'taip');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    answer.complete(const []);
+    await tester.pumpAndSettle();
   });
 
   testWidgets('leaves the weather off when no place is chosen', (tester) async {

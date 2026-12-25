@@ -48,6 +48,33 @@ class FakeServer {
 
   List<Map<String, Object?>> connections = [];
 
+  /// Why it can't reach an account it is told to try, if so, and the code
+  /// that helps. Null for none
+  String? testError;
+  String? testCode;
+
+  /// How a login at a Nextcloud goes, one answer after another
+  List<Map<String, Object?>> nextcloudLogins = [
+    {'state': 'done'},
+  ];
+
+  /// How choosing and then copying photos of a Google account goes
+  List<bool> picks = [true];
+  List<Map<String, Object?>> copies = [
+    {'status': 'done', 'total': 2, 'processed': 2},
+  ];
+
+  /// Its own settings, the secrets among them by name
+  Map<String, String> settings = {};
+  Set<String> secrets = {};
+  String? homeAssistantError;
+
+  /// Whether it is an app of Home Assistant
+  bool inHomeAssistant = false;
+
+  List<Map<String, Object?>> urls = [];
+  List<Map<String, Object?>> sessions = [];
+
   /// The address it was given for frames, if any
   String? frameBase;
 
@@ -82,6 +109,9 @@ class FakeServer {
   String? inUse;
   List<String> topics = [];
 
+  /// Holds back changes to what it copies while set
+  Future<void>? syncGate;
+
   /// Whether it is copying photos, and what went wrong last
   bool syncing = false;
   String syncError = '';
@@ -97,6 +127,9 @@ class FakeServer {
   /// Calls that fail, by their call
   final failing = <String>{};
 
+  /// What answers to calls wait for
+  final gates = <String, Future<void>>{};
+
   /// The same, the first time only
   final failingOnce = <String>{};
 
@@ -110,12 +143,14 @@ class FakeServer {
   Future<void>? loginGate;
   final calls = <String>[];
   final bodies = <Object?>[];
+  final queries = <Map<String, String>>[];
 
   late final http.Client client = MockClient((request) async {
     final url = request.url;
     if (!up || url.host != host) throw http.ClientException('no route');
     final call = '${request.method} ${url.path}';
     calls.add(call);
+    queries.add(url.queryParameters);
     final multipart = (request.headers['content-type'] ?? '').startsWith(
       'multipart/',
     );
@@ -130,6 +165,11 @@ class FakeServer {
         http.Response(jsonEncode(body), status);
     if (call == 'GET /api/auth/status') {
       return json({'initialized': initialized});
+    }
+    if (call == 'POST /api/auth/register') {
+      if (initialized) return json({'error': 'already set up'}, 403);
+      initialized = true;
+      return json({'token': issue()});
     }
     if (call == 'POST /api/auth/login') {
       await loginGate;
@@ -150,6 +190,7 @@ class FakeServer {
     if (request.method == 'PUT' && url.path.endsWith('/albums')) {
       await albumsGate;
     }
+    await gates[call];
     if (failing.contains(call) || failingOnce.remove(call)) {
       return json({'error': 'it broke'}, 500);
     }
@@ -162,7 +203,15 @@ class FakeServer {
         final bytes => http.Response.bytes(bytes, 200),
       };
     }
-    if (call == 'GET /api/connections') return json(connections);
+    if (call == 'GET /api/connections') {
+      return json([
+        for (final c in connections) {'connected': true, ...c},
+      ]);
+    }
+    if (!multipart) {
+      if (_account(request, url) case final answer?) return answer;
+      if (_own(call, request) case final answer?) return answer;
+    }
     if (url.path.endsWith('/remote-albums')) {
       return switch (remoteAlbums[int.parse(url.pathSegments[2])]) {
         null => json({'error': remoteError.$2}, remoteError.$1),
@@ -172,6 +221,7 @@ class FakeServer {
     if (url.path.endsWith('/remote-folders')) return json(remoteFolders);
     if (call.startsWith('POST') &&
         (url.path.endsWith('/sync-albums') || url.path.endsWith('/topics'))) {
+      await syncGate;
       if (inUse != null) return json({'error': inUse, 'code': 'in_use'}, 409);
       if (url.path.endsWith('/topics')) {
         topics = ((jsonDecode(request.body) as Map)['topics'] as List).cast();
@@ -205,6 +255,9 @@ class FakeServer {
         'device_image_base_url': ?frameBase,
         for (final m in ['openai', 'google'])
           'has_${m}_api_key': makers.contains(m),
+        ...settings,
+        for (final s in secrets) 'has_$s': true,
+        'home_assistant_app': inHomeAssistant,
       });
     }
     if (call.startsWith('GET') && url.path.endsWith('/config')) {
@@ -316,6 +369,161 @@ class FakeServer {
     if (request.method == 'DELETE') return json({'status': 'ok'});
     return json({'message': 'Not Found'}, 404);
   });
+
+  static http.Response _json(Object? body, [int status = 200]) =>
+      http.Response(jsonEncode(body), status);
+
+  /// What there is of its accounts, beyond what they copy
+  http.Response? _account(http.Request request, Uri url) {
+    final path = url.pathSegments;
+    if (path[1] != 'connections') return null;
+    final body = request.body.isEmpty ? null : jsonDecode(request.body);
+    if (path.length == 2) {
+      final added = {
+        'id': 90 + connections.length,
+        'connected': false,
+        'name': '',
+        ...body as Map<String, dynamic>,
+      };
+      connections = [...connections, added];
+      return _json(added, 201);
+    }
+    final account = connections
+        .where((c) => '${c['id']}' == path[2])
+        .firstOrNull;
+    if (account == null) return null;
+    final rest = path.skip(3).join('/');
+    if (rest.isEmpty && request.method == 'PUT') {
+      account.addAll({
+        ...body as Map<String, dynamic>,
+        'config': {...?account['config'] as Map?, ...?body['config'] as Map?},
+      });
+      return _json(account);
+    }
+    if (rest.isEmpty) {
+      if (inUse != null) return _json({'error': inUse}, 409);
+      connections = [
+        for (final c in connections)
+          if (c != account) c,
+      ];
+      return _json({'status': 'ok'});
+    }
+    if (rest == 'test') {
+      final helped = testCode != null && (body as Map)['otp_code'] == testCode;
+      if (testError != null && !helped) return _json({'error': testError}, 400);
+      account['connected'] = true;
+      return _json(account);
+    }
+    if (rest == 'logout' || rest == 'clear') return _json({'status': 'ok'});
+    if (rest == 'nextcloud/login') {
+      if (request.method == 'POST') {
+        return _json({'login_url': 'https://cloud.local/login'});
+      }
+      return _json(
+        nextcloudLogins.length > 1
+            ? nextcloudLogins.removeAt(0)
+            : nextcloudLogins.single,
+      );
+    }
+    if (rest == 'google/picker/session') {
+      return _json({'id': 's 1', 'pickerUri': 'https://photos.local/pick'});
+    }
+    if (rest.startsWith('google/picker/poll/')) {
+      return _json({
+        'complete': picks.length > 1 ? picks.removeAt(0) : picks.single,
+      });
+    }
+    if (rest.startsWith('google/picker/process/')) {
+      return _json({'status': 'processing'}, 202);
+    }
+    if (rest.startsWith('google/picker/progress/')) {
+      return _json(copies.length > 1 ? copies.removeAt(0) : copies.single);
+    }
+    return null;
+  }
+
+  /// Its own settings, account and addresses
+  http.Response? _own(String call, http.Request request) {
+    final body = request.body.isEmpty || !request.body.startsWith('{')
+        ? null
+        : jsonDecode(request.body) as Map;
+    final id = request.url.pathSegments.last;
+    switch (call) {
+      case 'GET /api/status':
+        return _json({'status': 'ok', 'version': '9.8.7'});
+      case 'POST /api/settings':
+        secrets.removeAll(body!['clear'] as List? ?? const []);
+        for (final MapEntry(:key, :value)
+            in (body['settings'] as Map<String, dynamic>).entries) {
+          final secret = key.endsWith('_key') || key.endsWith('_token');
+          secret ? secrets.add(key) : settings[key] = value as String;
+        }
+        return _json({'status': 'ok'});
+      case 'POST /api/home-assistant/check':
+        return homeAssistantError == null
+            ? _json({'status': 'ok'})
+            : _json({'error': homeAssistantError}, 502);
+      case 'POST /api/auth/account':
+        return body!['old_password'] == 'pw'
+            ? _json({'status': 'ok'})
+            : _json({'error': 'wrong password'}, 400);
+      case 'GET /api/auth/sessions':
+        return _json(sessions);
+      case 'GET /api/gallery/urls':
+        return _json(urls);
+      case 'POST /api/gallery/urls':
+        urls = [
+          ...urls,
+          {'id': 70 + urls.length, ...body!},
+        ];
+        return _json(urls.last, 201);
+    }
+    if (call.startsWith('DELETE /api/auth/sessions/')) {
+      sessions = [
+        for (final s in sessions)
+          if ('${s['id']}' != id) s,
+      ];
+      return _json({'status': 'ok'});
+    }
+    if (call.contains(' /api/gallery/urls/')) {
+      urls = [
+        for (final u in urls)
+          if ('${u['id']}' != id)
+            u
+          else if (request.method == 'PUT')
+            {...u, ...body!},
+      ];
+      return _json({'status': 'ok'});
+    }
+    if (call.contains(' /api/gallery/albums/')) {
+      albums = [
+        for (final a in albums)
+          if ('${a['id']}' != id)
+            a
+          else if (request.method == 'PUT')
+            {...a, ...body!},
+      ];
+      return _json({'status': 'ok'});
+    }
+    if (call.endsWith('/http-password')) {
+      final frame = frames.firstWhere(
+        (f) => '${f['id']}' == request.url.pathSegments[2],
+      );
+      if (body!['http_password'] == 'bad') {
+        return _json({'error': 'The frame rejected this password'}, 409);
+      }
+      final has = frame['http_password_set'] = body['http_password'] != '';
+      return _json({'http_password_set': has, 'verified': true});
+    }
+    if (call.startsWith('DELETE /api/devices/')) {
+      frames = [
+        for (final f in frames)
+          if ('${f['id']}' != id) f,
+      ];
+      return _json({'status': 'ok'});
+    }
+    return null;
+  }
 
   String issue() {
     final token = fakeToken(now);

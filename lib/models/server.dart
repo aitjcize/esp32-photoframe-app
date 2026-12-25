@@ -27,6 +27,11 @@ class ServerFrame {
     this.width = 0,
     this.height = 0,
     this.orientation = '',
+    this.board = '',
+    this.firmware = '',
+    this.battery,
+    this.hasPassword = false,
+    this.refused = false,
   });
 
   /// The server's own number for it
@@ -66,6 +71,17 @@ class ServerFrame {
   final int height;
   final String orientation;
 
+  final String board;
+  final String firmware;
+
+  /// In percent, as it last said. Null if it never did or has none
+  final int? battery;
+
+  /// Whether the server knows a password for it, and whether the frame refused
+  /// what it has
+  final bool hasPassword;
+  final bool refused;
+
   /// Whether it hangs upright
   bool get portrait =>
       orientation.isEmpty ? height > width : orientation == 'portrait';
@@ -100,6 +116,14 @@ class ServerFrame {
     width: (json['width'] as num?)?.toInt() ?? 0,
     height: (json['height'] as num?)?.toInt() ?? 0,
     orientation: json['orientation'] as String? ?? '',
+    board: json['board_name'] as String? ?? '',
+    firmware: json['firmware_version'] as String? ?? '',
+    battery: switch (json['battery_level']) {
+      final num level when level >= 0 => level.toInt(),
+      _ => null,
+    },
+    hasPassword: json['http_password_set'] == true,
+    refused: json['auth_failed_at'] != null,
   );
 }
 
@@ -148,17 +172,31 @@ class ServerConnection {
     required this.id,
     required this.source,
     required this.name,
+    this.enabled = true,
+    this.connected = false,
+    this.config = const {},
   });
 
   final int id;
   final String source;
   final String name;
 
+  final bool enabled;
+
+  /// Whether the server can get at it, as far as it knows
+  final bool connected;
+
+  /// Its settings by the server's own names; secrets only as `has_…`
+  final Map<String, dynamic> config;
+
   factory ServerConnection.fromJson(Map<String, dynamic> json) =>
       ServerConnection(
         id: (json['id'] as num).toInt(),
         source: json['source'] as String? ?? '',
         name: json['name'] as String? ?? '',
+        enabled: json['enabled'] != false,
+        connected: json['connected'] == true,
+        config: json['config'] as Map<String, dynamic>? ?? const {},
       );
 }
 
@@ -416,3 +454,16 @@ typedef RemoteAlbum = ({String id, String name, int? count, String note});
 /// What a photo source has besides albums, by the ID the server gives it
 const everyPhoto = '__all__', favorites = '__favorites__';
 const memories = '__memories__';
+
+/// A web address the server gets a picture from, and the frames that show it.
+/// None is every frame.
+typedef PictureLink = ({int id, String url, Set<int> frames});
+
+/// Someone signed in to the server.
+typedef ServerSession = ({
+  int id,
+  String agent,
+  String ip,
+  DateTime? since,
+  bool ours,
+});

@@ -24,6 +24,12 @@ class ServerSignedOutException extends ServerException {
     : super('Sign in to your PhotoFrame server again.', status: 401);
 }
 
+/// The server is new: its first account is still to be made.
+class NoAccountException extends ServerException {
+  const NoAccountException()
+    : super('This server is new. Choose a username and password for it.');
+}
+
 /// The claims of a login token, or null if it isn't one.
 Map<String, dynamic>? tokenClaims(String token) {
   final parts = token.split('.');
@@ -86,6 +92,17 @@ class ServerClient {
     final json = await _send(
       'POST',
       'auth/login',
+      body: {'username': username, 'password': password},
+    );
+    token = _tokenIn(json);
+    await onToken?.call(token);
+  }
+
+  /// Creates the server's first account and signs in with it.
+  Future<void> register(String username, String password) async {
+    final json = await _send(
+      'POST',
+      'auth/register',
       body: {'username': username, 'password': password},
     );
     token = _tokenIn(json);
@@ -376,6 +393,247 @@ class ServerClient {
       rethrow;
     }
   }
+
+  /// Adds an account at a photo [source], or changes [account]: its [name]
+  /// and those of its settings in [config]. The server keeps a secret that is
+  /// empty.
+  Future<ServerConnection> saveConnection({
+    ServerConnection? account,
+    String source = '',
+    String? name,
+    Map<String, Object?>? config,
+  }) async {
+    final json = await _authed(
+      account == null ? 'POST' : 'PUT',
+      account == null ? 'connections' : 'connections/${account.id}',
+      body: {
+        if (account == null) 'source': source,
+        'name': ?name,
+        'config': ?config,
+      },
+    );
+    return ServerConnection.fromJson(json as Map<String, dynamic>);
+  }
+
+  /// Has the server try to reach [account], and returns it as it is then.
+  /// [code] is of an authenticator app.
+  Future<ServerConnection> testConnection(
+    ServerConnection account, {
+    String code = '',
+  }) async => ServerConnection.fromJson(
+    await _authed(
+          'POST',
+          'connections/${account.id}/test',
+          body: {'otp_code': code},
+          timeout: _slow,
+        )
+        as Map<String, dynamic>,
+  );
+
+  /// Ends the server's login at [account].
+  Future<void> endConnection(ServerConnection account) =>
+      _authed('POST', 'connections/${account.id}/logout', timeout: _slow);
+
+  /// With the photos copied from it.
+  Future<void> deleteConnection(ServerConnection account) =>
+      _authed('DELETE', 'connections/${account.id}', timeout: _slow);
+
+  /// Deletes the server's copies of the photos of [account].
+  Future<void> clearConnection(ServerConnection account) =>
+      _authed('POST', 'connections/${account.id}/clear', timeout: _slow);
+
+  /// Starts a login at a Nextcloud, which goes on at the address returned.
+  Future<String> nextcloudLogin(ServerConnection account) async {
+    final json = await _authed(
+      'POST',
+      'connections/${account.id}/nextcloud/login',
+      timeout: _slow,
+    );
+    return (json as Map)['login_url'] as String? ?? '';
+  }
+
+  /// Whether that login is still `pending`, `done` or `failed`, and why.
+  Future<({String state, String error})> nextcloudLoginState(
+    ServerConnection account,
+  ) async {
+    final json = await _authed(
+      'GET',
+      'connections/${account.id}/nextcloud/login',
+    );
+    return (
+      state: (json as Map)['state'] as String? ?? '',
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  /// Starts choosing photos of a Google [account], at the address returned.
+  Future<({String id, String url})> pickPhotos(int account) async {
+    final json = await _authed(
+      'GET',
+      'connections/$account/google/picker/session',
+      timeout: _slow,
+    );
+    return (
+      id: (json as Map)['id'] as String? ?? '',
+      url: json['pickerUri'] as String? ?? '',
+    );
+  }
+
+  /// Whether the photos of that [session] have been chosen.
+  Future<bool> picked(int account, String session) async {
+    final json = await _authed(
+      'GET',
+      'connections/$account/google/picker/poll/${Uri.encodeComponent(session)}',
+      timeout: _slow,
+    );
+    return (json as Map)['complete'] == true;
+  }
+
+  /// Has the server copy them.
+  Future<void> copyPicked(int account, String session) => _authed(
+    'POST',
+    'connections/$account/google/picker/process/'
+        '${Uri.encodeComponent(session)}',
+  );
+
+  /// How far it is with that. Null: it hasn't begun.
+  Future<({int done, int total, bool ended, String error})?> copyProgress(
+    int account,
+    String session,
+  ) async {
+    try {
+      final json =
+          await _authed(
+                'GET',
+                'connections/$account/google/picker/progress/'
+                    '${Uri.encodeComponent(session)}',
+              )
+              as Map;
+      return (
+        done: (json['processed'] as num?)?.toInt() ?? 0,
+        total: (json['total'] as num?)?.toInt() ?? 0,
+        // Before, it is `processing`, `listing` or `downloading`
+        ended: const {'done', 'error'}.contains(json['status']),
+        error: json['status'] == 'error'
+            ? json['error'] as String? ?? 'it failed'
+            : '',
+      );
+    } on ServerException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// The web addresses it gets pictures from.
+  Future<List<PictureLink>> links() async {
+    final json = await _authed('GET', 'gallery/urls');
+    return [
+      for (final l in json as List? ?? const [])
+        (
+          id: ((l as Map)['id'] as num).toInt(),
+          url: l['url'] as String? ?? '',
+          frames: {
+            for (final f in l['device_ids'] as List? ?? const [])
+              (f as num).toInt(),
+          },
+        ),
+    ];
+  }
+
+  /// Adds a link, or changes the one with that [id].
+  Future<void> saveLink(String url, Set<int> frames, {int? id}) => _authed(
+    id == null ? 'POST' : 'PUT',
+    id == null ? 'gallery/urls' : 'gallery/urls/$id',
+    body: {
+      'url': url,
+      'device_ids': [...frames],
+    },
+  );
+
+  Future<void> deleteLink(int id) => _authed('DELETE', 'gallery/urls/$id');
+
+  /// The server's own settings, all of them text or whether a secret is set.
+  Future<Map<String, dynamic>> settings() async =>
+      await _authed('GET', 'settings') as Map<String, dynamic>;
+
+  /// Changes some of them, and removes the secrets in [clear].
+  Future<void> saveSettings(
+    Map<String, String> settings, {
+    List<String> clear = const [],
+  }) => _authed(
+    'POST',
+    'settings',
+    body: {'settings': settings, if (clear.isNotEmpty) 'clear': clear},
+  );
+
+  /// Whether it can wake frames through Home Assistant; says why not.
+  Future<void> checkHomeAssistant() =>
+      _authed('POST', 'home-assistant/check', timeout: _slow);
+
+  /// Its version. Empty if it doesn't say.
+  Future<String> version() async {
+    final json = await _authed('GET', 'status');
+    return json is Map ? json['version'] as String? ?? '' : '';
+  }
+
+  /// Changes the account signed in with; [username] and [next] only if given.
+  Future<void> updateAccount(
+    String password, {
+    String username = '',
+    String next = '',
+  }) => _authed(
+    'POST',
+    'auth/account',
+    body: {
+      'old_password': password,
+      'new_username': username,
+      'new_password': next,
+    },
+  );
+
+  Future<List<ServerSession>> sessions() async {
+    final json = await _authed('GET', 'auth/sessions');
+    final ours = tokenClaims(token)?['key_id'];
+    return [
+      for (final s in json as List? ?? const [])
+        (
+          id: ((s as Map)['id'] as num).toInt(),
+          agent: s['user_agent'] as String? ?? '',
+          ip: s['ip'] as String? ?? '',
+          since: DateTime.tryParse(s['created_at'] as String? ?? ''),
+          ours: s['id'] == ours,
+        ),
+    ];
+  }
+
+  Future<void> endSession(int id) => _authed('DELETE', 'auth/sessions/$id');
+
+  /// Removes [frame] with what the server knows of it. The frame stays as it
+  /// is.
+  Future<void> deleteFrame(ServerFrame frame) =>
+      _authed('DELETE', 'devices/${frame.id}');
+
+  /// Tells the server the [password] the frame has; empty forgets it. Returns
+  /// a warning if it could not try it.
+  Future<String> setFramePassword(ServerFrame frame, String password) async {
+    final json = await _authed(
+      'PUT',
+      'devices/${frame.id}/http-password',
+      body: {'http_password': password},
+      timeout: _slow,
+    );
+    return json is Map ? json['warning'] as String? ?? '' : '';
+  }
+
+  Future<void> renameAlbum(int album, String name) =>
+      _authed('PUT', 'gallery/albums/$album', body: {'name': name});
+
+  /// Its photos stay on the server unless [photos].
+  Future<void> deleteAlbum(int album, {bool photos = false}) => _authed(
+    'DELETE',
+    'gallery/albums/$album',
+    query: {if (photos) 'photos': 'true'},
+  );
 
   /// The albums at the photo source [account], copied to the server or not.
   Future<List<RemoteAlbum>> remoteAlbums(ServerConnection account) async {

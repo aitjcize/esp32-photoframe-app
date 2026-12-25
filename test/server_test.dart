@@ -150,7 +150,7 @@ void main() {
         isA<ServerException>().having(
           (e) => e.message,
           'message',
-          contains('no account yet'),
+          contains('This server is new'),
         ),
       ),
     );

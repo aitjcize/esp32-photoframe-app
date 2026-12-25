@@ -14,7 +14,10 @@ import '../services/server_photo_pages.dart';
 import '../services/server_sources.dart';
 import '../services/stored_settings.dart';
 import '../widgets/add_sheet.dart';
+import '../widgets/dialogs.dart';
 import '../widgets/picture_maker_fields.dart';
+import 'account_screen.dart';
+import 'links_screen.dart';
 import 'photo_view.dart';
 import 'picture_style_screen.dart';
 import 'schedule_editing.dart';
@@ -89,6 +92,10 @@ class ServerGalleryState extends State<ServerGallery> {
   /// wrong last. Null if it hasn't said.
   ({bool running, String error})? _sync;
   Timer? _syncTimer;
+  int _syncRound = 0;
+
+  /// How choosing photos of a Google account goes, by its number
+  (int, String)? _picking;
 
   /// What an upload is doing
   String? _busy;
@@ -113,6 +120,7 @@ class ServerGalleryState extends State<ServerGallery> {
     _chosen = false;
     _covers = const {};
     _sync = null;
+    _picking = null;
     _album = null;
     _marked = const {};
     _schedule = null;
@@ -452,10 +460,109 @@ class ServerGalleryState extends State<ServerGallery> {
       ? null
       : _sources?.albumAccount(_source) ?? _sources?.topicAccount(_source);
 
+  /// The account open, to be changed under Photos only.
+  ServerConnection? get _account {
+    if (widget.forFrame) return null;
+    final id = _sources?.connectionOf(_source);
+    return _sources?.connections.where((c) => c.id == id).firstOrNull;
+  }
+
+  /// Opens the settings of the account open.
+  Future<void> _changeAccount() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => AccountScreen(account: _account!),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
+  Future<void> _addSource() async {
+    final source = await chooseNewSource(context);
+    if (source == null || !mounted) return;
+    final added = await Navigator.push<ServerConnection>(
+      context,
+      MaterialPageRoute(builder: (_) => AccountScreen.add(source: source)),
+    );
+    if (!mounted) return;
+    await _load();
+    if (added == null || !mounted) return;
+    _look('conn:${added.id}');
+    // It copies nothing until told what
+    if (_copied?.id == added.id) await _chooseSynced();
+  }
+
+  /// Has the owner choose photos of the Google account open, in the browser,
+  /// and the server copy them.
+  Future<void> _pickPhotos() async {
+    final account = _account!.id, address = _address;
+    final server = context.read<ServerProvider>();
+    var problem = '';
+    bool gone() => !mounted || _address != address || _picking?.$1 != account;
+    void tell(String text) => setState(() => _picking = (account, text));
+    tell('Opening Google Photos…');
+    try {
+      final session = await server.use(
+        at: address,
+        (c) => c.pickPhotos(account),
+      );
+      if (gone() || !mounted) return;
+      await openInBrowser(context, Uri.parse(session.url));
+      if (gone()) return;
+      tell('Choose photos in your browser, then come back');
+      await _until(
+        gone,
+        () => server.use(at: address, (c) => c.picked(account, session.id)),
+      );
+      if (gone()) return;
+      await server.use(at: address, (c) => c.copyPicked(account, session.id));
+      await _until(gone, () async {
+        final now = await server.use(
+          at: address,
+          (c) => c.copyProgress(account, session.id),
+        );
+        if (now == null || gone()) return false;
+        problem = now.error;
+        tell(
+          now.total == 0
+              ? 'Getting photos…'
+              : 'Getting photo ${now.done} of ${now.total}…',
+        );
+        return now.ended;
+      });
+    } catch (e) {
+      problem = _reason(e);
+    }
+    if (gone()) return;
+    setState(() => _picking = null);
+    if (problem.isNotEmpty) _say('Not all photos were added: $problem');
+    await _load();
+  }
+
+  /// Asks [done] every few seconds. The phone may be out of reach meanwhile.
+  static Future<void> _until(
+    bool Function() gone,
+    Future<bool> Function() done,
+  ) async {
+    final end = DateTime.now().add(const Duration(minutes: 30));
+    while (!gone()) {
+      try {
+        if (await done()) return;
+      } on ServerException catch (e) {
+        if (e.status != null) rethrow;
+      }
+      if (DateTime.now().isAfter(end)) {
+        throw const ServerException('it took too long.');
+      }
+      await Future<void>.delayed(const Duration(seconds: 3));
+    }
+  }
+
   /// Asks how the copying goes, until it is done, and then shows the photos.
   Future<void> _watchSync() async {
     _syncTimer?.cancel();
-    final account = _copied, address = _address;
+    final account = _copied, address = _address, round = _syncRound;
     if (account == null || !widget.active) return;
     ({bool running, String error})? sync;
     try {
@@ -466,7 +573,9 @@ class ServerGalleryState extends State<ServerGallery> {
     } catch (e) {
       debugPrint('Sync of ${account.source}: $e');
     }
-    if (!mounted || address != _address || account.id != _copied?.id) return;
+    // Asked before another sync began, it tells of the last
+    if (!mounted || address != _address || round != _syncRound) return;
+    if (account.id != _copied?.id) return;
     final done = _sync?.running == true && sync?.running == false;
     // One that can't be told now may be later
     if (sync != null) setState(() => _sync = sync);
@@ -479,6 +588,7 @@ class ServerGalleryState extends State<ServerGallery> {
 
   Future<void> _syncNow() async {
     final account = _copied!, address = _address;
+    _syncRound++;
     setState(() => _sync = (running: true, error: ''));
     try {
       await context.read<ServerProvider>().use(
@@ -511,60 +621,150 @@ class ServerGalleryState extends State<ServerGallery> {
     await _syncNow();
   }
 
-  /// How the copying of the open account goes, and what of it is copied.
-  Widget _syncBar(ServerSources sources) {
-    final theme = Theme.of(context);
+  /// What there is of the open account and how copying it goes, with what the
+  /// owner can change of it.
+  Widget _accountBar(ServerSources sources, ServerConnection account) {
+    final picking = _picking?.$1 == account.id ? _picking!.$2 : null;
     final running = _sync?.running == true, error = _sync?.error ?? '';
-    final total = _loading ? null : _pages?.total;
+    return _bar(
+      picking != null
+          ? picking
+          : !account.connected
+          ? 'Not connected'
+          : running
+          ? 'Getting photos…'
+          : error.isNotEmpty
+          ? 'Last sync failed: $error'
+          : null,
+      bad:
+          picking == null &&
+          (!account.connected || (!running && error.isNotEmpty)),
+      [
+        if (account.connected)
+          TextButton(
+            onPressed: picking != null
+                ? null
+                : _copied == null
+                ? _pickPhotos
+                : _chooseSynced,
+            child: Text(
+              _copied == null
+                  ? 'Choose photos'
+                  : sources.topicAccount(_source) != null
+                  ? 'Choose topics'
+                  : 'Choose albums',
+            ),
+          ),
+        if (running || picking != null)
+          const Padding(
+            padding: EdgeInsets.all(14),
+            child: SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          )
+        else if (_copied != null && account.connected)
+          IconButton(
+            icon: const Icon(Icons.sync),
+            tooltip: 'Sync now',
+            onPressed: _syncNow,
+          ),
+        IconButton(
+          icon: const Icon(Icons.tune),
+          tooltip: 'Account',
+          onPressed: _changeAccount,
+        ),
+      ],
+    );
+  }
+
+  /// [text], or else how many photos are shown, and [actions] on them.
+  Widget _bar(String? text, List<Widget> actions, {bool bad = false}) {
+    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
       child: Row(
-        spacing: 4,
         children: [
           Expanded(
             child: Text(
-              running
-                  ? 'Getting photos…'
-                  : error.isNotEmpty
-                  ? 'Last sync failed: $error'
-                  : switch (total) {
-                      null => '',
-                      1 => '1 photo',
-                      _ => '$total photos',
-                    },
+              text ??
+                  switch (_loading ? null : _pages?.total) {
+                    null => '',
+                    1 => '1 photo',
+                    final total => '$total photos',
+                  },
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: !running && error.isNotEmpty
+                color: bad
                     ? theme.colorScheme.error
                     : theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ),
-          TextButton(
-            onPressed: _chooseSynced,
-            child: Text(
-              sources.topicAccount(_source) != null
-                  ? 'Choose topics'
-                  : 'Choose albums',
-            ),
-          ),
-          if (running)
-            const Padding(
-              padding: EdgeInsets.all(14),
-              child: SizedBox.square(
-                dimension: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            )
-          else
-            IconButton(
-              icon: const Icon(Icons.sync),
-              tooltip: 'Sync now',
-              onPressed: _syncNow,
-            ),
+          ...actions,
         ],
       ),
+    );
+  }
+
+  /// For an album of the server's own that is open.
+  Widget _albumBar(ServerAlbum album) => _bar(null, [
+    IconButton(
+      icon: const Icon(Icons.edit_outlined),
+      tooltip: 'Rename the album',
+      onPressed: () => _renameAlbum(album),
+    ),
+    IconButton(
+      icon: const Icon(Icons.delete_outline),
+      tooltip: 'Delete the album',
+      onPressed: () => _deleteAlbum(album),
+    ),
+  ]);
+
+  Future<void> _renameAlbum(ServerAlbum album) async {
+    final name = await askText(
+      context,
+      title: 'Rename the album',
+      label: 'Name',
+      initial: album.name,
+    );
+    if (name == null || name == album.name || !mounted) return;
+    await _change((c) => c.renameAlbum(album.id, name), 'rename the album');
+  }
+
+  Future<void> _deleteAlbum(ServerAlbum album) async {
+    var photos = false;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text('Delete ${album.name}?'),
+          content: CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Delete its photos too'),
+            subtitle: const Text('Else they stay in the gallery'),
+            value: photos,
+            onChanged: (on) => setState(() => photos = on == true),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (sure != true || !mounted) return;
+    await _change(
+      (c) => c.deleteAlbum(album.id, photos: photos),
+      'delete the album',
     );
   }
 
@@ -608,6 +808,17 @@ class ServerGalleryState extends State<ServerGallery> {
     final source = await _choose<String>(
       'Photos from',
       (context) => [
+        // Its own source is given up for that
+        if (_frame case final frame?
+            when _current?.own == true && _current!.id.isNotEmpty)
+          ListTile(
+            title: const Text("The frame's usual photos"),
+            subtitle: Text(
+              '${_sources!.nameOf(_sources!.keyOf(frame.frame.source, frame.frame.connection))}'
+              ', instead of its own',
+            ),
+            onTap: () => Navigator.pop(context, _none),
+          ),
         for (final MapEntry(:key, value: name) in choices.entries)
           ListTile(
             title: Text(name),
@@ -618,7 +829,13 @@ class ServerGalleryState extends State<ServerGallery> {
           ),
       ],
     );
-    if (source != null && mounted) _look(source);
+    if (source == null || !mounted) return;
+    if (source != _none) return _look(source);
+    final frame = _frame!, id = _schedule!;
+    await _tell(
+      (c) => frame.useUsual(c, id),
+      "$_who shows the frame's usual photos from its next picture on",
+    );
   }
 
   /// Looks at another of the frame's schedules.
@@ -973,9 +1190,7 @@ class ServerGalleryState extends State<ServerGallery> {
       final frames = await server.frames();
       if (!mounted) return;
       if (frames.isEmpty) {
-        return _say(
-          'Your server has no frames yet. Add one with the server button.',
-        );
+        return _say('Your server has no frames yet. Add one under Settings.');
       }
       final frame = frames.length == 1
           ? frames.single
@@ -1069,7 +1284,7 @@ class ServerGalleryState extends State<ServerGallery> {
       ),
     );
     if (target == null || !mounted) return;
-    await _change((c) => c.movePhoto(photo.id, target.id), 'move');
+    await _change((c) => c.movePhoto(photo.id, target.id), 'move the photo');
   }
 
   Future<void> _delete(ServerPhoto photo) async {
@@ -1093,17 +1308,17 @@ class ServerGalleryState extends State<ServerGallery> {
       ),
     );
     if (sure != true || !mounted) return;
-    await _change((c) => c.deletePhoto(photo.id), 'delete');
+    await _change((c) => c.deletePhoto(photo.id), 'delete the photo');
   }
 
   Future<void> _change(
     Future<void> Function(ServerClient) change,
-    String verb,
+    String what,
   ) async {
     try {
       await context.read<ServerProvider>().use(change);
     } on ServerException catch (e) {
-      return _say('Could not $verb the photo: ${e.message}');
+      return _say('Could not $what: ${e.message}');
     }
     if (mounted) await _load();
   }
@@ -1160,8 +1375,11 @@ class ServerGalleryState extends State<ServerGallery> {
                 if (!_elsewhere) _sourceBar(sources),
               ] else
                 _sourceChips(sources),
-              if (_copied != null) _syncBar(sources),
+              if (_account case final account?) _accountBar(sources, account),
               if (_source != _none && _browsable) _albumChips(sources),
+              if (_album case final album?
+                  when !widget.forFrame && album.isGallery)
+                _albumBar(album),
             ],
             Expanded(child: _content(context)),
           ],
@@ -1492,9 +1710,10 @@ class ServerGalleryState extends State<ServerGallery> {
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          if (_overview)
-            _boxes()
-          else ...[
+          if (_overview) ...[
+            _boxes(),
+            _more(),
+          ] else ...[
             if (_photos.isEmpty)
               const SliverFillRemaining(
                 hasScrollBody: false,
@@ -1537,6 +1756,33 @@ class ServerGalleryState extends State<ServerGallery> {
     );
   }
 
+  /// What else the photos can come from.
+  Widget _more() => SliverPadding(
+    // Room for the upload button
+    padding: const EdgeInsets.only(top: 16, bottom: 88),
+    sliver: SliverList.list(
+      children: [
+        ListTile(
+          leading: const Icon(Icons.add_photo_alternate_outlined),
+          title: const Text('Add a source'),
+          subtitle: const Text('Immich, Google Photos, Synology and more'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _addSource,
+        ),
+        ListTile(
+          leading: const Icon(Icons.link),
+          title: const Text('Web addresses'),
+          subtitle: const Text('Pictures the server gets from other sites'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const LinksScreen()),
+          ),
+        ),
+      ],
+    ),
+  );
+
   /// Each source as an album: its newest photo, name and number of photos.
   Widget _boxes() {
     final theme = Theme.of(context), scheme = theme.colorScheme;
@@ -1548,7 +1794,7 @@ class ServerGalleryState extends State<ServerGallery> {
     final labels =
         12 + line(theme.textTheme.titleSmall) + line(theme.textTheme.bodySmall);
     return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       sliver: SliverLayoutBuilder(
         builder: (context, box) {
           final width = box.crossAxisExtent;

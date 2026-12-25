@@ -317,6 +317,18 @@ void main() {
       expect(find.text('This frame shows Immich · Home'), findsOneWidget);
     });
 
+    testWidgets('until it goes back to the usual photos of the frame', (
+      tester,
+    ) async {
+      await openServer(tester);
+      await tap(tester, find.text('Immich · Home'));
+      await tap(tester, find.text("The frame's usual photos"));
+      final call = server.calls.lastIndexOf(
+        'PUT /api/devices/4/schedules/00000001',
+      );
+      expect((server.bodies[call]! as Map)['source'], '');
+    });
+
     testWidgets('even one without photos to browse', (tester) async {
       await openServer(tester);
       await tap(tester, find.text('Immich · Home'));

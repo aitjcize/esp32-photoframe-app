@@ -104,9 +104,15 @@ class ServerProvider extends ChangeNotifier {
     }
   }
 
-  /// Signs in to the server at [typed]. Throws a [ServerException] that says
-  /// what to do about it.
-  Future<void> connect(String typed, String username, String password) async {
+  /// Signs in to the server at [typed], or with [create] makes its first
+  /// account. Throws a [ServerException] that says what to do about it, and a
+  /// [NoAccountException] if there is none yet.
+  Future<void> connect(
+    String typed,
+    String username,
+    String password, {
+    bool create = false,
+  }) async {
     final address = parseServerAddress(typed);
     if (address == null) {
       throw const ServerException('Enter an address such as $usualAddress.');
@@ -119,14 +125,11 @@ class ServerProvider extends ChangeNotifier {
         'There is no PhotoFrame server at this address.',
       );
     }
-    if (!status.initialized) {
-      throw ServerException(
-        'This server has no account yet. Open $address in a browser to create '
-        'one, then sign in here.',
-      );
-    }
+    if (!status.initialized && !create) throw const NoAccountException();
     try {
-      await client.login(username, password);
+      await (status.initialized
+          ? client.login(username, password)
+          : client.register(username, password));
     } on ServerException catch (e) {
       if (e.status == 401) {
         throw const ServerException('Wrong username or password.', status: 401);
@@ -141,6 +144,20 @@ class ServerProvider extends ChangeNotifier {
     _client = client;
     _username = username;
     _signedOut = false;
+    _changed();
+    await _save();
+  }
+
+  /// Changes the account signed in with, see [ServerClient.updateAccount].
+  Future<void> updateAccount(
+    String password, {
+    String username = '',
+    String next = '',
+  }) async {
+    final client = _client;
+    await use((c) => c.updateAccount(password, username: username, next: next));
+    if (username.isEmpty || !identical(client, _client)) return;
+    _username = username;
     _changed();
     await _save();
   }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:flutter/material.dart';
@@ -174,6 +176,27 @@ void main() {
     await tap(tester, 'Discard');
     expect(find.text('Save'), findsNothing);
     expect(sent(save), isEmpty);
+  });
+
+  testWidgets('stays until a choice is saved', (tester) async {
+    final gate = Completer<void>();
+    server.syncGate = gate.future;
+    await open(tester, 'conn:3');
+    await tap(tester, 'Choose albums');
+    await tap(tester, 'Family');
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Choose albums'), findsOneWidget);
+    expect(find.text('Discard'), findsNothing);
+    gate.complete();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Getting photos…'), findsOneWidget);
+    server.syncing = false;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('keeps what is copied when the source is away', (tester) async {

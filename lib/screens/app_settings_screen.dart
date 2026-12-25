@@ -3,8 +3,13 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/server_provider.dart';
+import '../services/server_client.dart';
+import '../widgets/keys_dialog.dart';
 import '../widgets/settings_group.dart';
+import 'accounts_screen.dart';
+import 'server_account_screen.dart';
 import 'server_screen.dart';
+import 'server_settings_screen.dart';
 
 /// What isn't of a single frame: the server, and the app itself.
 class AppSettingsScreen extends StatefulWidget {
@@ -19,10 +24,36 @@ class AppSettingsScreen extends StatefulWidget {
 class _AppSettingsScreenState extends State<AppSettingsScreen> {
   String _version = '';
 
+  /// The version of the server at [_address]
+  String _serverVersion = '';
+  Uri? _address;
+
   @override
   void initState() {
     super.initState();
     _readVersion();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final server = context.watch<ServerProvider?>();
+    final address = server?.isConnected == true ? server!.address : null;
+    if (address == _address) return;
+    _address = address;
+    _serverVersion = '';
+    if (address != null) _askServer(server!, address);
+  }
+
+  Future<void> _askServer(ServerProvider server, Uri address) async {
+    try {
+      final version = await server.use(at: address, (c) => c.version());
+      if (mounted && address == _address) {
+        setState(() => _serverVersion = version);
+      }
+    } on ServerException catch (e) {
+      debugPrint('Server version: $e');
+    }
   }
 
   Future<void> _readVersion() async {
@@ -34,6 +65,16 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
       debugPrint('App version: $e');
     }
   }
+
+  void _open(Widget page) =>
+      Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
+
+  Widget _page(String title, String text, Widget page) => ListTile(
+    title: Text(title),
+    subtitle: Text(text),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () => _open(page),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +94,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
               title: 'PhotoFrame server',
               children: [
                 ListTile(
-                  leading: const Icon(Icons.dns_outlined),
                   title: Text(
                     address == null ? 'Connect your server' : address.host,
                   ),
@@ -66,15 +106,57 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                         : 'Sign in again',
                   ),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => const ServerScreen(),
-                    ),
-                  ),
+                  onTap: () => _open(const ServerScreen()),
                 ),
+                if (server.isConnected) ...[
+                  _page(
+                    'Accounts',
+                    'Where it gets photos and calendars',
+                    const AccountsScreen(),
+                  ),
+                  _page(
+                    'AI pictures',
+                    'Its API keys',
+                    const ServerSettingsScreen.ai(),
+                  ),
+                  _page(
+                    'Home Assistant',
+                    'Wakes sleeping frames over Bluetooth',
+                    const ServerSettingsScreen.homeAssistant(),
+                  ),
+                  _page(
+                    'Telegram',
+                    'Send photos to your frames in a chat',
+                    const ServerSettingsScreen.telegram(),
+                  ),
+                  _page(
+                    'Address for frames',
+                    'Where they get their pictures',
+                    const ServerSettingsScreen.address(),
+                  ),
+                  _page(
+                    'Username and password',
+                    'And where you are signed in',
+                    const ServerAccountScreen(),
+                  ),
+                ],
               ],
             ),
+          SettingsGroup(
+            title: 'This phone',
+            children: [
+              ListTile(
+                title: const Text('AI API keys'),
+                subtitle: Text(
+                  server?.isConnected == true
+                      ? 'Used if your server has none'
+                      : 'To make pictures with OpenAI or Google Gemini',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => editPictureKeys(context),
+              ),
+            ],
+          ),
           SettingsGroup(
             title: 'About',
             children: [
@@ -82,6 +164,11 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                 title: const Text('Version'),
                 subtitle: Text(_version.isEmpty ? 'Unknown' : _version),
               ),
+              if (_serverVersion.isNotEmpty)
+                ListTile(
+                  title: const Text('Server version'),
+                  subtitle: Text(_serverVersion),
+                ),
               ListTile(
                 title: const Text('Licenses'),
                 trailing: const Icon(Icons.chevron_right),

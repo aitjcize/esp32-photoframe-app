@@ -6,8 +6,10 @@ import '../models/device.dart';
 import '../models/server.dart';
 import '../providers/server_provider.dart';
 import '../services/saved_devices.dart';
-import '../widgets/settings_group.dart';
 import '../services/server_client.dart';
+import '../widgets/settings_group.dart';
+import 'server_account_screen.dart';
+import 'server_frame_screen.dart';
 
 final serverProjectUrl = Uri.parse(
   'https://github.com/aitjcize/esp32-photoframe-server#readme',
@@ -44,7 +46,7 @@ class ServerQuestionDialog extends StatelessWidget {
     scrollable: true,
     content: const Text(
       '$_whatItDoes\n\nIt is optional but recommended. You can connect to one '
-      'later with the server button on the Frames page.',
+      'later under Settings.',
     ),
     actionsOverflowButtonSpacing: 4,
     actions: [
@@ -97,9 +99,14 @@ class _SignInState extends State<_SignIn> {
   bool _busy = false;
   String? _error;
 
+  /// The address of a new server, whose first account is made here
+  String? _new;
+  bool get _creating => _new != null && _new == _address.text.trim();
+
   @override
   void initState() {
     super.initState();
+    _address.addListener(() => setState(() {}));
     _prefill();
   }
 
@@ -133,12 +140,22 @@ class _SignInState extends State<_SignIn> {
       _error = null;
     });
     String? error;
+    final create = _creating;
+    if (create && (_username.text.trim().isEmpty || _password.text.isEmpty)) {
+      return setState(() {
+        _busy = false;
+        _error = 'Choose a username and password.';
+      });
+    }
     try {
       await context.read<ServerProvider>().connect(
         _address.text,
         _username.text.trim(),
         _password.text,
+        create: create,
       );
+    } on NoAccountException {
+      _new = _address.text.trim();
     } on ServerException catch (e) {
       error = e.message;
     } catch (e) {
@@ -186,6 +203,13 @@ class _SignInState extends State<_SignIn> {
             border: OutlineInputBorder(),
           ),
         ),
+        if (_creating)
+          const Padding(
+            padding: EdgeInsets.only(top: 16),
+            child: Text(
+              'This server is new. Choose a username and password for it.',
+            ),
+          ),
         const SizedBox(height: 12),
         AutofillGroup(
           child: Column(
@@ -227,7 +251,13 @@ class _SignInState extends State<_SignIn> {
         const SizedBox(height: 24),
         FilledButton(
           onPressed: _busy ? null : _connect,
-          child: Text(_busy ? 'Connecting…' : 'Sign in'),
+          child: Text(
+            _busy
+                ? 'Connecting…'
+                : _creating
+                ? 'Create the account'
+                : 'Sign in',
+          ),
         ),
         if (again)
           TextButton(
@@ -314,6 +344,12 @@ class _ServerFramesState extends State<_ServerFrames> {
             ListTile(
               title: Text('${server.address}'),
               subtitle: Text('Signed in as ${server.username}'),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => const ServerAccountScreen(),
+                ),
+              ),
               trailing: TextButton(
                 onPressed: server.disconnect,
                 child: const Text('Sign out'),
@@ -322,7 +358,7 @@ class _ServerFramesState extends State<_ServerFrames> {
           ],
         ),
         SettingsGroup(
-          title: 'Your frames',
+          title: 'Your frames in this app',
           children: [
             if (_error case final error?)
               ListTile(
@@ -355,21 +391,58 @@ class _ServerFramesState extends State<_ServerFrames> {
               ),
           ],
         ),
+        if (_others.isNotEmpty)
+          SettingsGroup(
+            title: 'Others on this server',
+            children: [
+              for (final frame in _others)
+                ListTile(
+                  title: Text(frame.name.isEmpty ? frame.host : frame.name),
+                  subtitle: Text(frame.host),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _open(frame),
+                ),
+            ],
+          ),
       ],
     );
   }
 
+  /// Those on the server the app doesn't have
+  List<ServerFrame> get _others {
+    final ours = {
+      for (final d in _devices ?? const <Device>[])
+        ?matchServerFrame(_frames, frameId: d.id, host: d.host)?.id,
+    };
+    return [
+      if (_devices != null)
+        for (final f in _frames)
+          if (!ours.contains(f.id)) f,
+    ];
+  }
+
+  Future<void> _open(ServerFrame frame) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => ServerFrameScreen(frame: frame)),
+    );
+    if (mounted) await _load();
+  }
+
   Widget _tile(Device device, ServerFrame? frame) => ListTile(
+    onTap: frame == null ? null : () => _open(frame),
     title: Text(device.name),
     subtitle: Text(
       frame == null
           ? 'Not on this server'
+          : frame.refused
+          ? 'On this server, which needs its password'
           : frame.canWake
           ? 'On this server, which can wake it'
           : 'On this server',
     ),
     trailing: frame != null
-        ? const Icon(Icons.check)
+        ? const Icon(Icons.chevron_right)
         : _adding == device
         ? const SizedBox.square(
             dimension: 24,

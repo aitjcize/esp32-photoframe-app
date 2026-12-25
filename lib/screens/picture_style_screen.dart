@@ -127,7 +127,19 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
       _saves--;
       if (mounted && (failed || _saves == 0)) {
         setState(() {
-          if (_saves == 0) _style = _saved;
+          if (_saves > 0) return;
+          final was = _style;
+          _style = _saved;
+          // The names are of what was chosen
+          if (was.latitude != _saved.latitude ||
+              was.longitude != _saved.longitude) {
+            _placeName = null;
+          }
+          if (was.calendar != _saved.calendar ||
+              was.calendarAccount != _saved.calendarAccount) {
+            _calendarName = null;
+            if (_saved.events) unawaited(_nameCalendar());
+          }
         });
       }
     });
@@ -201,9 +213,16 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
     return all;
   }
 
+  /// The account a frame's calendar is of, if it doesn't say: as the server
+  /// takes it.
+  int get _usualAccount =>
+      (_accounts.where((a) => a.enabled && a.connected).firstOrNull ??
+              _accounts.first)
+          .id;
+
   bool _isShown(ServerConnection account, ServerCalendar calendar) =>
       calendar.id == _style.calendar &&
-      account.id == (_style.calendarAccount ?? _accounts.first.id);
+      account.id == (_style.calendarAccount ?? _usualAccount);
 
   Future<void> _nameCalendar() async {
     try {

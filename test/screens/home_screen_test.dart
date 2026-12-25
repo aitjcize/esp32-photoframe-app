@@ -131,8 +131,11 @@ void main() {
     );
     await run(tester, () async {
       await tap(tester, tab('Settings'));
-      expect(find.text('1.2.3 (45)'), findsOneWidget);
       expect(find.text('Connected'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Server version'), 200);
+      expect(find.text('1.2.3 (45)'), findsOneWidget);
+      expect(find.text('9.8.7'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('nas.local'), -200);
       await tap(tester, find.text('nas.local'));
       expect(find.byType(ServerScreen), findsOneWidget);
     });

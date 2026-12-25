@@ -37,7 +37,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final hasServer = context.watch<ServerProvider?>()?.address != null;
+    final server = context.watch<ServerProvider?>();
+    final hasServer = server?.address != null;
+    // To sign in again, under Settings
+    final ended = server?.needsSignIn == true;
     final tabs = [
       for (final tab in _Tab.values)
         if (hasServer || tab != _Tab.photos) tab,
@@ -66,9 +69,15 @@ class _HomeScreenState extends State<HomeScreen> {
               selectedIcon: Icon(Icons.auto_awesome),
               label: 'Create',
             ),
-            _Tab.settings => const NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings),
+            _Tab.settings => NavigationDestination(
+              icon: Badge(
+                isLabelVisible: ended,
+                child: const Icon(Icons.settings_outlined),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: ended,
+                child: const Icon(Icons.settings),
+              ),
               label: 'Settings',
             ),
           },
