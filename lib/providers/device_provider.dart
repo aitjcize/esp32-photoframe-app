@@ -152,7 +152,7 @@ class DeviceProvider extends ChangeNotifier {
   String? _apiBaseUrl;
   SystemInfo? _systemInfo;
   BatteryInfo? _batteryInfo;
-  SensorInfo? _sensorInfo;
+
   DeviceConfig? _config;
   int _configRevision = 0;
   int _lastAppliedRevision = 0;
@@ -506,7 +506,7 @@ class DeviceProvider extends ChangeNotifier {
 
   SystemInfo? get systemInfo => _systemInfo;
   BatteryInfo? get batteryInfo => _batteryInfo;
-  SensorInfo? get sensorInfo => _sensorInfo;
+
   DeviceConfig? get config => _config;
   List<Album> get albums => _albums;
 
@@ -1035,7 +1035,7 @@ class DeviceProvider extends ChangeNotifier {
     _stored = null;
     _systemInfo = null;
     _batteryInfo = null;
-    _sensorInfo = null;
+
     _config = null;
     _albums = [];
     _picture = null;

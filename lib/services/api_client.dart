@@ -160,7 +160,8 @@ class ApiClient {
     return BatteryInfo.fromJson(jsonDecode(response.body));
   }
 
-  Future<SensorInfo> getSensor() async {
+  /// The temperature and humidity where the frame is, if it can tell
+  Future<SensorInfo?> getSensor() async {
     final response = await _client.get(_uri('/api/sensor'));
     _checkResponse(response);
     return SensorInfo.fromJson(jsonDecode(response.body));
@@ -565,6 +566,23 @@ class ApiClient {
       ),
     );
     _checkResponse(response);
+  }
+
+  // --- Panel ---
+
+  /// Has a driver board drive another of its panels. Whether it restarts to
+  /// do so.
+  Future<bool> setPanel(String id) async {
+    final response = await _awake(
+      () => _client.post(
+        _uri('/api/panel'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'panel': id}),
+      ),
+      timeout: const Duration(seconds: 10),
+    );
+    _checkStatus(response);
+    return jsonDecode(response.body)['restart'] == true;
   }
 
   // --- Certificates ---

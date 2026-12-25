@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../../models/device.dart';
 import '../../providers/device_provider.dart';
 import '../../services/saved_devices.dart';
 import '../../widgets/settings_group.dart';
 import '../frame_screen.dart';
+import 'panel_dialog.dart';
 import 'settings_page.dart';
 import 'settings_transfer.dart';
 
@@ -37,11 +40,26 @@ class AboutPage extends StatelessWidget {
                 'Display',
                 '${info.displayWidth}\u00D7${info.displayHeight}',
               ),
+              if (info.panels.length > 1)
+                SettingRow(
+                  'Panel',
+                  info.panels
+                          .where((p) => p.id == info.panel)
+                          .firstOrNull
+                          ?.label ??
+                      'Not known',
+                  onTap: () => showDialog<void>(
+                    context: context,
+                    barrierDismissible: false,
+                    builder: (_) => PanelDialog(provider),
+                  ),
+                ),
               _fact('Firmware', info.firmwareVersion),
               _fact('ID', info.deviceId),
             ],
           ],
         ),
+        if (info != null) const _Climate(),
         SettingsGroup(
           title: 'Settings',
           children: [
@@ -69,6 +87,50 @@ class AboutPage extends StatelessWidget {
 
   static Widget _fact(String name, String value) =>
       ListTile(title: Text(name), subtitle: SelectableText(value));
+}
+
+/// How warm and humid it is at the frame, on one that can tell.
+class _Climate extends StatefulWidget {
+  const _Climate();
+
+  @override
+  State<_Climate> createState() => _ClimateState();
+}
+
+class _ClimateState extends State<_Climate> {
+  SensorInfo? _reading;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  Future<void> _read() async {
+    try {
+      final reading = await context
+          .read<DeviceProvider>()
+          .apiClient
+          ?.getSensor();
+      if (mounted) setState(() => _reading = reading);
+    } catch (_) {
+      // As good as none
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => switch (_reading) {
+    final reading? => SettingsGroup(
+      children: [
+        AboutPage._fact(
+          'Temperature and humidity',
+          '${reading.temperature.toStringAsFixed(1)} °C \u2022 '
+              '${reading.humidity.round()}%',
+        ),
+      ],
+    ),
+    null => const SizedBox.shrink(),
+  };
 }
 
 void _factoryReset(BuildContext context, DeviceProvider provider) async {

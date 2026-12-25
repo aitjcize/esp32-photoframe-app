@@ -86,8 +86,11 @@ void main() {
         [b.charging, b.usbConnected, b.batteryConnected],
         [false, false, false],
       );
-      final t = SensorInfo.fromJson({});
-      expect([t.temperature, t.humidity], [0, 0]);
+      expect(SensorInfo.fromJson({}), isNull);
+      expect(
+        SensorInfo.fromJson({'temperature': null, 'humidity': null}),
+        isNull,
+      );
     });
 
     test('where pictures are kept', () {
@@ -122,7 +125,10 @@ void main() {
         [b.charging, b.usbConnected, b.batteryConnected],
         [true, true, true],
       );
-      expect(SensorInfo.fromJson({'temperature': 21}).temperature, 21.0);
+      expect(
+        SensorInfo.fromJson({'temperature': 21, 'humidity': 40})!.temperature,
+        21.0,
+      );
     });
   });
 

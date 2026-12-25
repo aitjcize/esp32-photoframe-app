@@ -125,6 +125,17 @@ class Device {
 /// Where a frame keeps its pictures
 enum FrameStorage { sdCard, flash, missingCard, none }
 
+/// A panel that a driver board can have on it
+class PanelChoice {
+  const PanelChoice({required this.id, required this.label, this.connector});
+
+  final String id;
+  final String label;
+
+  /// Where it plugs in, if the board's jumper has to be set for that
+  final String? connector;
+}
+
 class SystemInfo {
   final String deviceName;
   final String deviceId;
@@ -137,6 +148,10 @@ class SystemInfo {
 
   /// Null on firmware that doesn't say
   final FrameStorage? storage;
+
+  /// The panel it drives, and all it could: more than one on a driver board
+  final String panel;
+  final List<PanelChoice> panels;
 
   /// Display color model: "gc16" (16-level grayscale), "gc4" (4-level
   /// grayscale), "bw" (plain black and white, 2 levels), "spectra6" (6-color),
@@ -163,6 +178,8 @@ class SystemInfo {
     required this.storageTotal,
     required this.storageUsed,
     this.storage,
+    this.panel = '',
+    this.panels = const [],
     this.displayType = '',
     this.wakeRadio,
     this.tailscaleSupported = false,
@@ -202,6 +219,16 @@ class SystemInfo {
         {'has_sdcard': false} => FrameStorage.none,
         _ => null,
       },
+      panel: json['panel'] as String? ?? '',
+      panels: [
+        for (final p in json['panels'] as List? ?? const [])
+          if (p case {'id': final String id, 'label': final String label})
+            PanelChoice(
+              id: id,
+              label: label,
+              connector: p['connector'] as String?,
+            ),
+      ],
       displayType: json['display_type'] as String? ?? '',
       wakeRadio: parseWakeRadio(json),
       tailscaleSupported: json['tailscale_supported'] == true,
@@ -237,15 +264,19 @@ class BatteryInfo {
 }
 
 class SensorInfo {
+  /// In °C
   final double temperature;
   final double humidity;
 
   const SensorInfo({required this.temperature, required this.humidity});
 
-  factory SensorInfo.fromJson(Map<String, dynamic> json) {
-    return SensorInfo(
-      temperature: (json['temperature'] as num?)?.toDouble() ?? 0,
-      humidity: (json['humidity'] as num?)?.toDouble() ?? 0,
-    );
-  }
+  /// Null from a frame without a sensor, or whose didn't answer
+  static SensorInfo? fromJson(Map<String, dynamic> json) => switch (json) {
+    {'temperature': final num temperature, 'humidity': final num humidity} =>
+      SensorInfo(
+        temperature: temperature.toDouble(),
+        humidity: humidity.toDouble(),
+      ),
+    _ => null,
+  };
 }

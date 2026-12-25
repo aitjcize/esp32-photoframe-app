@@ -763,7 +763,6 @@ void main() {
     expect(provider.apiClient, isNull);
     expect(provider.systemInfo, isNull);
     expect(provider.batteryInfo, isNull);
-    expect(provider.sensorInfo, isNull);
     expect(provider.config, isNull);
     expect(provider.albums, isEmpty);
     expect(provider.picture, isNull);

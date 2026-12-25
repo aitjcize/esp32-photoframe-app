@@ -50,6 +50,13 @@ final _endpoints = <_Endpoint>[
     body: {'timestamp': 1796957956},
   ),
   _Endpoint(
+    'setPanel',
+    (a) => a.setPanel('gdem075f52'),
+    'POST',
+    '/api/panel',
+    body: {'panel': 'gdem075f52'},
+  ),
+  _Endpoint(
     'trustCertificate',
     (a) => a.trustCertificate('https://nas.home/pic'),
     'POST',
@@ -367,7 +374,7 @@ void main() {
       expect(battery.level, 80);
       expect(battery.batteryConnected, isTrue);
       final sensor = await api.getSensor();
-      expect(sensor.temperature, 21.5);
+      expect(sensor!.temperature, 21.5);
       expect(sensor.humidity, 40.0);
     });
 

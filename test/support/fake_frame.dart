@@ -123,6 +123,13 @@ class FakeFrame {
   Map<String, dynamic> tailscale = {'state': 'off', 'can_forget': false};
   Map<String, Map<String, dynamic>> tailscaleAfter = {};
 
+  /// What GET /api/sensor answers, with nulls from a frame without a sensor
+  Map<String, dynamic> sensor = {
+    'temperature': 21.5,
+    'humidity': 40,
+    'status': 'ok',
+  };
+
   /// The servers with certificates of their own
   Set<String> selfSigned = {};
 
@@ -348,7 +355,12 @@ class FakeFrame {
         final b = battery;
         return b == null ? http.Response('not found', 404) : _json(b);
       case 'GET /api/sensor':
-        return _json({'temperature': 21.5, 'humidity': 40});
+        return _json(sensor);
+      case 'POST /api/panel':
+        final id = jsonDecode(request.body)['panel'];
+        final restart = systemInfo['panel'] != id;
+        systemInfo['panel'] = id;
+        return _json({'status': 'success', 'restart': restart});
       case 'POST /api/sleep':
         asleep = true;
         return _json({'status': 'ok'});

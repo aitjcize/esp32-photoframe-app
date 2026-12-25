@@ -1080,7 +1080,6 @@ void main() {
       tester,
     ) async {
       await open(tester);
-      final sent = frame.requests.length;
       await import(tester, '{not json');
       expect(find.textContaining('not the whole text'), findsOne);
       for (final text in ['[]', '7', '{}', '{"name": "x"}', '{"config": 1}']) {
@@ -1089,7 +1088,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.textContaining('no frame settings'), findsOne);
       }
-      expect(frame.requests, hasLength(sent));
+      expect(frame.requests.where((r) => r.method != 'GET'), isEmpty);
     });
 
     testWidgets('a frame that fails during import says so', (tester) async {
