@@ -964,13 +964,6 @@ void main() {
       expect(await SavedDevices.load(), [frameDevice]);
       expect(find.textContaining('Failed:'), findsOneWidget);
     });
-
-    testWidgets('the Gallery tab goes to the gallery', (tester) async {
-      await open(tester);
-      await tester.tap(find.text('Gallery'));
-      await tester.pumpAndSettle();
-      expect(find.text(routeMarker('/gallery')), findsOneWidget);
-    });
   });
 
   group('firmware update', () {

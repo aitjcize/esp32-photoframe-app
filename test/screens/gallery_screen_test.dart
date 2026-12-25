@@ -50,7 +50,7 @@ void main() {
   }
 
   Finder tiles() => find.descendant(
-    of: find.byType(GridView),
+    of: find.byType(SliverGrid),
     matching: find.byType(GestureDetector),
   );
 
@@ -96,7 +96,7 @@ void main() {
   testWidgets('an empty album says so', (tester) async {
     frame.albums['Default'] = [];
     await open(tester);
-    expect(find.text('No images in this album'), findsOneWidget);
+    expect(find.text('No photos in this album yet'), findsOneWidget);
   });
 
   testWidgets('cached images show when the frame cannot list them', (
@@ -127,16 +127,15 @@ void main() {
     testWidgets('a confirmed tap shows the image on the frame', (tester) async {
       await open(tester);
       await tapAndSettle(tester, tiles().at(1));
-      expect(find.text('Display this image on the photoframe?'), findsOne);
-      await tapAndSettle(tester, find.text('Display'));
+      await tapAndSettle(tester, find.text('Show on frame'));
       expect(frame.currentImage, 'Default/b.epdgz');
-      expect(find.text('Display updated'), findsOneWidget);
+      expect(find.text('The frame shows the new picture'), findsOneWidget);
     });
 
     testWidgets('a cancelled tap sends nothing', (tester) async {
       await open(tester);
       await tapAndSettle(tester, tiles().at(1));
-      await tapAndSettle(tester, find.text('Cancel'));
+      await tapAndSettle(tester, find.byType(CloseButton));
       expect(frame.requestsTo('POST', '/api/display'), isEmpty);
     });
 
@@ -144,15 +143,15 @@ void main() {
       frame.failures['POST /api/display'] = 500;
       await open(tester);
       await tapAndSettle(tester, tiles().first);
-      await tapAndSettle(tester, find.text('Display'));
-      expect(find.textContaining('Failed: ApiException(500)'), findsOne);
+      await tapAndSettle(tester, find.text('Show on frame'));
+      expect(find.textContaining('not updated: ApiException(500)'), findsOne);
     });
 
     testWidgets('next image rotates the frame', (tester) async {
       await open(tester);
-      await tapAndSettle(tester, find.byTooltip('Next image'));
+      await tapAndSettle(tester, find.text('Next picture'));
       expect(frame.currentImage, 'Default/b.epdgz');
-      expect(find.text('Display updated'), findsOneWidget);
+      expect(find.text('The frame shows the new picture'), findsOneWidget);
     });
   });
 
@@ -168,8 +167,8 @@ void main() {
       expect(find.text('2 selected'), findsOneWidget);
       await tapAndSettle(tester, tiles().at(1));
       expect(find.text('1 selected'), findsOneWidget);
-      // No display dialog while selecting.
-      expect(find.text('Display Image'), findsNothing);
+      // A tap opens no photo while selecting.
+      expect(find.text('Show on frame'), findsNothing);
       await tapAndSettle(
         tester,
         find.descendant(
@@ -195,10 +194,10 @@ void main() {
       await tester.longPress(tiles().first);
       await tester.pumpAndSettle();
       await tapAndSettle(tester, find.byTooltip('Delete selected'));
-      expect(find.text('Delete 1 selected image(s)?'), findsOneWidget);
+      expect(find.text('Delete this photo?'), findsOneWidget);
       await tapAndSettle(tester, find.text('Delete'));
       expect(frame.albums['Default'], ['b.epdgz']);
-      expect(find.text('Deleted 1 image(s)'), findsOneWidget);
+      expect(find.text('Deleted 1 photo'), findsOneWidget);
       expect(tiles(), findsOneWidget);
     });
 
@@ -212,7 +211,7 @@ void main() {
       frame.failures['POST /api/delete'] = 500;
       await tapAndSettle(tester, find.byTooltip('Delete selected'));
       await tapAndSettle(tester, find.text('Delete'));
-      expect(find.text('Deleted 0 image(s)'), findsOneWidget);
+      expect(find.text('Deleted 0 photos'), findsOneWidget);
     });
 
     testWidgets('moving the selection files it under the album picked', (
@@ -236,7 +235,7 @@ void main() {
       );
       expect(frame.albums['Default'], ['b.epdgz']);
       expect(frame.albums['Trips'], ['c.epdgz', 'a.epdgz']);
-      expect(find.text('Moved 1 image(s) to Trips'), findsOneWidget);
+      expect(find.text('Moved 1 photo to Trips'), findsOneWidget);
       expect(tiles(), findsOneWidget);
       expect(find.text('Living room'), findsOneWidget);
     });
@@ -254,7 +253,7 @@ void main() {
       );
       expect(
         find.text(
-          'Moved 1 of 2 image(s) to Trips: '
+          'Moved 1 of 2 photos to Trips: '
           'That album has an image of the same name',
         ),
         findsOneWidget,
@@ -289,7 +288,7 @@ void main() {
       );
       expect(frame.requestsTo('POST', '/api/move'), hasLength(1));
       expect(frame.albums['Trips'], ['c.epdgz', 'a.epdgz']);
-      expect(find.text('Moved 1 image(s) to Trips'), findsOneWidget);
+      expect(find.text('Moved 1 photo to Trips'), findsOneWidget);
     });
 
     testWidgets('dismissing the album list moves nothing', (tester) async {
@@ -317,19 +316,19 @@ void main() {
   group('albums', () {
     testWidgets('a new album is created and opened', (tester) async {
       await open(tester);
-      await tapAndSettle(tester, find.text('New'));
+      await tapAndSettle(tester, find.text('New album'));
       await tester.enterText(find.byType(TextField), '  Holidays ');
       await tapAndSettle(tester, find.text('Create'));
       expect(frame.albums.keys, contains('Holidays'));
       expect(find.text('Holidays'), findsOneWidget);
-      expect(find.text('No images in this album'), findsOneWidget);
+      expect(find.text('No photos in this album yet'), findsOneWidget);
     });
 
     testWidgets('a blank or cancelled name creates nothing', (tester) async {
       await open(tester);
-      await tapAndSettle(tester, find.text('New'));
+      await tapAndSettle(tester, find.text('New album'));
       await tapAndSettle(tester, find.text('Create'));
-      await tapAndSettle(tester, find.text('New'));
+      await tapAndSettle(tester, find.text('New album'));
       await tester.enterText(find.byType(TextField), 'X');
       await tapAndSettle(tester, find.text('Cancel'));
       expect(frame.requestsTo('POST', '/api/albums'), isEmpty);
@@ -338,7 +337,7 @@ void main() {
     testWidgets('a refused album says why', (tester) async {
       frame.failures['POST /api/albums'] = 400;
       await open(tester);
-      await tapAndSettle(tester, find.text('New'));
+      await tapAndSettle(tester, find.text('New album'));
       await tester.enterText(find.byType(TextField), 'X');
       await tapAndSettle(tester, find.text('Create'));
       expect(find.textContaining('Failed to create album'), findsOneWidget);
@@ -348,14 +347,9 @@ void main() {
       tester,
     ) async {
       await open(tester);
+      expect(find.byTooltip('Delete this album'), findsNothing);
       await tapAndSettle(tester, find.text('Trips'));
-      // One close icon: on Trips, not on Default.
-      final close = find.descendant(
-        of: find.byType(ListView),
-        matching: find.byIcon(Icons.close),
-      );
-      expect(close, findsOneWidget);
-      await tapAndSettle(tester, close);
+      await tapAndSettle(tester, find.byTooltip('Delete this album'));
       expect(find.text('Delete album "Trips" and all its images?'), findsOne);
       await tapAndSettle(tester, find.text('Delete'));
       expect(frame.albums.keys, ['Default']);
@@ -367,28 +361,30 @@ void main() {
     testWidgets('a refused album delete says why', (tester) async {
       frame.failures['DELETE /api/albums'] = 500;
       await open(tester);
-      await tapAndSettle(tester, find.byIcon(Icons.close));
+      await tapAndSettle(tester, find.text('Trips'));
+      await tapAndSettle(tester, find.byTooltip('Delete this album'));
       await tapAndSettle(tester, find.text('Delete'));
       expect(find.textContaining('Failed to delete album'), findsOneWidget);
     });
 
-    testWidgets('the checkbox turns auto-rotation off for an album', (
+    testWidgets('the switch turns auto-rotation off for an album', (
       tester,
     ) async {
       await open(tester);
-      await tapAndSettle(tester, find.byType(Checkbox).at(1));
+      await tapAndSettle(tester, find.text('Trips'));
+      await tapAndSettle(tester, find.byType(Switch));
       expect(frame.albumEnabled['Trips'], isFalse);
       expect(find.text('Auto-rotation disabled for "Trips"'), findsOneWidget);
-      await tapAndSettle(tester, find.byType(Checkbox).at(1));
+      await tapAndSettle(tester, find.byType(Switch));
       expect(find.text('Auto-rotation enabled for "Trips"'), findsOneWidget);
     });
 
     testWidgets('a refused toggle is undone', (tester) async {
       frame.failures['PUT /api/albums/enabled'] = 500;
       await open(tester);
-      await tapAndSettle(tester, find.byType(Checkbox).first);
+      await tapAndSettle(tester, find.byType(Switch));
       expect(find.textContaining('Failed to update album'), findsOneWidget);
-      expect(tester.widget<Checkbox>(find.byType(Checkbox).first).value, true);
+      expect(tester.widget<Switch>(find.byType(Switch)).value, true);
     });
   });
 
@@ -419,21 +415,6 @@ void main() {
   });
 
   group('leaving', () {
-    testWidgets('back disconnects and returns to the device list', (
-      tester,
-    ) async {
-      final provider = await open(tester);
-      await tapAndSettle(tester, find.byIcon(Icons.arrow_back));
-      expect(provider.device, isNull);
-      expect(find.text(routeMarker('/devices')), findsOneWidget);
-    });
-
-    testWidgets('the Settings tab opens settings', (tester) async {
-      await open(tester);
-      await tapAndSettle(tester, find.text('Settings'));
-      expect(find.text(routeMarker('/settings')), findsOneWidget);
-    });
-
     testWidgets('a frame that goes offline sends the user back', (
       tester,
     ) async {
@@ -485,8 +466,8 @@ void main() {
     ) async {
       await open(tester, size: wide);
       await tapAndSettle(tester, find.text('Trips'));
-      await tapAndSettle(tester, find.byTooltip('Pick & process image'));
-      await tapAndSettle(tester, find.text('Choose from Gallery'));
+      await tapAndSettle(tester, find.text('Add photo'));
+      await tapAndSettle(tester, find.text('Choose a photo'));
       expect(picker.sources, [ImageSource.gallery]);
       final preview = tester.widget<PreviewScreen>(find.byType(PreviewScreen));
       expect(preview.filename, 'IMG_1.png');
@@ -503,8 +484,8 @@ void main() {
 
     testWidgets('the camera can be used too', (tester) async {
       await open(tester, size: wide);
-      await tapAndSettle(tester, find.byTooltip('Pick & process image'));
-      await tapAndSettle(tester, find.text('Take Photo'));
+      await tapAndSettle(tester, find.text('Add photo'));
+      await tapAndSettle(tester, find.text('Take a photo'));
       expect(picker.sources, [ImageSource.camera]);
       expect(find.byType(PreviewScreen), findsOneWidget);
     });
@@ -512,14 +493,15 @@ void main() {
     testWidgets('a cancelled pick opens nothing', (tester) async {
       picker.picked = null;
       await open(tester, size: wide);
-      await tapAndSettle(tester, find.byTooltip('Pick & process image'));
-      await tapAndSettle(tester, find.text('Choose from Gallery'));
+      await tapAndSettle(tester, find.text('Add photo'));
+      await tapAndSettle(tester, find.text('Choose a photo'));
       expect(find.byType(PreviewScreen), findsNothing);
     });
 
     testWidgets('an AI image goes to the editor', (tester) async {
       await open(tester, size: wide);
-      await tapAndSettle(tester, find.byTooltip('AI generate image'));
+      await tapAndSettle(tester, find.text('Add photo'));
+      await tapAndSettle(tester, find.text('Create one with AI'));
       expect(find.byType(AiGenerationScreen), findsOneWidget);
       Navigator.of(tester.element(find.byType(AiGenerationScreen))).pop(photo);
       await tester.pumpAndSettle();
@@ -533,7 +515,8 @@ void main() {
 
     testWidgets('backing out of AI generation opens nothing', (tester) async {
       await open(tester, size: wide);
-      await tapAndSettle(tester, find.byTooltip('AI generate image'));
+      await tapAndSettle(tester, find.text('Add photo'));
+      await tapAndSettle(tester, find.text('Create one with AI'));
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.byType(PreviewScreen), findsNothing);
@@ -569,12 +552,12 @@ void main() {
     testWidgets('wakes for next image', (tester) async {
       await open(tester);
       frame.unreachable = true;
-      await tester.tap(find.byTooltip('Next image'));
+      await tester.tap(find.text('Next picture'));
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
       await tester.pumpAndSettle();
-      expect(find.text('Display updated'), findsOneWidget);
+      expect(find.text('The frame shows the new picture'), findsOneWidget);
       expect(frame.requestsTo('POST', '/api/rotate'), hasLength(2));
     });
 
@@ -592,7 +575,7 @@ void main() {
       expect(find.text('Turn on Bluetooth and try again.'), findsOneWidget);
       await tapAndSettle(tester, find.text('Cancel'));
       expect(find.byType(AlertDialog), findsNothing);
-      expect(find.textContaining('Deleted 0 image(s): The frame'), findsOne);
+      expect(find.textContaining('Deleted 0 photos: The frame'), findsOne);
       expect(find.text('2 selected'), findsOneWidget);
       expect(frame.albums['Default'], hasLength(2));
     });

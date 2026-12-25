@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/services/device_discovery.dart';
@@ -80,6 +81,12 @@ class FakeDiscovery extends DeviceDiscovery {
     [final last] => last,
     _ => reachable.removeAt(0),
   };
+
+  /// What frames show, by host
+  final Map<String, FutureOr<Uint8List>> pictures = {};
+
+  @override
+  Future<Uint8List?> picture(Device device) async => pictures[device.host];
 
   /// The frames [findAwake] finds, by their setup hotspot.
   final Map<String, Device> awake = {};

@@ -9,6 +9,8 @@ import '../models/server.dart';
 import '../providers/device_provider.dart';
 import '../providers/server_provider.dart';
 import '../services/server_client.dart';
+import '../widgets/add_sheet.dart';
+import 'photo_view.dart';
 import 'server_screen.dart';
 
 enum _PhotoAction { show, move, delete }
@@ -147,33 +149,14 @@ class _ServerGalleryState extends State<ServerGallery> {
   }
 
   Future<void> _upload() async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_library),
-              title: const Text('Choose photos'),
-              onTap: () => Navigator.pop(context, ImageSource.gallery),
-            ),
-            ListTile(
-              leading: const Icon(Icons.camera_alt),
-              title: const Text('Take a photo'),
-              onTap: () => Navigator.pop(context, ImageSource.camera),
-            ),
-          ],
-        ),
-      ),
-    );
+    final source = await showAddSheet(context, several: true);
     if (source == null) return;
     final List<XFile> files;
     try {
       final picker = ImagePicker();
-      files = source == ImageSource.gallery
+      files = source == PhotoSource.library
           ? await picker.pickMultiImage()
-          : [?await picker.pickImage(source: source)];
+          : [?await picker.pickImage(source: ImageSource.camera)];
     } catch (e) {
       return _say('Could not open the photos: $e');
     }
@@ -247,43 +230,34 @@ class _ServerGalleryState extends State<ServerGallery> {
 
   Future<void> _open(ServerPhoto photo) async {
     final frame = context.read<DeviceProvider>().device;
-    final action = await showDialog<_PhotoAction>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _thumbnail(photo, BoxFit.contain),
-            if (photo.caption.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(photo.caption),
+    final client = context.read<ServerProvider>().client;
+    if (client == null) return;
+    final action = await Navigator.push<_PhotoAction>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PhotoView(
+          heroTag: _tag(photo),
+          image: CachedNetworkImageProvider(
+            client.thumbnailUrl(photo.id),
+            headers: client.imageHeaders,
+          ),
+          caption: photo.caption,
+          show: frame == null ? null : _PhotoAction.show,
+          actions: [
+            if (photo.isGallery) ...[
+              (
+                icon: Icons.drive_file_move_outline,
+                label: 'Move to an album',
+                action: _PhotoAction.move,
+              ),
+              (
+                icon: Icons.delete_outline,
+                label: 'Delete from the server',
+                action: _PhotoAction.delete,
+              ),
             ],
           ],
         ),
-        actions: [
-          if (photo.isGallery) ...[
-            IconButton(
-              onPressed: () => Navigator.pop(context, _PhotoAction.delete),
-              tooltip: 'Delete from the server',
-              icon: const Icon(Icons.delete_outline),
-            ),
-            IconButton(
-              onPressed: () => Navigator.pop(context, _PhotoAction.move),
-              tooltip: 'Move to an album',
-              icon: const Icon(Icons.drive_file_move_outline),
-            ),
-          ],
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-          if (frame != null)
-            FilledButton(
-              onPressed: () => Navigator.pop(context, _PhotoAction.show),
-              child: const Text('Show on frame'),
-            ),
-        ],
       ),
     );
     if (!mounted) return;
@@ -341,8 +315,9 @@ class _ServerGalleryState extends State<ServerGallery> {
         await client.show(frame, photo.id);
         return true;
       });
+      if (shown) await frames.refreshPicture();
       said = shown
-          ? 'Display updated'
+          ? 'The frame shows the new picture'
           : '${device.name} is not on your PhotoFrame server yet.';
       if (!shown) {
         action = SnackBarAction(
@@ -428,10 +403,12 @@ class _ServerGalleryState extends State<ServerGallery> {
     if (mounted) await _load();
   }
 
-  Widget _thumbnail(ServerPhoto photo, BoxFit fit) {
+  static String _tag(ServerPhoto photo) => 'server-photo:${photo.id}';
+
+  Widget _thumbnail(ServerPhoto photo) {
     final blank = ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: const SizedBox(height: 100),
+      child: const SizedBox.expand(),
     );
     // Signed out while it is on its way off screen
     final client = context.read<ServerProvider>().client;
@@ -440,7 +417,7 @@ class _ServerGalleryState extends State<ServerGallery> {
     return CachedNetworkImage(
       imageUrl: url,
       httpHeaders: client.imageHeaders,
-      fit: fit,
+      fit: BoxFit.cover,
       placeholder: (_, _) => blank,
       errorWidget: (_, _, _) => const Icon(Icons.broken_image),
     );
@@ -464,9 +441,8 @@ class _ServerGalleryState extends State<ServerGallery> {
       children: [
         Column(
           children: [
-            const SizedBox(height: 12),
             SizedBox(
-              height: 44,
+              height: 52,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -487,8 +463,6 @@ class _ServerGalleryState extends State<ServerGallery> {
                 ],
               ),
             ),
-            const SizedBox(height: 8),
-            const Divider(height: 1),
             Expanded(child: _grid(context)),
           ],
         ),
@@ -502,11 +476,11 @@ class _ServerGalleryState extends State<ServerGallery> {
                     child: Text(_busy!),
                   ),
                 )
-              : FloatingActionButton(
+              : FloatingActionButton.extended(
                   heroTag: 'server-upload',
                   onPressed: _upload,
-                  tooltip: 'Upload to the server',
-                  child: const Icon(Icons.upload),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add photos'),
                 ),
         ),
       ],
@@ -556,12 +530,12 @@ class _ServerGalleryState extends State<ServerGallery> {
             ),
           SliverPadding(
             // Room for the upload button
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 88),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
             sliver: SliverGrid.builder(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                crossAxisSpacing: 4,
-                mainAxisSpacing: 4,
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 150,
+                crossAxisSpacing: 6,
+                mainAxisSpacing: 6,
               ),
               itemCount: _photos.length,
               itemBuilder: (context, index) {
@@ -574,7 +548,13 @@ class _ServerGalleryState extends State<ServerGallery> {
                 return GestureDetector(
                   key: ValueKey(photo.id),
                   onTap: () => _open(photo),
-                  child: _thumbnail(photo, BoxFit.cover),
+                  child: Hero(
+                    tag: _tag(photo),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: _thumbnail(photo),
+                    ),
+                  ),
                 );
               },
             ),

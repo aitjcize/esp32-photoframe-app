@@ -10,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nsd/nsd.dart' as nsd;
-// ignore: depend_on_referenced_packages
 import 'package:nsd_platform_interface/nsd_platform_interface.dart'
     show NsdPlatformInterface;
 
@@ -659,5 +658,21 @@ void main() {
     answer.complete(http.Response('{}', 200));
     await pumpEventQueue();
     expect(online, isEmpty);
+  });
+
+  test('only a picture is taken for what a frame shows', () async {
+    const device = Device(name: 'A', host: 'a.local');
+    Future<List<int>?> answer(String type, {int status = 200}) =>
+        http.runWithClient(
+          () => discovery.picture(device),
+          () => MockClient(
+            (_) async =>
+                http.Response('body', status, headers: {'content-type': type}),
+          ),
+        );
+    expect(await answer('image/jpeg'), 'body'.codeUnits);
+    // Another device now has the address
+    expect(await answer('text/html'), isNull);
+    expect(await answer('image/jpeg', status: 404), isNull);
   });
 }

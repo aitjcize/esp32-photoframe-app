@@ -12,6 +12,7 @@ import 'package:esp32_photoframe_app/screens/wifi_qr_scan_screen.dart';
 import 'package:esp32_photoframe_app/services/hotspot_wifi.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:esp32_photoframe_app/services/wifi_qr.dart';
+import 'package:esp32_photoframe_app/widgets/frame_tile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -67,9 +68,9 @@ void main() {
   testWidgets('with nothing found it offers manual entry', (tester) async {
     await open(tester);
     expect(discovery.scans, 1);
-    expect(find.text('No new devices found.'), findsOneWidget);
-    expect(find.text('Enter IP address manually'), findsOneWidget);
-    expect(find.text('Devices'), findsNothing);
+    expect(find.text('No frames here yet'), findsOneWidget);
+    expect(find.text('Enter an address'), findsOneWidget);
+    expect(find.text('Found nearby'), findsNothing);
   });
 
   testWidgets('lists discovered frames that are not saved yet', (tester) async {
@@ -80,11 +81,11 @@ void main() {
     ];
     discovery.online = {'study.local'};
     await open(tester);
-    expect(find.text('Devices'), findsOneWidget);
+    expect(find.text('Found nearby'), findsOneWidget);
     expect(find.text('Study'), findsOneWidget); // once: saved, not repeated
     expect(find.text('hall.local:8080'), findsOneWidget);
     // The saved frame answered the online check.
-    expect(tester.widget<Icon>(find.byIcon(Icons.wifi)).color, Colors.green);
+    expect(find.text('Online'), findsOneWidget);
     expect(discovery.onlineChecks.single.single.host, 'study.local');
   });
 
@@ -100,7 +101,7 @@ void main() {
   ) async {
     saved([const Device(name: 'Study', host: 'study.local')]);
     await open(tester);
-    expect(find.byIcon(Icons.wifi_off), findsOneWidget);
+    expect(find.text('Asleep or offline'), findsOneWidget);
   });
 
   testWidgets('tapping a found frame connects, saves it under its own name '
@@ -114,7 +115,7 @@ void main() {
     expect(find.text('Connecting…'), findsOneWidget);
     answer.complete();
     await tester.pumpAndSettle();
-    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+    expect(find.text(routeMarker('/frame')), findsOneWidget);
     expect(provider.isConnected, isTrue);
     final saved = await SavedDevices.load();
     expect(saved.single.name, 'Living room');
@@ -330,7 +331,10 @@ void main() {
       passwords: {'hotspot_password:$kHotspotHost:80:PhotoFrame - 1A2B': 'p'},
     );
     await open(tester);
+    await tapAndSettle(tester, find.byTooltip('Options for Booth'));
     expect(find.text('PhotoFrame - 1A2B'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
     await tapAndSettle(tester, find.text('Booth'));
     expect(find.textContaining('Wake it with its button'), findsOneWidget);
   });
@@ -359,7 +363,7 @@ void main() {
       expect(find.textContaining('Frame is password-protected'), findsOne);
       await tester.enterText(find.byType(TextField), 'pw');
       await tapAndSettle(tester, find.text('Connect'));
-      expect(find.text(routeMarker('/gallery')), findsOneWidget);
+      expect(find.text(routeMarker('/frame')), findsOneWidget);
       expect((await SavedDevices.load()).single.password, 'pw');
     });
 
@@ -376,7 +380,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'pw');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
-      expect(find.text(routeMarker('/gallery')), findsOneWidget);
+      expect(find.text(routeMarker('/frame')), findsOneWidget);
     });
 
     testWidgets('cancelling the prompt leaves the frame', (tester) async {
@@ -398,7 +402,7 @@ void main() {
       await open(tester);
       await tapAndSettle(tester, find.text('Study'));
       expect(find.text('Password Required'), findsNothing);
-      expect(find.text(routeMarker('/gallery')), findsOneWidget);
+      expect(find.text(routeMarker('/frame')), findsOneWidget);
     });
 
     testWidgets('typing a saved frame\'s address reuses its password', (
@@ -410,7 +414,7 @@ void main() {
       );
       // A discovered frame hides the manual entry; none here.
       await open(tester);
-      await tapAndSettle(tester, find.text('Enter IP address manually'));
+      await tapAndSettle(tester, find.text('Enter an address'));
       await tester.enterText(find.byType(TextField), ' frame ');
       await tapAndSettle(tester, find.text('Connect'));
       expect(find.text('Password Required'), findsNothing);
@@ -432,7 +436,7 @@ void main() {
         },
       );
       await open(tester);
-      await tapAndSettle(tester, find.text('Enter IP address manually'));
+      await tapAndSettle(tester, find.text('Enter an address'));
       await tester.enterText(find.byType(TextField), kHotspotHost);
       await tapAndSettle(tester, find.text('Connect'));
       expect(
@@ -446,21 +450,21 @@ void main() {
 
   testWidgets('manual entry connects to the typed address', (tester) async {
     await open(tester);
-    await tapAndSettle(tester, find.text('Enter IP address manually'));
-    expect(find.text('Manual Connection'), findsOneWidget);
+    await tapAndSettle(tester, find.text('Enter an address'));
+    expect(find.text('Enter its address'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'frame');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
-    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+    expect(find.text(routeMarker('/frame')), findsOneWidget);
     expect(provider.device!.host, 'frame');
   });
 
   testWidgets('manual entry with nothing typed does nothing', (tester) async {
     await open(tester);
-    await tapAndSettle(tester, find.text('Enter IP address manually'));
+    await tapAndSettle(tester, find.text('Enter an address'));
     await tapAndSettle(tester, find.text('Connect'));
     expect(frame.requests, isEmpty);
-    await tapAndSettle(tester, find.text('Enter IP address manually'));
+    await tapAndSettle(tester, find.text('Enter an address'));
     await tapAndSettle(tester, find.text('Cancel'));
     expect(frame.requests, isEmpty);
   });
@@ -476,7 +480,8 @@ void main() {
       passwords: {'frame_password:study.local:80': 'pw'},
     );
     await open(tester);
-    await tapAndSettle(tester, find.byTooltip('Remove').first);
+    await tapAndSettle(tester, find.byTooltip('Options for Study'));
+    await tapAndSettle(tester, find.text('Remove from this app'));
     expect(find.text('Study'), findsNothing);
     expect(find.text('Hall'), findsOneWidget);
     expect((await SavedDevices.load()).map((d) => d.host), ['hall.local']);
@@ -497,7 +502,8 @@ void main() {
     ]);
     await open(tester);
     expect(find.text('hotspot-secret'), findsNothing);
-    await tapAndSettle(tester, find.byTooltip('Show hotspot details'));
+    await tapAndSettle(tester, find.byTooltip('Options for Booth'));
+    await tapAndSettle(tester, find.text('Show hotspot details'));
     expect(find.text('hotspot-secret'), findsOneWidget);
     expect(frame.requests, isEmpty);
   });
@@ -515,7 +521,7 @@ void main() {
       ),
     );
     await open(tester);
-    await tapAndSettle(tester, find.byTooltip('Set up new device'));
+    await tapAndSettle(tester, find.byTooltip('Set up a frame'));
     expect(find.byType(ProvisioningScreen), findsOneWidget);
 
     // A frame setup saved (a standalone hotspot one) is listed on return
@@ -540,7 +546,7 @@ void main() {
         ),
       );
       await open(tester);
-      await tapAndSettle(tester, find.byTooltip('Set up new device'));
+      await tapAndSettle(tester, find.byTooltip('Set up a frame'));
       tester
           .widget<ProvisioningScreen>(find.byType(ProvisioningScreen))
           .onConfigured!(name, 'PhotoFrame - 1A2B3');
@@ -564,15 +570,15 @@ void main() {
       expect(discovery.awaited, [('Hall', 'PhotoFrame - 1A2B3')]);
       expect(discovery.searches, 1);
       expect(find.text('Hall'), findsOneWidget);
-      expect(find.textContaining('Starting up'), findsOneWidget);
+      expect(find.textContaining('Joining your WiFi'), findsOneWidget);
 
       discovery.announce(hall);
       discovery.frameUp.complete((device: hall, info: info));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Starting up'), findsNothing);
-      // Under Devices, not the discovered ones
-      expect(find.textContaining('hall.local'), findsOneWidget);
-      expect(find.text('hall.local:80'), findsNothing);
+      expect(find.textContaining('Joining your WiFi'), findsNothing);
+      // On the wall, not among those found nearby
+      expect(find.widgetWithText(FrameTile, 'Hall'), findsOneWidget);
+      expect(find.text('hall.local'), findsNothing);
       final kept = (await SavedDevices.load()).single;
       expect((kept.name, kept.id), ('Hall', 'aabbccd1a2b3'));
       expect(
@@ -623,7 +629,7 @@ void main() {
       discovery.frameUp.complete((device: hall, info: null));
       await tester.pumpAndSettle();
       expect(await SavedDevices.load(), isEmpty);
-      expect(find.text('hall.local:80'), findsOneWidget);
+      expect(find.text('hall.local'), findsOneWidget);
     });
 
     testWidgets('that stays away is reported', (tester) async {
@@ -631,7 +637,7 @@ void main() {
       discovery.frameUp.complete(null);
       await tester.pumpAndSettle();
       expect(find.textContaining('Hall is not online yet'), findsOneWidget);
-      expect(find.text('No new devices found.'), findsOneWidget);
+      expect(find.text('No frames here yet'), findsOneWidget);
       expect(discovery.searches, 2);
     });
 
@@ -640,7 +646,7 @@ void main() {
     ) async {
       await setUpFrame(tester, 'Hall');
       final first = discovery.frameUp;
-      await tester.tap(find.byTooltip('Set up new device'));
+      await tester.tap(find.byTooltip('Set up a frame'));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       tester
@@ -651,11 +657,11 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       first.complete(null);
       await tester.pump();
-      expect(find.textContaining('Starting up'), findsOneWidget);
+      expect(find.textContaining('Joining your WiFi'), findsOneWidget);
       expect(find.textContaining('not online yet'), findsNothing);
       discovery.frameUp.complete((device: hall, info: info));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Starting up'), findsNothing);
+      expect(find.textContaining('Joining your WiFi'), findsNothing);
     });
 
     testWidgets('keeping a name the app does not know is only searched for', (
@@ -671,7 +677,7 @@ void main() {
     late FakeBle ble;
     const ssid = 'PhotoFrame - 1A2B3';
     const hall = Device(name: 'Hall', host: 'frame', id: 'aabbccd1a2b3');
-    const asleep = 'Asleep · Tap to wake';
+    const asleep = 'Asleep, tap to wake';
 
     setUp(() {
       ble = FakeBle()
@@ -770,12 +776,12 @@ void main() {
       ble.granted = ble.permission = false;
       await open(tester);
       expect(ble.calls, isEmpty);
-      await tapAndSettle(tester, find.byTooltip('Look for sleeping frames'));
+      await tapAndSettle(tester, find.text('Find sleeping frames'));
       expect(ble.calls, ['permissions']);
       expect(find.textContaining('Allow Bluetooth access'), findsOneWidget);
 
       ble.permission = true;
-      await tapAndSettle(tester, find.byTooltip('Look for sleeping frames'));
+      await tapAndSettle(tester, find.text('Find sleeping frames'));
       expect(find.text('Frame 1A2B3'), findsOneWidget);
       await search(tester);
     });
@@ -789,7 +795,7 @@ void main() {
       await search(tester);
       expect(find.text('Frame 1A2B3'), findsOneWidget);
       ble.named = {};
-      await tapAndSettle(tester, find.byTooltip('Look for sleeping frames'));
+      await tapAndSettle(tester, find.text('Find sleeping frames'));
       await search(tester);
       expect(find.text('Frame 1A2B3'), findsNothing);
     });

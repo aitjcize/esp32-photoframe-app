@@ -11,6 +11,7 @@ import '../models/config.dart';
 import '../models/device.dart';
 import '../models/wifi_network.dart';
 import '../services/api_client.dart';
+import '../services/frame_pictures.dart';
 import '../services/hotspot_wifi.dart';
 import '../services/saved_devices.dart';
 import '../services/wifi_binding.dart';
@@ -410,7 +411,7 @@ class DeviceProvider extends ChangeNotifier {
   }
 
   List<Album> _albums = [];
-  String? _currentImage;
+  Uint8List? _picture;
   bool _loading = false;
   String? _error;
   Timer? _keepAliveTimer;
@@ -486,7 +487,9 @@ class DeviceProvider extends ChangeNotifier {
   SensorInfo? get sensorInfo => _sensorInfo;
   DeviceConfig? get config => _config;
   List<Album> get albums => _albums;
-  String? get currentImage => _currentImage;
+
+  /// The picture on the frame, or the last one seen there
+  Uint8List? get picture => _picture;
   bool get loading => _loading;
   String? get error => _error;
   bool get isConnected => _device != null && _systemInfo != null;
@@ -522,7 +525,10 @@ class DeviceProvider extends ChangeNotifier {
     _apiClient = null;
     // Settings shown for the previous frame say nothing about this one, and
     // would offer it options its firmware may not have.
-    if (_device != device) _config = null;
+    if (_device != device) {
+      _config = null;
+      _picture = null;
+    }
     _device = device;
     _wakeTarget = null;
     _systemInfo = null;
@@ -1015,7 +1021,7 @@ class DeviceProvider extends ChangeNotifier {
     _sensorInfo = null;
     _config = null;
     _albums = [];
-    _currentImage = null;
+    _picture = null;
     _error = null;
     _processingSettings = null;
     _paletteSettings = null;
@@ -1213,7 +1219,7 @@ class DeviceProvider extends ChangeNotifier {
         _refreshBattery(),
         _refreshConfig(),
         _refreshAlbums(),
-        _refreshCurrentImage(),
+        _refreshPicture(),
       ]);
     } catch (e) {
       // Same as the keep-alive path: raise it now, so the gallery goes back
@@ -1344,19 +1350,8 @@ class DeviceProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> rotateImage() async {
-    if (_apiClient == null) return;
-    try {
-      await _apiClient!.rotate();
-      await _refreshCurrentImage();
-      notifyListeners();
-    } on FrameAsleepException {
-      rethrow; // not shown as done
-    } catch (e) {
-      _error = e.toString();
-      notifyListeners();
-    }
-  }
+  /// Has the frame show its next picture; see [refreshPicture].
+  Future<void> rotateImage() async => _apiClient?.rotate();
 
   Future<void> _refreshBattery() async {
     try {
@@ -1502,10 +1497,26 @@ class DeviceProvider extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> _refreshCurrentImage() async {
+  Future<void> _refreshPicture() async {
+    final client = _apiClient, device = _device;
+    if (client == null || device == null) return;
     try {
-      _currentImage = await _apiClient!.getCurrentImage();
-    } catch (_) {}
+      final saved = _picture ?? await FramePictures.load(device);
+      if (!_isCurrent(client)) return;
+      _picture = saved;
+      final picture = await client.getCurrentImage();
+      if (!_isCurrent(client) || picture.isEmpty) return;
+      _picture = picture;
+      await FramePictures.save(device, picture);
+    } catch (_) {
+      // Asleep, or nothing to show: the last one stays
+    }
+  }
+
+  /// Reads the picture again, after something changed what the frame shows.
+  Future<void> refreshPicture() async {
+    await _refreshPicture();
+    if (!_disposed) notifyListeners();
   }
 
   @override

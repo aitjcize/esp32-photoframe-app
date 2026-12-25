@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/gallery_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_gallery.dart';
@@ -20,6 +21,7 @@ import '../support/harness.dart';
 void main() {
   late FakeFrame frame;
   late FakeServer server;
+  late DeviceProvider frames;
 
   setUp(() {
     resetStorage();
@@ -56,7 +58,7 @@ void main() {
       now: () => server.now,
     );
     if (connect) await provider.connect('nas.local', 'admin', 'pw');
-    final frames = await connectedProvider(frame, device: device);
+    frames = await connectedProvider(frame, device: device);
     await pumpScreen(tester, frames, const GalleryScreen(), server: provider);
     await tester.pumpAndSettle();
     return provider;
@@ -96,11 +98,11 @@ void main() {
   ) async {
     await openServer(tester);
     expect(find.byType(ServerGallery), findsOneWidget);
-    expect(find.byTooltip('Pick & process image'), findsNothing);
+    expect(find.text('Add photo'), findsNothing);
     await tap(tester, find.text('On frame'));
     expect(find.byType(ServerGallery), findsNothing);
     expect(find.text('Default'), findsOneWidget);
-    expect(find.byTooltip('Pick & process image'), findsOneWidget);
+    expect(find.text('Add photo'), findsOneWidget);
   });
 
   testWidgets('shows the photos, signed in, and each album', (tester) async {
@@ -147,7 +149,7 @@ void main() {
     await tap(tester, find.text('Show on frame'));
     expect(server.calls.last, 'POST /api/devices/4/push');
     expect(server.bodies.last, {'image_id': 11});
-    expect(find.text('Display updated'), findsOneWidget);
+    expect(find.text('The frame shows the new picture'), findsOneWidget);
   });
 
   testWidgets('wakes a sleeping frame before showing a photo on it', (
@@ -167,7 +169,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(ble.calls, contains('withResponse 1'));
     expect(server.calls, ['GET /api/devices', 'POST /api/devices/4/push']);
-    expect(find.text('Display updated'), findsOneWidget);
+    expect(find.text('The frame shows the new picture'), findsOneWidget);
   });
 
   testWidgets('shows nothing on a frame left meanwhile', (tester) async {
@@ -180,6 +182,8 @@ void main() {
     await tester.tap(find.text('Show on frame'));
     await tester.pump();
     await tap(tester, find.byIcon(Icons.arrow_back));
+    // As the list of frames does on return
+    frames.disconnect();
     // The next frame's
     ScaffoldMessenger.of(tester.element(find.text(routeMarker('/devices'))))
       ..removeCurrentSnackBar()
@@ -191,7 +195,7 @@ void main() {
     expect(find.text('another frame'), findsOneWidget);
     await tester.pumpAndSettle();
     expect(server.calls, isEmpty);
-    expect(find.text('Display updated'), findsNothing);
+    expect(find.text('The frame shows the new picture'), findsNothing);
   });
 
   testWidgets('goes back to all photos when the album is gone', (tester) async {
@@ -269,7 +273,7 @@ void main() {
     server.uploadsLeft = 1;
     await openServer(tester);
     await tap(tester, find.text('Trips'));
-    await tap(tester, find.byTooltip('Upload to the server'));
+    await tap(tester, find.text('Add photos'));
     await tap(tester, find.text('Choose photos'));
     final sent = server.bodies.whereType<String>().first;
     expect(sent, contains('name="album_id"\r\n\r\n1\r\n'));
@@ -278,14 +282,14 @@ void main() {
       find.text('Uploaded 1 of 2: uploaded file is not a supported image'),
       findsOneWidget,
     );
-    expect(find.byTooltip('Upload to the server'), findsOneWidget);
+    expect(find.text('Add photos'), findsOneWidget);
   });
 
   testWidgets('moves and deletes its own photos only', (tester) async {
     await openServer(tester);
     await tap(tester, photo(12));
     expect(find.byTooltip('Delete from the server'), findsNothing);
-    await tap(tester, find.text('Close'));
+    await tap(tester, find.byType(CloseButton));
 
     await tap(tester, photo(11));
     await tap(tester, find.byTooltip('Move to an album'));

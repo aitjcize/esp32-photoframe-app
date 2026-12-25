@@ -1,8 +1,6 @@
-import 'dart:typed_data';
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
@@ -11,12 +9,21 @@ import '../providers/device_provider.dart';
 import '../providers/server_provider.dart';
 import '../services/api_client.dart' show ApiException, FrameAsleepException;
 import '../services/saved_devices.dart';
+import '../widgets/add_sheet.dart';
+import '../widgets/now_showing.dart';
 import 'ai_generation_screen.dart';
+import 'frame_screen.dart';
+import 'photo_view.dart';
 import 'preview_screen.dart';
 import 'server_gallery.dart';
 
 class GalleryScreen extends StatefulWidget {
-  const GalleryScreen({super.key});
+  const GalleryScreen({super.key, this.bottomBar, this.active = true});
+
+  final Widget? bottomBar;
+
+  /// Whether it is on screen, rather than behind the settings
+  final bool active;
 
   @override
   State<GalleryScreen> createState() => _GalleryScreenState();
@@ -99,41 +106,36 @@ class _GalleryScreenState extends State<GalleryScreen> {
     }
   }
 
-  Future<void> _rotateImage() async {
+  bool _updating = false;
+
+  /// Has the frame redraw its panel by [change], and says how that went.
+  Future<void> _update(Future<void> Function(DeviceProvider) change) async {
     final provider = context.read<DeviceProvider>();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Row(
-          children: [
-            SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            SizedBox(width: 12),
-            Text('Updating display...'),
-          ],
-        ),
-        duration: Duration(seconds: 60),
-      ),
-    );
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _updating = true);
+    String? problem;
     try {
-      await provider.rotateImage();
-      if (mounted) {
-        ScaffoldMessenger.of(context).hideCurrentSnackBar();
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Display updated')));
-      }
+      await change(provider);
+      await provider.refreshPicture();
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).hideCurrentSnackBar();
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Failed: $e')));
-      }
+      problem = '$e';
     }
+    if (!mounted) return;
+    setState(() => _updating = false);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            problem == null
+                ? 'The frame shows the new picture'
+                : 'The frame was not updated: $problem',
+          ),
+        ),
+      );
   }
+
+  Future<void> _nextPicture() => _update((provider) => provider.rotateImage());
 
   Future<void> _openAiGeneration() async {
     final imageBytes = await Navigator.push<Uint8List>(
@@ -164,28 +166,18 @@ class _GalleryScreenState extends State<GalleryScreen> {
     }
   }
 
-  Future<void> _showImageSourcePicker() async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.camera_alt),
-              title: const Text('Take Photo'),
-              onTap: () => Navigator.pop(context, ImageSource.camera),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library),
-              title: const Text('Choose from Gallery'),
-              onTap: () => Navigator.pop(context, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (source != null) _pickAndProcess(source);
+  Future<void> _add() async {
+    final source = await showAddSheet(context, ai: true);
+    if (!mounted) return;
+    switch (source) {
+      case PhotoSource.library:
+        await _pickAndProcess(ImageSource.gallery);
+      case PhotoSource.camera:
+        await _pickAndProcess(ImageSource.camera);
+      case PhotoSource.ai:
+        await _openAiGeneration();
+      case null:
+    }
   }
 
   Future<void> _pickAndProcess(ImageSource source) async {
@@ -219,90 +211,58 @@ class _GalleryScreenState extends State<GalleryScreen> {
     }
   }
 
-  Future<void> _onImageTap(PhotoInfo image) async {
+  CachedNetworkImageProvider? _thumbnail(PhotoInfo image) {
     final provider = context.read<DeviceProvider>();
-    final thumbPath = image.thumbnail != null
-        ? '${image.album}/${image.thumbnail}'
-        : image.filepath;
-    final imageUrl = provider.apiClient!.getImageUrl(thumbPath);
-    final imageHeaders = provider.apiClient!.imageHeaders;
+    final client = provider.apiClient;
+    if (client == null) return null;
+    final url = client.getImageUrl(
+      image.thumbnail != null
+          ? '${image.album}/${image.thumbnail}'
+          : image.filepath,
+    );
+    return CachedNetworkImageProvider(
+      url,
+      headers: client.imageHeaders,
+      cacheKey: provider.imageCacheKey(url),
+    );
+  }
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Display Image'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: CachedNetworkImage(
-                imageUrl: imageUrl,
-                httpHeaders: imageHeaders,
-                cacheKey: context.read<DeviceProvider>().imageCacheKey(
-                  imageUrl,
-                ),
-                fit: BoxFit.contain,
-                placeholder: (_, _) => const SizedBox(
-                  height: 100,
-                  child: Center(child: CircularProgressIndicator()),
-                ),
-                errorWidget: (_, _, _) =>
-                    const Icon(Icons.broken_image, size: 48),
+  Future<void> _onImageTap(PhotoInfo image) async {
+    final thumbnail = _thumbnail(image);
+    if (thumbnail == null) return;
+    final action = await Navigator.push<_PhotoAction>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PhotoView(
+          heroTag: image.filepath,
+          image: thumbnail,
+          show: _PhotoAction.show,
+          actions: [
+            if (context.read<DeviceProvider>().albums.length > 1)
+              (
+                icon: Icons.drive_file_move_outline,
+                label: 'Move to an album',
+                action: _PhotoAction.move,
               ),
+            (
+              icon: Icons.delete_outline,
+              label: 'Delete from the frame',
+              action: _PhotoAction.delete,
             ),
-            const SizedBox(height: 12),
-            const Text('Display this image on the photoframe?'),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Display'),
-          ),
-        ],
       ),
     );
-
-    if (confirmed != true || !mounted) return;
-
-    // Show persistent updating status
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Row(
-          children: [
-            SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            SizedBox(width: 12),
-            Text('Updating display...'),
-          ],
-        ),
-        duration: Duration(seconds: 60), // stays until replaced
-      ),
-    );
-
-    try {
-      await provider.apiClient!.displayByPath(image.filepath);
-      if (mounted) {
-        ScaffoldMessenger.of(context).hideCurrentSnackBar();
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Display updated')));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).hideCurrentSnackBar();
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Failed: $e')));
-      }
+    if (!mounted || action == null) return;
+    switch (action) {
+      case _PhotoAction.show:
+        await _update(
+          (provider) => provider.apiClient!.displayByPath(image.filepath),
+        );
+      case _PhotoAction.move:
+        await _moveImages({image.filepath});
+      case _PhotoAction.delete:
+        await _deleteImages({image.filepath});
     }
   }
 
@@ -311,7 +271,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('New Album'),
+        title: const Text('New album'),
         content: TextField(
           controller: nameController,
           decoration: const InputDecoration(
@@ -381,7 +341,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Album'),
+        title: const Text('Delete album'),
         content: Text('Delete album "$albumName" and all its images?'),
         actions: [
           TextButton(
@@ -426,13 +386,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
     }
   }
 
-  Future<void> _moveSelectedImages() async {
+  Future<void> _moveImages(Set<String> images) async {
     final provider = context.read<DeviceProvider>();
-    // The selection outlives switching albums: leave out only an album that
+    // A selection outlives switching albums: leave out only an album that
     // holds all of it
     final targets = provider.albums
         .map((a) => a.name)
-        .where((name) => !_selectedImages.every((p) => p.startsWith('$name/')))
+        .where((name) => !images.every((p) => p.startsWith('$name/')))
         .toList();
     final target = await showDialog<String>(
       context: context,
@@ -453,9 +413,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
     if (api == null) return;
 
     // Those already there stay put
-    final toMove = _selectedImages
-        .where((p) => !p.startsWith('$target/'))
-        .toList();
+    final toMove = images.where((p) => !p.startsWith('$target/')).toList();
     final count = toMove.length;
     int moved = 0;
     var asleep = false;
@@ -478,8 +436,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
         SnackBar(
           content: Text(
             reason == null
-                ? 'Moved $moved image(s) to $target'
-                : 'Moved $moved of $count image(s) to $target: $reason',
+                ? 'Moved ${_photos(moved)} to $target'
+                : 'Moved $moved of ${_photos(count)} to $target: $reason',
           ),
         ),
       );
@@ -487,13 +445,17 @@ class _GalleryScreenState extends State<GalleryScreen> {
     }
   }
 
-  Future<void> _deleteSelectedImages() async {
-    final count = _selectedImages.length;
+  Future<void> _deleteImages(Set<String> images) async {
+    final count = images.length;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Images'),
-        content: Text('Delete $count selected image(s)?'),
+        title: Text(
+          count == 1 ? 'Delete this photo?' : 'Delete $count photos?',
+        ),
+        content: Text(
+          '${count == 1 ? 'It is' : 'They are'} deleted from the frame.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -518,7 +480,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
 
     int deleted = 0;
     FrameAsleepException? asleep;
-    for (final filepath in _selectedImages.toList()) {
+    for (final filepath in images.toList()) {
       try {
         await api.deleteImage(filepath);
         deleted++;
@@ -533,7 +495,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Deleted $deleted image(s)${asleep == null ? '' : ': $asleep'}',
+            'Deleted ${_photos(deleted)}${asleep == null ? '' : ': $asleep'}',
           ),
         ),
       );
@@ -545,12 +507,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
   Widget build(BuildContext context) {
     final provider = context.watch<DeviceProvider>();
     final albums = provider.albums;
-    final battery = provider.batteryInfo;
-    final sysInfo = provider.systemInfo;
 
     // Navigate back if device goes offline (once only), which also closes an
     // editor open above. One that can be woken needs neither.
-    if (provider.deviceOffline && !provider.asleep && !_navigatingAway) {
+    if (provider.deviceOffline &&
+        !provider.asleep &&
+        widget.active &&
+        !_navigatingAway) {
       _navigatingAway = true;
       // Read before disconnect(), which clears it. A frame that started asking
       // for a password is not offline, and saying so would send the owner
@@ -559,7 +522,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           provider.disconnect();
-          context.go('/devices');
+          leaveFrame(context);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
@@ -612,294 +575,315 @@ class _GalleryScreenState extends State<GalleryScreen> {
         provider.device?.isHotspot != true;
     final onServer = _onServer && hasServer;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: _isSelecting
-            ? Text('${_selectedImages.length} selected')
-            : Text(sysInfo?.deviceName ?? 'PhotoFrame'),
-        leading: _isSelecting
-            ? IconButton(
-                icon: const Icon(Icons.close),
-                onPressed: () => setState(() => _selectedImages.clear()),
-              )
-            : IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () {
-                  provider.disconnect();
-                  context.go('/devices');
-                },
-              ),
-        actions: _isSelecting
-            ? [
-                IconButton(
-                  icon: const Icon(Icons.select_all),
-                  onPressed: () => setState(() {
-                    if (_selectedImages.length == _images.length) {
-                      _selectedImages.clear();
-                    } else {
-                      _selectedImages.addAll(_images.map((i) => i.filepath));
-                    }
-                  }),
-                  tooltip: 'Select all',
-                ),
-                if (albums.length > 1)
-                  IconButton(
-                    icon: const Icon(Icons.drive_file_move_outline),
-                    onPressed: _moveSelectedImages,
-                    tooltip: 'Move selected',
-                  ),
-                IconButton(
-                  icon: const Icon(Icons.delete),
-                  onPressed: _deleteSelectedImages,
-                  tooltip: 'Delete selected',
-                ),
-              ]
-            : [
-                // Rotate button
-                IconButton(
-                  icon: const Icon(Icons.skip_next),
-                  onPressed: () => _rotateImage(),
-                  tooltip: 'Next image',
-                ),
-                // Battery icon
-                if (battery != null && battery.batteryConnected)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: Tooltip(
-                      message:
-                          '${battery.level}% ${battery.charging ? "(charging)" : ""}',
-                      child: Icon(
-                        battery.charging
-                            ? Icons.battery_charging_full
-                            : battery.level > 75
-                            ? Icons.battery_full
-                            : battery.level > 50
-                            ? Icons.battery_5_bar
-                            : battery.level > 25
-                            ? Icons.battery_3_bar
-                            : Icons.battery_1_bar,
-                        color: battery.level <= 20
-                            ? Theme.of(context).colorScheme.error
-                            : null,
-                      ),
-                    ),
-                  ),
-              ],
-      ),
-      body: Column(
-        children: [
-          if (hasServer)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('On frame')),
-                    ButtonSegment(value: true, label: Text('Server')),
-                  ],
-                  selected: {onServer},
-                  onSelectionChanged: (choice) => setState(() {
-                    _onServer = choice.single;
-                    _selectedImages.clear();
-                  }),
-                ),
-              ),
-            ),
-          if (onServer) const Expanded(child: ServerGallery()),
-          if (!onServer) ...[
-            // Album selector
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 44,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-                itemCount: albums.length + 1, // +1 for "new album" button
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  if (index == albums.length) {
-                    return _NewAlbumButton(onPressed: _createAlbum);
-                  }
-                  final album = albums[index];
-                  return _AlbumChip(
-                    album: album,
-                    selected: album.name == _selectedAlbum,
-                    onTap: () => _selectAlbum(album.name, tapped: true),
-                    onToggleEnabled: (value) =>
-                        _toggleAlbumEnabled(album, value),
-                    onDelete: album.name == 'Default'
-                        ? null
-                        : () => _deleteAlbum(album.name),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Divider(height: 1),
-
-            // Image grid
-            Expanded(
-              child: _loadingImages
-                  ? const Center(child: CircularProgressIndicator())
-                  : _images.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.photo_library_outlined,
-                            size: 48,
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(height: 8),
-                          const Text('No images in this album'),
-                        ],
-                      ),
-                    )
-                  : RefreshIndicator(
-                      onRefresh: () =>
-                          _selectAlbum(_selectedAlbum!, refresh: true),
-                      child: GridView.builder(
-                        padding: const EdgeInsets.all(8),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 3,
-                              crossAxisSpacing: 4,
-                              mainAxisSpacing: 4,
-                            ),
-                        itemCount: _images.length,
-                        itemBuilder: (context, index) {
-                          // Leaving disconnects first, and the grid can still
-                          // rebuild on its way off screen.
-                          final client = provider.apiClient;
-                          if (client == null) {
-                            return Container(
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.surfaceContainerHighest,
-                            );
-                          }
-                          final image = _images[index];
-                          final thumbPath = image.thumbnail != null
-                              ? '${image.album}/${image.thumbnail}'
-                              : image.filepath;
-                          final imageUrl = client.getImageUrl(thumbPath);
-                          final imageHeaders = client.imageHeaders;
-                          final isSelected = _selectedImages.contains(
-                            image.filepath,
-                          );
-                          return GestureDetector(
-                            onTap: _isSelecting
-                                ? () => setState(() {
-                                    if (isSelected) {
-                                      _selectedImages.remove(image.filepath);
-                                    } else {
-                                      _selectedImages.add(image.filepath);
-                                    }
-                                  })
-                                : () => _onImageTap(image),
-                            onLongPress: () {
-                              if (!_isSelecting) {
-                                setState(
-                                  () => _selectedImages.add(image.filepath),
-                                );
-                              }
-                            },
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                CachedNetworkImage(
-                                  imageUrl: imageUrl,
-                                  httpHeaders: imageHeaders,
-                                  cacheKey: context
-                                      .read<DeviceProvider>()
-                                      .imageCacheKey(imageUrl),
-                                  fit: BoxFit.cover,
-                                  placeholder: (_, _) => Container(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.surfaceContainerHighest,
-                                  ),
-                                  errorWidget: (_, _, _) => Container(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.surfaceContainerHighest,
-                                    child: const Icon(Icons.broken_image),
-                                  ),
-                                ),
-                                if (isSelected)
-                                  Container(
-                                    color: Theme.of(context).colorScheme.primary
-                                        .withValues(alpha: 0.3),
-                                    alignment: Alignment.bottomRight,
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(4),
-                                      child: Icon(
-                                        Icons.check_circle,
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.primary,
-                                        size: 24,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-            ),
+    final album = albums.where((a) => a.name == _selectedAlbum).firstOrNull;
+    return PopScope(
+      canPop: !_isSelecting || !widget.active,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) setState(_selectedImages.clear);
+      },
+      child: Scaffold(
+        appBar: _isSelecting ? _selectionBar(albums) : _frameBar(provider),
+        body: Column(
+          children: [
+            NowShowing(onNext: _nextPicture, busy: _updating),
+            if (hasServer) _placeSwitch(onServer),
+            if (onServer)
+              const Expanded(child: ServerGallery())
+            else ...[
+              _albumChips(albums),
+              if (album != null) _albumLine(album),
+              Expanded(child: _grid(provider)),
+            ],
           ],
+        ),
+        // The server's photos have their own
+        floatingActionButton: onServer || _isSelecting
+            ? null
+            : FloatingActionButton.extended(
+                onPressed: _add,
+                icon: const Icon(Icons.add),
+                label: const Text('Add photo'),
+              ),
+        bottomNavigationBar: widget.bottomBar,
+      ),
+    );
+  }
+
+  // Leaving clears the frame while its screen still slides away
+  String _name = '';
+
+  AppBar _frameBar(DeviceProvider provider) {
+    _name = provider.systemInfo?.deviceName ?? _name;
+    final battery = provider.batteryInfo;
+    return AppBar(
+      title: Text(_name.isEmpty ? 'Frame' : _name),
+      leading: BackButton(onPressed: () => leaveFrame(context)),
+      actions: [
+        if (battery != null && battery.batteryConnected)
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Tooltip(
+              message:
+                  '${battery.level}%${battery.charging ? ' (charging)' : ''}',
+              child: Icon(
+                battery.charging
+                    ? Icons.battery_charging_full
+                    : battery.level > 75
+                    ? Icons.battery_full
+                    : battery.level > 50
+                    ? Icons.battery_5_bar
+                    : battery.level > 25
+                    ? Icons.battery_3_bar
+                    : Icons.battery_1_bar,
+                color: battery.level <= 20
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  AppBar _selectionBar(List<Album> albums) => AppBar(
+    title: Text('${_selectedImages.length} selected'),
+    leading: IconButton(
+      icon: const Icon(Icons.close),
+      tooltip: 'Stop selecting',
+      onPressed: () => setState(_selectedImages.clear),
+    ),
+    actions: [
+      IconButton(
+        icon: const Icon(Icons.select_all),
+        onPressed: () => setState(() {
+          if (_selectedImages.length == _images.length) {
+            _selectedImages.clear();
+          } else {
+            _selectedImages.addAll(_images.map((i) => i.filepath));
+          }
+        }),
+        tooltip: 'Select all',
+      ),
+      if (albums.length > 1)
+        IconButton(
+          icon: const Icon(Icons.drive_file_move_outline),
+          onPressed: () => _moveImages(_selectedImages),
+          tooltip: 'Move selected',
+        ),
+      IconButton(
+        icon: const Icon(Icons.delete_outline),
+        onPressed: () => _deleteImages(_selectedImages),
+        tooltip: 'Delete selected',
+      ),
+    ],
+  );
+
+  Widget _placeSwitch(bool onServer) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+    child: SizedBox(
+      width: double.infinity,
+      child: SegmentedButton<bool>(
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment(value: false, label: Text('On frame')),
+          ButtonSegment(value: true, label: Text('Server')),
+        ],
+        selected: {onServer},
+        onSelectionChanged: (choice) => setState(() {
+          _onServer = choice.single;
+          _selectedImages.clear();
+        }),
+      ),
+    ),
+  );
+
+  Widget _albumChips(List<Album> albums) => SizedBox(
+    height: 52,
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      children: [
+        for (final album in albums)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              avatar: album.enabled
+                  ? null
+                  : const Icon(Icons.pause, semanticLabel: 'Not in rotation'),
+              label: Text(album.name),
+              selected: album.name == _selectedAlbum,
+              onSelected: (_) => _selectAlbum(album.name, tapped: true),
+            ),
+          ),
+        ActionChip(
+          avatar: const Icon(Icons.add),
+          label: const Text('New album'),
+          onPressed: _createAlbum,
+        ),
+      ],
+    ),
+  );
+
+  /// The open album: how much is in it, whether the frame picks from it.
+  Widget _albumLine(Album album) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 4, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _loadingImages ? '' : _photos(_images.length),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          MergeSemantics(
+            child: Row(
+              children: [
+                Text('In rotation', style: theme.textTheme.bodyMedium),
+                Transform.scale(
+                  scale: 0.8,
+                  child: Switch(
+                    value: album.enabled,
+                    onChanged: (v) => _toggleAlbumEnabled(album, v),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (album.name == 'Default')
+            const SizedBox(width: 12)
+          else
+            IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: 'Delete this album',
+              onPressed: () => _deleteAlbum(album.name),
+            ),
         ],
       ),
-      // The server's photos have their own
-      floatingActionButton: onServer
-          ? null
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FloatingActionButton.small(
-                  heroTag: 'ai',
-                  onPressed: _openAiGeneration,
-                  tooltip: 'AI generate image',
-                  child: const Icon(Icons.auto_awesome),
+    );
+  }
+
+  Widget _grid(DeviceProvider provider) {
+    final scheme = Theme.of(context).colorScheme;
+    if (_loadingImages) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return RefreshIndicator(
+      onRefresh: () async {
+        if (_selectedAlbum case final album?) {
+          await _selectAlbum(album, refresh: true);
+        }
+      },
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          if (_images.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(32, 0, 32, 88),
+                  child: Text(
+                    'No photos in this album yet',
+                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  ),
                 ),
-                const SizedBox(height: 8),
-                FloatingActionButton(
-                  heroTag: 'pick',
-                  onPressed: _showImageSourcePicker,
-                  tooltip: 'Pick & process image',
-                  child: const Icon(Icons.add_photo_alternate),
-                ),
-              ],
+              ),
             ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: 0,
-        onDestinationSelected: (index) {
-          switch (index) {
-            case 0:
-              break;
-            case 1:
-              // Nothing to show there yet: it fell asleep before saying
-              if (provider.config == null) provider.refreshConfig(wake: true);
-              context.go('/settings');
-          }
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.photo_library),
-            label: 'Gallery',
+          SliverPadding(
+            // Room for the button
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
+            sliver: SliverGrid.builder(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 150,
+                crossAxisSpacing: 6,
+                mainAxisSpacing: 6,
+              ),
+              itemCount: _images.length,
+              itemBuilder: (context, index) => _tile(_images[index]),
+            ),
           ),
-          NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
+        ],
+      ),
+    );
+  }
+
+  static String _photos(int count) => count == 1 ? '1 photo' : '$count photos';
+
+  void _toggleSelected(PhotoInfo image) => setState(() {
+    if (!_selectedImages.remove(image.filepath)) {
+      _selectedImages.add(image.filepath);
+    }
+  });
+
+  Widget _tile(PhotoInfo image) {
+    final scheme = Theme.of(context).colorScheme;
+    final blank = ColoredBox(color: scheme.surfaceContainerHighest);
+    // Leaving disconnects first, and the grid can still rebuild on its way
+    // off screen
+    final thumbnail = _thumbnail(image);
+    if (thumbnail == null) return blank;
+    final selected = _selectedImages.contains(image.filepath);
+    return GestureDetector(
+      key: ValueKey(image.filepath),
+      onTap: () => _isSelecting ? _toggleSelected(image) : _onImageTap(image),
+      onLongPress: () {
+        if (_isSelecting) return;
+        HapticFeedback.selectionClick();
+        _toggleSelected(image);
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          AnimatedPadding(
+            duration: const Duration(milliseconds: 120),
+            padding: EdgeInsets.all(selected ? 8 : 0),
+            child: Hero(
+              tag: image.filepath,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: CachedNetworkImage(
+                  imageUrl: thumbnail.url,
+                  httpHeaders: thumbnail.headers,
+                  cacheKey: thumbnail.cacheKey,
+                  fit: BoxFit.cover,
+                  placeholder: (_, _) => blank,
+                  errorWidget: (_, _, _) => ColoredBox(
+                    color: scheme.surfaceContainerHighest,
+                    child: Icon(Icons.broken_image, color: scheme.outline),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (_isSelecting)
+            Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: selected ? scheme.surface : Colors.black26,
+                    shape: const CircleBorder(),
+                  ),
+                  child: Icon(
+                    selected ? Icons.check_circle : Icons.circle_outlined,
+                    color: selected ? scheme.primary : Colors.white,
+                    size: 24,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 }
+
+enum _PhotoAction { show, move, delete }
 
 /// Why the frame would not move an image, for the owner. Firmware older
 /// than the move route answers 404 (or, in hotspot mode, a redirect).
@@ -913,119 +897,4 @@ String describeMoveFailure(Object error) {
     return "update the frame's firmware to move images";
   }
   return error.body.isEmpty ? 'HTTP $status' : error.body;
-}
-
-class _NewAlbumButton extends StatelessWidget {
-  final VoidCallback onPressed;
-  const _NewAlbumButton({required this.onPressed});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: scheme.outline.withValues(alpha: 0.5)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onPressed,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.add, size: 18, color: scheme.onSurface),
-              const SizedBox(width: 6),
-              Text('New', style: TextStyle(color: scheme.onSurface)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AlbumChip extends StatelessWidget {
-  final Album album;
-  final bool selected;
-  final VoidCallback onTap;
-  final ValueChanged<bool> onToggleEnabled;
-  final VoidCallback? onDelete;
-
-  const _AlbumChip({
-    required this.album,
-    required this.selected,
-    required this.onTap,
-    required this.onToggleEnabled,
-    this.onDelete,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final borderColor = selected
-        ? scheme.primary
-        : scheme.outline.withValues(alpha: 0.5);
-    final background = selected
-        ? scheme.primary.withValues(alpha: 0.08)
-        : Colors.transparent;
-
-    return Material(
-      color: background,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: borderColor),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 6),
-            child: SizedBox(
-              width: 20,
-              height: 20,
-              child: Checkbox(
-                value: album.enabled,
-                onChanged: (v) => onToggleEnabled(v ?? false),
-                visualDensity: VisualDensity.compact,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-            ),
-          ),
-          InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(8, 6, onDelete == null ? 12 : 4, 6),
-              child: Text(
-                album.name,
-                style: TextStyle(
-                  color: selected ? scheme.primary : scheme.onSurface,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ),
-          ),
-          if (onDelete != null)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: InkWell(
-                onTap: onDelete,
-                borderRadius: BorderRadius.circular(12),
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: Icon(
-                    Icons.close,
-                    size: 16,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
 }

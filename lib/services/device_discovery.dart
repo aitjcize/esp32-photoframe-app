@@ -317,6 +317,30 @@ class DeviceDiscovery {
     }
   }
 
+  /// What [device] shows, if it is up and tells without a password: a saved
+  /// one that is wrong by now would count towards the frame's lockout.
+  Future<Uint8List?> picture(Device device) async {
+    if (device.isHotspot || device.password.isNotEmpty) return null;
+    final client = http.Client();
+    try {
+      final response = await client
+          .get(Uri.parse('${device.baseUrl}/api/current_image'))
+          .timeout(const Duration(seconds: 8));
+      // Another device may have the frame's old address by now
+      final isPicture =
+          response.headers['content-type']?.startsWith('image/') ?? false;
+      return response.statusCode == 200 &&
+              isPicture &&
+              response.bodyBytes.isNotEmpty
+          ? response.bodyBytes
+          : null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
   /// Whether [device] is up right now, or null when this phone can't tell: a
   /// hotspot frame only answers on its hotspot, and iOS doesn't list the ones
   /// in range.

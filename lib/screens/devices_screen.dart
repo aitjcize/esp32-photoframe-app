@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -12,8 +13,11 @@ import '../providers/server_provider.dart';
 import '../services/api_client.dart';
 import '../services/bluetooth_wake.dart';
 import '../services/device_discovery.dart';
+import '../services/frame_pictures.dart';
 import '../services/saved_devices.dart';
 import '../services/wifi_qr.dart';
+import '../widgets/frame_picture.dart';
+import '../widgets/frame_tile.dart';
 import 'busy_card.dart';
 import 'bluetooth_wake_dialog.dart';
 import 'hotspot_join_dialog.dart';
@@ -36,8 +40,8 @@ typedef _Attempt = ({SystemInfo? info, Object? error});
 
 class _DevicesScreenState extends State<DevicesScreen>
     with WidgetsBindingObserver {
-  late final DeviceDiscovery _discovery =
-      widget.createDiscovery?.call() ?? DeviceDiscovery();
+  // Another one each time the list comes back from an open frame
+  late DeviceDiscovery _discovery;
   List<Device> _discoveredDevices = [];
   // The name of the frame just set up, until it is online
   String? _starting;
@@ -51,6 +55,9 @@ class _DevicesScreenState extends State<DevicesScreen>
   List<Device> _savedDevices = [];
   final _targets = <Device, WakeTarget>{};
   Set<String> _onlineHosts = {};
+  final _pictures = <Device, Uint8List>{};
+  // Whose picture was asked for since the list was opened
+  final _asked = <Device>{};
   StreamSubscription<List<Device>>? _sub;
   StreamSubscription<Set<String>>? _onlineSub;
 
@@ -58,20 +65,91 @@ class _DevicesScreenState extends State<DevicesScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _loadSavedDevices();
+    _startLooking();
+  }
+
+  void _startLooking() {
+    _discovery = widget.createDiscovery?.call() ?? DeviceDiscovery();
     _sub = _discovery.devices.listen((devices) {
       setState(() => _discoveredDevices = devices);
     });
     _onlineSub = _discovery.onlineHosts.listen((hosts) {
       setState(() => _onlineHosts = hosts);
+      _askForPictures();
     });
+    _loadSavedDevices();
     _startScan();
     _lookForRadios();
   }
 
+  void _quitLooking() {
+    if (!_stopLooking.isCompleted) _stopLooking.complete();
+    _sub?.cancel();
+    _onlineSub?.cancel();
+    _discovery.dispose();
+  }
+
+  // Set while a frame is open, until its screen is gone and disconnected
+  Future<void>? _frameOpen;
+
+  /// Shows the connected frame. The list stays below it, but looks for
+  /// nothing meanwhile: its checks would keep the other frames awake.
+  Future<void> _showFrame(DeviceProvider provider) async {
+    _quitLooking();
+    // The search for a frame just set up ended too
+    _setups++;
+    _starting = null;
+    _asked.clear();
+    final done = Completer<void>();
+    _frameOpen = done.future;
+    final route = ModalRoute.of(context);
+    try {
+      await context.push('/frame');
+      // It shows the frame until it has slid away, or another page covers it
+      final covered = route?.secondaryAnimation;
+      if (covered != null && !covered.isDismissed) {
+        final gone = Completer<void>();
+        void check(AnimationStatus status) {
+          if (!status.isAnimating && !gone.isCompleted) gone.complete();
+        }
+
+        covered.addStatusListener(check);
+        await gone.future.timeout(const Duration(seconds: 1), onTimeout: () {});
+        covered.removeStatusListener(check);
+      }
+    } finally {
+      provider.disconnect();
+      _frameOpen = null;
+      done.complete();
+      if (mounted) _startLooking();
+    }
+  }
+
+  Future<void> _askForPictures() async {
+    for (final device in _savedDevices) {
+      if (!_onlineHosts.contains(device.onlineKey) || !_asked.add(device)) {
+        continue;
+      }
+      unawaited(() async {
+        final discovery = _discovery;
+        final picture = await discovery.picture(device);
+        // An opened frame has shown newer ones, a removed one needs none
+        if (picture == null ||
+            !mounted ||
+            _frameOpen != null ||
+            discovery != _discovery ||
+            !_savedDevices.contains(device)) {
+          return;
+        }
+        setState(() => _pictures[device] = picture);
+        await FramePictures.save(device, picture);
+      }());
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) return;
+    if (state != AppLifecycleState.resumed || _frameOpen != null) return;
     _searchAgain();
     _lookForRadios();
   }
@@ -149,6 +227,7 @@ class _DevicesScreenState extends State<DevicesScreen>
 
   /// Opens a frame that isn't saved by its radio, waking it unless it is up.
   Future<void> _openRadio(String name) async {
+    await _frameOpen;
     final id = _radios[name];
     final ssid = setupSsidOfRadio(name);
     if (id == null || ssid == null) return;
@@ -259,13 +338,22 @@ class _DevicesScreenState extends State<DevicesScreen>
         final target = SavedDevices.wakeTarget(prefs, device);
         if (target != null) _targets[device] = target;
       }
-      setState(() => _savedDevices = devices);
-      _discovery.startOnlineCheck(devices);
+      setState(() {
+        _savedDevices = devices;
+        _pictures.removeWhere((device, _) => !devices.contains(device));
+      });
+      if (_frameOpen == null) _discovery.startOnlineCheck(devices);
+      for (final device in devices) {
+        final picture = await FramePictures.load(device);
+        if (!mounted) return;
+        if (picture != null) setState(() => _pictures[device] = picture);
+      }
     }
   }
 
   /// Opens a saved frame, waking it first if it sleeps and has a radio.
   Future<void> _open(Device device) async {
+    await _frameOpen;
     final target = _targets[device];
     _Attempt? first;
     if (target != null) {
@@ -346,6 +434,7 @@ class _DevicesScreenState extends State<DevicesScreen>
 
   /// [first] is an attempt already made.
   Future<void> _connectToDevice(Device device, {_Attempt? first}) async {
+    await _frameOpen;
     // A frame may require a password on its own HTTP API
     // (esp32-photoframe #130). We only learn that from the 401, so connect,
     // and ask for the password when the frame demands one -- also when a
@@ -437,8 +526,7 @@ class _DevicesScreenState extends State<DevicesScreen>
         ),
       );
       if (!mounted) return;
-      context.go('/gallery');
-      return;
+      return _showFrame(provider);
     }
   }
 
@@ -581,7 +669,7 @@ class _DevicesScreenState extends State<DevicesScreen>
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Manual Connection'),
+        title: const Text('Enter its address'),
         content: TextField(
           controller: controller,
           autofocus: true,
@@ -612,6 +700,13 @@ class _DevicesScreenState extends State<DevicesScreen>
   }
 
   Future<void> _removeSavedDevice(Device device) async {
+    setState(() {
+      _savedDevices = [
+        for (final d in _savedDevices)
+          if (d != device) d,
+      ];
+      _pictures.remove(device);
+    });
     await SavedDevices.removeDevice(device);
     await _loadSavedDevices();
   }
@@ -619,18 +714,81 @@ class _DevicesScreenState extends State<DevicesScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    if (!_stopLooking.isCompleted) _stopLooking.complete();
-    _sub?.cancel();
-    _onlineSub?.cancel();
-    _discovery.dispose();
+    // An open frame ended the search already
+    if (_frameOpen == null) _quitLooking();
     super.dispose();
   }
 
+  Future<void> _setUp() async {
+    await _frameOpen;
+    if (!mounted || !await _endLooking() || !mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ProvisioningScreen(onConfigured: _awaitFrame),
+      ),
+    );
+    if (!mounted) return;
+    // Setup may have saved a frame (a standalone hotspot one)
+    _loadSavedDevices();
+    _searchAgain();
+    _lookForRadios();
+  }
+
+  Future<void> _showOptions(Device device) => showModalBottomSheet<void>(
+    context: context,
+    builder: (sheet) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            title: Text(
+              device.name,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            subtitle: Text(
+              device.hotspotSsid.isEmpty ? device.host : device.hotspotSsid,
+            ),
+          ),
+          if (device.canJoinHotspot)
+            ListTile(
+              leading: const Icon(Icons.qr_code),
+              title: const Text('Show hotspot details'),
+              onTap: () {
+                Navigator.pop(sheet);
+                showDialog<void>(
+                  context: context,
+                  builder: (_) => HotspotJoinDialog(
+                    ssid: device.hotspotSsid,
+                    password: device.hotspotPassword,
+                  ),
+                );
+              },
+            ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline),
+            title: const Text('Remove from this app'),
+            subtitle: const Text('The frame keeps its photos and settings.'),
+            onTap: () {
+              Navigator.pop(sheet);
+              _removeSavedDevice(device);
+            },
+          ),
+        ],
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final empty = _savedDevices.isEmpty && _starting == null;
+    final nearby = _nearby();
     return Scaffold(
       appBar: AppBar(
-        title: const Text('ESP32 PhotoFrame'),
+        toolbarHeight: 72,
+        title: const Text('Frames'),
+        titleTextStyle: theme.textTheme.headlineMedium,
         actions: [
           if (context.watch<ServerProvider?>() case final server?)
             IconButton(
@@ -642,206 +800,158 @@ class _DevicesScreenState extends State<DevicesScreen>
               onPressed: _openServer,
             ),
           IconButton(
-            icon: const Icon(Icons.add_circle_outline),
-            tooltip: 'Set up new device',
-            onPressed: () async {
-              if (!await _endLooking() || !context.mounted) return;
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ProvisioningScreen(onConfigured: _awaitFrame),
-                ),
-              );
-              if (!mounted) return;
-              // Setup may have saved a frame (a standalone hotspot one)
-              _loadSavedDevices();
-              _searchAgain();
-              _lookForRadios();
-            },
+            icon: const Icon(Icons.add),
+            tooltip: 'Set up a frame',
+            onPressed: _setUp,
           ),
+          const SizedBox(width: 4),
         ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Saved devices
-            if (_savedDevices.isNotEmpty || _starting != null) ...[
-              Text('Devices', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              ...List.generate(_savedDevices.length, (index) {
-                final device = _savedDevices[index];
-                final isOnline = _onlineHosts.contains(device.onlineKey);
-                final canWake = _targets.containsKey(device);
-                final address = device.hotspotSsid.isEmpty
-                    ? device.host
-                    : device.hotspotSsid;
-                final primary = Theme.of(context).colorScheme.primary;
-                return ListTile(
-                  leading: Icon(
-                    isOnline
-                        ? Icons.wifi
-                        : canWake
-                        ? Icons.bluetooth
-                        : Icons.wifi_off,
-                    color: isOnline
-                        ? Colors.green
-                        : canWake
-                        ? primary
-                        : null,
-                  ),
-                  title: Text(device.name),
-                  subtitle: canWake && !isOnline
-                      ? Text.rich(
-                          TextSpan(
-                            text: '$address\n',
-                            children: [
-                              TextSpan(
-                                text: 'Asleep · Tap to wake',
-                                style: TextStyle(color: primary),
-                              ),
-                            ],
-                          ),
-                        )
-                      : Text(address),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (device.canJoinHotspot)
-                        IconButton(
-                          icon: const Icon(Icons.qr_code),
-                          tooltip: 'Show hotspot details',
-                          onPressed: () => showDialog<void>(
-                            context: context,
-                            builder: (_) => HotspotJoinDialog(
-                              ssid: device.hotspotSsid,
-                              password: device.hotspotPassword,
-                            ),
-                          ),
-                        ),
-                      if (canWake && isOnline)
-                        const Tooltip(
-                          message: 'Can be woken over Bluetooth',
-                          child: Icon(Icons.bluetooth, size: 18),
-                        ),
-                      IconButton(
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => _removeSavedDevice(device),
-                        tooltip: 'Remove',
-                      ),
-                    ],
-                  ),
-                  onTap: () => _open(device),
-                );
-              }),
-              if (_starting case final starting?)
-                ListTile(
-                  leading: const SizedBox.square(
-                    dimension: 24,
-                    child: CircularProgressIndicator(strokeWidth: 3),
-                  ),
-                  title: Text(starting),
-                  subtitle: const Text('Starting up and joining your WiFi…'),
-                ),
-              const Divider(),
-              const SizedBox(height: 8),
-            ],
-
-            // Discovered devices
-            Row(
-              children: [
-                Expanded(
+      body: SafeArea(
+        child: CustomScrollView(
+          slivers: [
+            if (empty) SliverToBoxAdapter(child: _welcome(theme)) else _wall(),
+            if (nearby.isNotEmpty) ...[
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 10),
+                sliver: SliverToBoxAdapter(
                   child: Text(
-                    'Discovered Devices',
-                    style: Theme.of(context).textTheme.titleMedium,
+                    'Found nearby',
+                    style: theme.textTheme.titleMedium,
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.bluetooth_searching),
-                  tooltip: 'Look for sleeping frames',
-                  onPressed: _looking == null
-                      ? () => _lookForRadios(asked: true)
-                      : null,
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverToBoxAdapter(
+                  child: Card(
+                    margin: EdgeInsets.zero,
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(children: nearby),
+                  ),
                 ),
-              ],
-            ),
-            Expanded(
-              child: () {
-                // Filter out devices already in saved list
-                final savedHosts = _savedDevices.map((d) => d.host).toSet();
-                // Hotspot frames share one address: told apart by their
-                // hotspot
-                final filtered = _discoveredDevices
-                    .where(
-                      (d) => d.isHotspot
-                          ? !_savedDevices.contains(d)
-                          : !savedHosts.contains(d.host),
-                    )
-                    .toList();
-                final asleep = _radios.keys
-                    .where(
-                      (name) =>
-                          !_knownRadio(name) &&
-                          !_discoveredDevices.any((d) => _radioOf(d) == name),
-                    )
-                    .toList();
-                return filtered.isEmpty && asleep.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'No new devices found.',
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
-                                  ),
-                            ),
-                            const SizedBox(height: 8),
-                            TextButton(
-                              onPressed: _showManualConnectDialog,
-                              child: const Text('Enter IP address manually'),
-                            ),
-                          ],
-                        ),
-                      )
-                    : ListView.builder(
-                        itemCount: filtered.length + asleep.length,
-                        itemBuilder: (context, index) {
-                          if (index >= filtered.length) {
-                            final name = asleep[index - filtered.length];
-                            return ListTile(
-                              leading: const Icon(Icons.bluetooth),
-                              title: Text(name),
-                              subtitle: const Text('Asleep · Tap to wake'),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => _openRadio(name),
-                            );
-                          }
-                          final device = filtered[index];
-                          return ListTile(
-                            leading: const Icon(Icons.image),
-                            title: Text(device.name),
-                            subtitle: Text('${device.host}:${device.port}'),
-                            trailing: const Icon(Icons.chevron_right),
-                            // Listed until the search starts over, so it may
-                            // have gone to sleep
-                            onTap: () => switch (_radioOf(device)) {
-                              final radio? => _openRadio(radio),
-                              null => _connectToDevice(device),
-                            },
-                          );
-                        },
-                      );
-              }(),
+              ),
+            ],
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 20, 12, 24),
+              sliver: SliverToBoxAdapter(
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      icon: const Icon(Icons.bluetooth_searching, size: 18),
+                      label: Text(
+                        _looking == null
+                            ? 'Find sleeping frames'
+                            : 'Looking for sleeping frames…',
+                      ),
+                      onPressed: _looking == null
+                          ? () => _lookForRadios(asked: true)
+                          : null,
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.keyboard_outlined, size: 18),
+                      label: const Text('Enter an address'),
+                      onPressed: _showManualConnectDialog,
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
       ),
     );
+  }
+
+  Widget _welcome(ThemeData theme) => Padding(
+    padding: const EdgeInsets.fromLTRB(32, 24, 32, 12),
+    child: Column(
+      children: [
+        const SizedBox(height: 170, child: FramePicture()),
+        const SizedBox(height: 28),
+        Text('No frames here yet', style: theme.textTheme.titleLarge),
+        const SizedBox(height: 8),
+        Text(
+          'Set up a new frame, or open one that is already on your WiFi.',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 20),
+        FilledButton(onPressed: _setUp, child: const Text('Set up a frame')),
+      ],
+    ),
+  );
+
+  /// The saved frames: one alone hangs large, more hang side by side.
+  Widget _wall() {
+    final count = _savedDevices.length + (_starting == null ? 0 : 1);
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      sliver: SliverGrid.builder(
+        itemCount: count,
+        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: count == 1 ? 480 : 240,
+          mainAxisExtent: count == 1 ? 300 : 206,
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 8,
+        ),
+        itemBuilder: (context, index) {
+          if (index == _savedDevices.length) {
+            return FrameTile(name: _starting!, status: FrameStatus.starting);
+          }
+          final device = _savedDevices[index];
+          return FrameTile(
+            key: ValueKey(device),
+            name: device.name,
+            status: _onlineHosts.contains(device.onlineKey)
+                ? FrameStatus.online
+                : _targets.containsKey(device)
+                ? FrameStatus.canWake
+                : FrameStatus.away,
+            picture: _pictures[device],
+            heroTag: framePictureTag(device),
+            onTap: () => _open(device),
+            onOptions: () => _showOptions(device),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Frames that aren't saved: on the network, then by their radio.
+  List<Widget> _nearby() {
+    final savedHosts = _savedDevices.map((d) => d.host).toSet();
+    return [
+      for (final device in _discoveredDevices)
+        // Hotspot frames share one address: told apart by their hotspot
+        if (device.isHotspot
+            ? !_savedDevices.contains(device)
+            : !savedHosts.contains(device.host))
+          ListTile(
+            title: Text(device.name),
+            subtitle: Text(
+              device.port == 80 ? device.host : '${device.host}:${device.port}',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            // Listed until the search starts over, so it may have gone to
+            // sleep
+            onTap: () => switch (_radioOf(device)) {
+              final radio? => _openRadio(radio),
+              null => _connectToDevice(device),
+            },
+          ),
+      for (final name in _radios.keys)
+        if (!_knownRadio(name) &&
+            !_discoveredDevices.any((d) => _radioOf(d) == name))
+          ListTile(
+            title: Text(name),
+            subtitle: const Text('Asleep, tap to wake'),
+            trailing: const Icon(Icons.bluetooth),
+            onTap: () => _openRadio(name),
+          ),
+    ];
   }
 }

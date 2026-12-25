@@ -291,11 +291,12 @@ class ApiClient {
     _checkResponse(response);
   }
 
-  Future<String> getCurrentImage() async {
+  /// The picture on the frame, as a JPEG, PNG or BMP. A 404 when it shows
+  /// none, or one it has no thumbnail of.
+  Future<Uint8List> getCurrentImage() async {
     final response = await _client.get(_uri('/api/current_image'));
     _checkResponse(response);
-    final data = jsonDecode(response.body);
-    return data['filepath'] as String? ?? '';
+    return response.bodyBytes;
   }
 
   Future<void> rotate() async {

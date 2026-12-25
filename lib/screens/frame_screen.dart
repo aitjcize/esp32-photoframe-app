@@ -1,0 +1,81 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../providers/device_provider.dart';
+import 'gallery_screen.dart';
+import 'settings_screen.dart';
+
+/// An open frame: its gallery and its settings, side by side so that each
+/// keeps its place while the other shows.
+class FrameScreen extends StatefulWidget {
+  const FrameScreen({super.key});
+
+  @override
+  State<FrameScreen> createState() => _FrameScreenState();
+}
+
+class _FrameScreenState extends State<FrameScreen> {
+  int _tab = 0;
+  // Settings ask the frame for more, so not before they are opened
+  bool _settingsOpened = false;
+
+  void _select(int tab) {
+    if (tab == 1) {
+      // Nothing to show there yet: it fell asleep before saying
+      final provider = context.read<DeviceProvider>();
+      if (provider.config == null) provider.refreshConfig(wake: true);
+    }
+    setState(() {
+      _tab = tab;
+      _settingsOpened |= tab == 1;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bar = NavigationBar(
+      selectedIndex: _tab,
+      onDestinationSelected: _select,
+      destinations: const [
+        NavigationDestination(
+          icon: Icon(Icons.photo_library_outlined),
+          selectedIcon: Icon(Icons.photo_library),
+          label: 'Gallery',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.settings_outlined),
+          selectedIcon: Icon(Icons.settings),
+          label: 'Settings',
+        ),
+      ],
+    );
+    return IndexedStack(
+      index: _tab,
+      children: [
+        // Both show the same messages, whose heroes would clash
+        HeroMode(
+          enabled: _tab == 0,
+          child: GalleryScreen(bottomBar: bar, active: _tab == 0),
+        ),
+        HeroMode(
+          enabled: _tab == 1,
+          child: _settingsOpened
+              ? SettingsScreen(bottomBar: bar)
+              : const SizedBox.shrink(),
+        ),
+      ],
+    );
+  }
+}
+
+/// Goes back to the list of frames, closing whatever is open above the frame
+/// [context] is in. The list disconnects from it.
+void leaveFrame(BuildContext context) {
+  final route = ModalRoute.of(context);
+  // On its way out already, below whatever was opened since
+  if (route != null && !route.isActive) return;
+  if (route == null || route.isFirst) return context.go('/devices');
+  Navigator.of(context).popUntil((r) => r == route);
+  context.pop();
+}

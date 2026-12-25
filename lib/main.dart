@@ -6,37 +6,25 @@ import 'providers/device_provider.dart';
 import 'providers/server_provider.dart';
 import 'screens/bluetooth_wake_dialog.dart';
 import 'screens/devices_screen.dart';
-import 'screens/gallery_screen.dart';
-import 'screens/settings_screen.dart';
-import 'screens/splash_screen.dart';
+import 'screens/frame_screen.dart';
 import 'services/device_discovery.dart';
+import 'theme.dart';
 
 void main() {
   runApp(const PhotoFrameApp());
 }
 
-/// The app's routes. Tests build their own, starting past the splash screen
-/// and with a fake in place of mDNS discovery.
-GoRouter buildRouter({
-  String initialLocation = '/',
-  DeviceDiscovery Function()? createDiscovery,
-}) => GoRouter(
-  initialLocation: initialLocation,
+/// The app's routes. Tests build their own, with a fake in place of mDNS
+/// discovery.
+GoRouter buildRouter({DeviceDiscovery Function()? createDiscovery}) => GoRouter(
+  initialLocation: '/devices',
   routes: [
-    GoRoute(path: '/', builder: (context, state) => const SplashScreen()),
     GoRoute(
       path: '/devices',
       builder: (context, state) =>
           DevicesScreen(createDiscovery: createDiscovery),
     ),
-    GoRoute(
-      path: '/gallery',
-      builder: (context, state) => const GalleryScreen(),
-    ),
-    GoRoute(
-      path: '/settings',
-      builder: (context, state) => const SettingsScreen(),
-    ),
+    GoRoute(path: '/frame', builder: (context, state) => const FrameScreen()),
   ],
 );
 
@@ -61,18 +49,9 @@ class PhotoFrameApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => ServerProvider()),
       ],
       child: MaterialApp.router(
-        title: 'ESP32 PhotoFrame',
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFCE9160)),
-          useMaterial3: true,
-        ),
-        darkTheme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: const Color(0xFFCE9160),
-            brightness: Brightness.dark,
-          ),
-          useMaterial3: true,
-        ),
+        title: 'ESP Frame',
+        theme: appTheme(Brightness.light),
+        darkTheme: appTheme(Brightness.dark),
         routerConfig: router ?? _router,
       ),
     );

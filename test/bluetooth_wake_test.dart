@@ -707,7 +707,7 @@ void main() {
         addTearDown(() => debugDefaultTargetPlatformOverride = null);
         final row = await _sleeping(tester, mode: mode);
         expect(find.byIcon(Icons.bluetooth), findsOneWidget);
-        expect(find.textContaining('Tap to wake'), findsOneWidget);
+        expect(find.textContaining('tap to wake'), findsOneWidget);
         row.discovery.reachable = [false, false, true];
         await tester.tap(find.text(frameDevice.name));
         await tester.pump();
@@ -741,7 +741,7 @@ void main() {
           if (mode == WakeMode.pulse) ...['withResponse 1', 'withResponse 0'],
           'disconnect',
         ]);
-        expect(find.text(routeMarker('/gallery')), findsOneWidget);
+        expect(find.text(routeMarker('/frame')), findsOneWidget);
         expect(row.provider.isConnected, isTrue);
         final prefs = await SharedPreferences.getInstance();
         final saved = SavedDevices.wakeTarget(prefs, frameDevice)!;
@@ -800,8 +800,7 @@ void main() {
       return opened;
     }
 
-    bool inGallery() =>
-        find.text(routeMarker('/gallery')).evaluate().isNotEmpty;
+    bool inGallery() => find.text(routeMarker('/frame')).evaluate().isNotEmpty;
 
     for (final advertised in [name, 'PF-DAFC8']) {
       testWidgets('is found by its name, $advertised, among others', (
@@ -910,7 +909,7 @@ void main() {
     await tester.tap(find.text(frameDevice.name));
     await tester.pumpAndSettle();
     expect(ble.calls, isEmpty);
-    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+    expect(find.text(routeMarker('/frame')), findsOneWidget);
   });
 
   testWidgets('typing the address of a sleeping frame wakes it too', (
@@ -919,7 +918,7 @@ void main() {
     final row = await _sleeping(tester);
     row.discovery.reachable = [false];
     ble.on = false;
-    await tester.tap(find.text('Enter IP address manually'));
+    await tester.tap(find.text('Enter an address'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), frameDevice.host);
     await tester.tap(find.text('Connect'));
@@ -927,13 +926,10 @@ void main() {
     expect(find.text('Turn on Bluetooth and try again.'), findsOneWidget);
   });
 
-  testWidgets('a frame online is shown as such, with its radio', (
-    tester,
-  ) async {
+  testWidgets('a frame online is shown as such', (tester) async {
     await _sleeping(tester, online: true);
-    expect(find.byIcon(Icons.wifi), findsOneWidget);
-    expect(find.byTooltip('Can be woken over Bluetooth'), findsOneWidget);
-    expect(find.textContaining('Tap to wake'), findsNothing);
+    expect(find.text('Online'), findsOneWidget);
+    expect(find.textContaining('tap to wake'), findsNothing);
   });
 
   testWidgets('a failed wake says why and can be tried again', (tester) async {
@@ -951,7 +947,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
-    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+    expect(find.text(routeMarker('/frame')), findsOneWidget);
   });
 
   testWidgets('a frame that never comes online stops the wait and offers '
@@ -1023,7 +1019,7 @@ void main() {
     row.frame.unreachable = false;
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+    expect(find.text(routeMarker('/frame')), findsOneWidget);
     expect(row.provider.isConnected, isTrue);
     expect(ble.calls.where((c) => c.startsWith('connect')), hasLength(1));
   });
@@ -1044,7 +1040,7 @@ void main() {
     row.frame.unreachable = false;
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
-    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+    expect(find.text(routeMarker('/frame')), findsOneWidget);
     expect(ble.calls.where((c) => c.startsWith('connect')), hasLength(1));
   });
 
@@ -1081,7 +1077,7 @@ void main() {
     await tester.pump();
     await tester.pumpAndSettle();
     expect(find.byType(DevicesScreen), findsOneWidget);
-    expect(find.text(routeMarker('/gallery')), findsNothing);
+    expect(find.text(routeMarker('/frame')), findsNothing);
     expect(row.provider.device, isNull);
     expect(ble.calls, isEmpty);
   });
@@ -1146,7 +1142,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     }
     await tester.pumpAndSettle();
-    expect(find.text(routeMarker('/gallery')), findsOneWidget);
+    expect(find.text(routeMarker('/frame')), findsOneWidget);
   });
 }
 

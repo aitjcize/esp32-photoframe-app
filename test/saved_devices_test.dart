@@ -1,10 +1,14 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/services/frame_pictures.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/fake_picture_files.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -131,5 +135,23 @@ void main() {
     await SavedDevices.removeDevice(d);
     await SavedDevices.addDevice(const Device(name: 'A', host: 'a.local'));
     expect((await SavedDevices.load()).single.password, '');
+  });
+
+  test('the picture goes with its frame', () async {
+    useMemoryForFramePictures();
+    const lan = Device(name: 'A', host: 'a.local');
+    const moved = Device(
+      name: 'A',
+      host: kHotspotHost,
+      hotspotSsid: 'PhotoFrame - 1',
+    );
+    final picture = Uint8List.fromList([1, 2]);
+    await SavedDevices.addDevice(lan);
+    await FramePictures.save(lan, picture);
+    await SavedDevices.moveDevice(lan, moved, '');
+    expect(await FramePictures.load(lan), isNull);
+    expect(await FramePictures.load(moved), picture);
+    await SavedDevices.removeDevice(moved);
+    expect(await FramePictures.load(moved), isNull);
   });
 }

@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_frame.dart';
 import 'fake_image_cache.dart';
+import 'fake_picture_files.dart';
 
 /// The image cache of the screen [pumpScreen] mounted last.
 late FakeImageCache imageLoads;
@@ -25,6 +26,7 @@ const frameDevice = Device(name: 'Study', host: 'frame');
 
 /// Empty preferences and secure storage, as on a fresh install.
 void resetStorage([Map<String, Object> prefs = const {}]) {
+  useMemoryForFramePictures();
   SharedPreferences.setMockInitialValues(prefs);
   FlutterSecureStorage.setMockInitialValues({});
 }
@@ -122,7 +124,7 @@ Future<void> pumpScreen(
     initialLocation: '/screen',
     routes: [
       GoRoute(path: '/screen', builder: (_, _) => screen),
-      for (final path in ['/devices', '/gallery', '/settings'])
+      for (final path in ['/devices', '/frame'])
         GoRoute(
           path: path,
           builder: (_, _) => Scaffold(body: Text(routeMarker(path))),

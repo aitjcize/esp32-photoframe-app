@@ -376,13 +376,11 @@ void main() {
       expect(images.first.thumbnail, 'a.jpg');
     });
 
-    test('the current image is its path, or empty when none', () async {
-      expect(await api.getCurrentImage(), 'Default/a.epdgz');
-      api = ApiClient(
-        baseUrl: 'http://frame',
-        client: MockClient((_) async => http.Response('{}', 200)),
+    test('the current image is the picture itself', () async {
+      expect(
+        await api.getCurrentImage(),
+        FakeFrame.pictureOf('Default/a.epdgz'),
       );
-      expect(await api.getCurrentImage(), '');
     });
 
     test('config, OTA status and settings come back as sent', () async {

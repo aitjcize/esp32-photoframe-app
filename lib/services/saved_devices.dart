@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/bluetooth_wake.dart';
 import '../models/device.dart';
+import 'frame_pictures.dart';
 
 /// Saved frames. Name, host, port and hotspot name live in preferences; each
 /// frame's passwords (its API's and its hotspot's) live in secure storage
@@ -297,8 +298,10 @@ class SavedDevices {
   ) async {
     final prefs = await SharedPreferences.getInstance();
     final target = wakeTarget(prefs, old);
+    final picture = await FramePictures.load(old);
     await removeDevice(old);
     await addDevice(next);
+    if (picture != null) await FramePictures.save(next, picture);
     if (target != null && frameId.isNotEmpty && target.frameId == frameId) {
       await prefs.setStringList(_wakeKey(next), _targetValues(target));
     } else {
@@ -312,5 +315,6 @@ class SavedDevices {
     await prefs.remove(_wakeKey(device));
     await _secure.delete(key: _passwordKey(device));
     await _secure.delete(key: _hotspotPasswordKey(device));
+    await FramePictures.remove(device);
   }
 }

@@ -149,6 +149,13 @@ class FakeFrame {
 
   String currentImage = 'Default/a.epdgz';
 
+  /// What GET /api/current_image answers, if not [pictureOf] it
+  Uint8List? picture;
+
+  /// The picture it serves while it shows [image]: a PNG that differs by it.
+  static Uint8List pictureOf(String image) =>
+      Uint8List.fromList([...tinyPng, ...image.codeUnits]);
+
   /// /api/ota/status answers, in order; the last one repeats.
   List<Map<String, dynamic>> otaStatus = [
     {'state': 'idle', 'current_version': 'v2.21.0', 'latest_version': '-'},
@@ -336,7 +343,11 @@ class FakeFrame {
                 as String;
         return _json({'status': 'success'});
       case 'GET /api/current_image':
-        return _json({'filepath': currentImage});
+        return http.Response.bytes(
+          picture ?? pictureOf(currentImage),
+          200,
+          headers: {'content-type': 'image/png'},
+        );
       case 'POST /api/rotate':
         _rotate();
         return _json({'status': 'success'});

@@ -94,7 +94,6 @@ void appFlows({required bool onDevice}) {
     await tester.pumpWidget(
       PhotoFrameApp(
         router: buildRouter(
-          initialLocation: '/devices',
           createDiscovery: () => FakeDiscovery(found: [device]),
         ),
       ),
@@ -120,7 +119,7 @@ void appFlows({required bool onDevice}) {
       () => frame.requestsTo('GET', '/api/images').isNotEmpty,
       'the image list',
     );
-    await pumpUntil(tester, find.byType(GridView));
+    await pumpUntil(tester, find.byType(SliverGrid));
     await letAnimate(tester);
   }
 
@@ -157,7 +156,7 @@ void appFlows({required bool onDevice}) {
     await tester.tap(find.text('Trips'));
     await waitFor(tester, askedForTrips, 'the Trips image list');
     final tiles = find.descendant(
-      of: find.byType(GridView),
+      of: find.byType(SliverGrid),
       matching: find.byType(GestureDetector),
     );
     await waitFor(
@@ -172,20 +171,26 @@ void appFlows({required bool onDevice}) {
     await addFrame(tester);
 
     final tiles = find.descendant(
-      of: find.byType(GridView),
+      of: find.byType(SliverGrid),
       matching: find.byType(GestureDetector),
     );
-    await tapThen(tester, tiles.at(1), find.text('Display Image'));
-    await tapThen(tester, find.text('Display'), find.text('Display updated'));
+    await tapThen(tester, tiles.at(1), find.text('Show on frame'));
+    await letAnimate(tester);
+    await tapThen(
+      tester,
+      find.text('Show on frame'),
+      find.text('The frame shows the new picture'),
+    );
+    await letAnimate(tester);
     expect(frame.currentImage, 'Default/b.epdgz');
 
-    await tapThen(tester, find.text('New'), find.text('New Album'));
+    await tapThen(tester, find.text('New album'), find.byType(TextField));
     await tester.enterText(find.byType(TextField), 'Holidays');
     await tapThen(tester, find.text('Create'), find.text('Holidays'));
-    await pumpUntil(tester, find.text('No images in this album'));
+    await pumpUntil(tester, find.text('No photos in this album yet'));
     expect(frame.albums.keys, contains('Holidays'));
 
-    await tester.tap(find.byTooltip('Next image'));
+    await tester.tap(find.text('Next picture'));
     await waitFor(
       tester,
       () => frame.requestsTo('POST', '/api/rotate').isNotEmpty,
@@ -211,15 +216,11 @@ void appFlows({required bool onDevice}) {
     await startApp(tester);
     await addFrame(tester);
 
-    await tapThen(
-      tester,
-      find.byTooltip('Pick & process image'),
-      find.text('Choose from Gallery'),
-    );
+    await tapThen(tester, find.text('Add photo'), find.text('Choose a photo'));
     await letAnimate(tester);
     await tapThen(
       tester,
-      find.text('Choose from Gallery'),
+      find.text('Choose a photo'),
       find.byType(PreviewScreen),
     );
     // Wait for the dithered preview, then upload.
@@ -280,7 +281,7 @@ void appFlows({required bool onDevice}) {
       'auto rotate off on the frame',
     );
 
-    await tapThen(tester, find.text('Gallery'), find.byType(GridView));
+    await tapThen(tester, find.text('Gallery'), find.byType(SliverGrid));
   });
 
   testWidgets('set up a new frame from its hotspot', (tester) async {

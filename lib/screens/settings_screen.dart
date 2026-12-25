@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../models/bluetooth_wake.dart';
@@ -20,11 +19,14 @@ import '../services/saved_devices.dart';
 import '../services/server_client.dart';
 import '../services/server_schedules.dart';
 import 'bluetooth_wake_dialog.dart';
+import 'frame_screen.dart';
 import 'hotspot_join_dialog.dart';
 import 'rotation_schedule_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.bottomBar});
+
+  final Widget? bottomBar;
 
   @override
   Widget build(BuildContext context) {
@@ -577,24 +579,7 @@ class SettingsScreen extends StatelessWidget {
                 const SizedBox(height: 24),
               ],
             ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: 1,
-        onDestinationSelected: (index) {
-          switch (index) {
-            case 0:
-              context.go('/gallery');
-            case 1:
-              break;
-          }
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.photo_library),
-            label: 'Gallery',
-          ),
-          NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
-        ],
-      ),
+      bottomNavigationBar: bottomBar,
     );
   }
 
@@ -1144,7 +1129,7 @@ class SettingsScreen extends StatelessWidget {
       await provider.apiClient!.sleep();
       provider.disconnect();
       if (context.mounted) {
-        context.go('/devices');
+        leaveFrame(context);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Device is going to sleep')),
         );
@@ -1288,7 +1273,7 @@ class SettingsScreen extends StatelessWidget {
     }
     if (!context.mounted) return;
     provider.disconnect();
-    context.go('/devices');
+    leaveFrame(context);
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
@@ -1404,7 +1389,7 @@ class SettingsScreen extends StatelessWidget {
       // It has to be set up again, which saves it anew
       await SavedDevices.removeDevice(device);
       if (context.mounted) {
-        context.go('/devices');
+        leaveFrame(context);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Device has been factory reset')),
         );

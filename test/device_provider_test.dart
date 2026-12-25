@@ -5,6 +5,7 @@ import 'package:esp32_photoframe_app/models/album.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/services/api_client.dart';
+import 'package:esp32_photoframe_app/services/frame_pictures.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -535,7 +536,7 @@ void main() {
       expect(provider.batteryInfo!.level, 80);
       expect(provider.config!.wifiSsid, 'HomeNet');
       expect(provider.albums.map((a) => a.name), ['Default', 'Trips']);
-      expect(provider.currentImage, 'Default/a.epdgz');
+      expect(provider.picture, FakeFrame.pictureOf('Default/a.epdgz'));
     });
 
     test('renames the device after the frame, keeping its password', () async {
@@ -649,11 +650,16 @@ void main() {
     test('rotateImage advances the current image', () async {
       provider = await connectedProvider(frame);
       await provider.rotateImage();
-      expect(provider.currentImage, 'Default/b.epdgz');
+      await provider.refreshPicture();
+      final next = FakeFrame.pictureOf('Default/b.epdgz');
+      expect(provider.picture, next);
+      // For the list of frames, and for next time
+      expect(await FramePictures.load(provider.device!), next);
       frame.failures['POST /api/rotate'] = 503;
-      await provider.rotateImage();
-      expect(provider.error, contains('503'));
-      expect(provider.currentImage, 'Default/b.epdgz');
+      await expectLater(provider.rotateImage(), throwsA(isA<ApiException>()));
+      frame.failures['GET /api/current_image'] = 404;
+      await provider.refreshPicture();
+      expect(provider.picture, next);
     });
 
     test('setAlbumEnabled shows the change at once and keeps it', () async {
@@ -762,7 +768,7 @@ void main() {
     expect(provider.sensorInfo, isNull);
     expect(provider.config, isNull);
     expect(provider.albums, isEmpty);
-    expect(provider.currentImage, isNull);
+    expect(provider.picture, isNull);
     expect(provider.processingSettings, isNull);
     expect(provider.paletteSettings, isNull);
     expect(provider.isConnected, isFalse);
@@ -790,6 +796,20 @@ void main() {
         'The frame is refusing requests for 30 seconds after wrong passwords.',
       );
     });
+  });
+
+  test('a frame never shows the picture of the one before', () async {
+    resetStorage();
+    final frame = FakeFrame();
+    final provider = providerFor(frame);
+    addTearDown(provider.dispose);
+    await provider.connectToDevice(frameDevice);
+    await provider.refreshPicture();
+    expect(provider.picture, isNotNull);
+    frame.failures['GET /api/current_image'] = 404;
+    await provider.connectToDevice(const Device(name: 'B', host: 'b.local'));
+    await provider.refreshPicture();
+    expect(provider.picture, isNull);
   });
 }
 
