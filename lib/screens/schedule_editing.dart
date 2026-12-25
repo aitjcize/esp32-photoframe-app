@@ -67,6 +67,7 @@ Future<void> editSchedules(BuildContext context, {String? toServer}) async {
       builder: (_) => RotationScheduleScreen(
         schedules: schedules,
         toServer: toServer,
+        hasStorage: provider.systemInfo?.keepsPictures ?? true,
         // From its own hotspot the frame reaches no server
         loadServer: address == null || device == null || device.isHotspot
             ? null

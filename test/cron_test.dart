@@ -238,6 +238,33 @@ void main() {
     );
   });
 
+  group('schedules of several sources', () {
+    test('a time is the first rule that has it', () {
+      final runs = nextRunsByRule(
+        ['0 8 *', 'bad', '0 */4 *'],
+        from: DateTime(2026, 6, 27, 3),
+        count: 3,
+      );
+      expect(
+        [for (final r in runs) (r.at.hour, r.rule)],
+        [(4, 2), (8, 0), (12, 2)],
+      );
+    });
+
+    test('a conflict is a minute that two sources share', () {
+      expect(sourceConflict(['0 8 1', '0 */4 1-5'], ['a', 'b']), (
+        first: 0,
+        second: 1,
+        day: 1,
+        hour: 8,
+        minute: 0,
+      ));
+      expect(sourceConflict(['0 8 1', '0 */4 1-5'], ['a', 'a']), isNull);
+      expect(sourceConflict(['0 8 1', '30 */4 *'], ['a', 'b']), isNull);
+      expect(sourceConflict(['0 8 1', 'bad'], ['a', 'b']), isNull);
+    });
+  });
+
   group('legacy interval <-> cron', () {
     const toCron = {
       3600: '0 * *',

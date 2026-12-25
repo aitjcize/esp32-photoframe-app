@@ -71,7 +71,7 @@ List<Widget> _source(
         'Source',
         config.rotationMode == 'url' ? 'URL' : 'Storage',
         onTap: () => pickSetting(context, provider, 'Source', 'rotation_mode', {
-          'storage': 'Storage',
+          if (provider.systemInfo?.keepsPictures ?? true) 'storage': 'Storage',
           'url': 'URL',
         }),
       ),
@@ -100,12 +100,13 @@ List<Widget> _source(
             'image_url',
           ),
         ),
-        SwitchListTile(
-          title: const Text('Save downloaded images'),
-          value: config.saveDownloadedImages,
-          onChanged: (v) =>
-              saveSettings(context, provider, {'save_downloaded_images': v}),
-        ),
+        if (provider.systemInfo?.keepsPictures ?? true)
+          SwitchListTile(
+            title: const Text('Save downloaded images'),
+            value: config.saveDownloadedImages,
+            onChanged: (v) =>
+                saveSettings(context, provider, {'save_downloaded_images': v}),
+          ),
         SettingRow(
           'Access token',
           config.accessToken.isEmpty ? 'Not set' : '\u2022' * 8,

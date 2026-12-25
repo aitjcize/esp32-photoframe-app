@@ -288,15 +288,16 @@ void main() {
 
     Future<void> openSchedules(
       WidgetTester tester,
-      List<Map<String, dynamic>> schedules,
-    ) async {
+      List<Map<String, dynamic>> schedules, {
+      bool hasStorage = true,
+    }) async {
       tester.platformDispatcher.textScaleFactorTestValue = 0.6;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       out = [];
       await pumpPushed<Object>(
         tester,
         providerFor(FakeFrame()),
-        RotationScheduleScreen(schedules: schedules),
+        RotationScheduleScreen(schedules: schedules, hasStorage: hasStorage),
         out,
         size: const Size(420, 3000),
       );
@@ -321,6 +322,73 @@ void main() {
     }
 
     const manage = "Let this server manage the frame's settings";
+    Map<String, dynamic> storage(String id, String cron) => {
+      'id': id,
+      'cron': [cron],
+      'source': 'storage',
+    };
+
+    testWidgets('a minute of two sources says which wins, and each time '
+        'where its picture is from', (tester) async {
+      await openSchedules(tester, [
+        url('00000001', '0 8 *', 'https://pics.example/a'),
+        storage('00000002', '0 */4 *'),
+      ]);
+      expect(
+        find.text(
+          'Schedules 1 and 2 both change the picture on Sun at 08:00. '
+          'Schedule 1 wins.',
+        ),
+        findsOne,
+      );
+      final chips = [
+        for (final chip in tester.widgetList<Chip>(find.byType(Chip)))
+          (chip.label as Text).data!,
+      ];
+      expect(chips, hasLength(4));
+      for (final chip in chips) {
+        expect(
+          chip,
+          endsWith(chip.contains('08:00') ? 'pics.example' : 'Storage'),
+        );
+      }
+    });
+
+    testWidgets('schedules of one source need neither', (tester) async {
+      await openSchedules(tester, [
+        storage('00000001', '0 8 *'),
+        storage('00000002', '0 */4 *'),
+      ]);
+      expect(find.textContaining('wins'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(Chip),
+          matching: find.textContaining('Storage'),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a frame without storage is not offered any', (tester) async {
+      await openSchedules(tester, [
+        url('00000001', '0 8 *', 'https://pics.example/a'),
+      ], hasStorage: false);
+      await openAll(tester);
+      expect(find.text('Save downloaded images'), findsNothing);
+      await tester.tap(find.text('URL'));
+      await tester.pumpAndSettle();
+      expect(find.text('Storage'), findsNothing);
+    });
+
+    testWidgets('one that lost its storage says why it cannot save', (
+      tester,
+    ) async {
+      await openSchedules(tester, [
+        storage('00000001', '0 8 *'),
+      ], hasStorage: false);
+      expect(find.textContaining('has no storage to rotate from'), findsOne);
+      expect(saveEnabled(tester), isFalse);
+    });
 
     testWidgets('each schedule edits its own source', (tester) async {
       await openSchedules(tester, [

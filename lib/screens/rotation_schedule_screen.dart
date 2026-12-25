@@ -24,8 +24,12 @@ class RotationScheduleScreen extends StatefulWidget {
 
   /// The ID of the schedule to turn to the server's photos, still to be saved
   final String? toServer;
+
+  /// Whether the frame can rotate pictures of its own
+  final bool hasStorage;
   const RotationScheduleScreen({
     super.key,
+    this.hasStorage = true,
     this.loadServer,
     this.toServer,
     this.initial = const [],
@@ -172,9 +176,43 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
       _compiled.isNotEmpty &&
       _totalRules <= 7 &&
       _compiled.every(isValidCron) &&
-      (!_withSettings ||
-          _cards.every((c) => c.source != 'url' || scheduleUrlValid(c.url)) &&
-              _cards.every((c) => _aiProblem(c) == null));
+      (!_withSettings || _cards.every((c) => _problem(c) == null));
+
+  /// The card of each rule, by the rule's index
+  List<ScheduleCard> get _cardOfRule => [
+    for (final card in _cards)
+      for (final _ in compileCard(card)) card,
+  ];
+
+  /// What [card] shows, as told apart from another's
+  String _sourceKey(ScheduleCard card) => switch (card.pick) {
+    // They share a URL: the server knows them by their schedules
+    final pick? => [
+      'server',
+      pick.source,
+      ...pick.albums.toList()..sort(),
+      if (ServerSchedules.usesAi(pick)) pick.prompt.text.trim(),
+    ].join('\n'),
+    null => card.source == 'url' ? 'url ${card.url.trim()}' : 'storage',
+  };
+
+  /// Says which schedule wins a minute that two of different sources have
+  String? get _conflict {
+    if (!_withSettings) return null;
+    final cards = _cardOfRule;
+    final conflict = sourceConflict(_compiled, [
+      for (final card in cards) _sourceKey(card),
+    ]);
+    if (conflict == null) return null;
+    int number(int rule) => _cards.indexOf(cards[rule]) + 1;
+    final first = number(conflict.first), second = number(conflict.second);
+    return 'Schedules $first and $second both change the picture on '
+        '${dayLabels[conflict.day]} at '
+        '${_clock(conflict.hour, conflict.minute)}. Schedule $first wins.';
+  }
+
+  static String _clock(int hour, int minute) =>
+      '${'$hour'.padLeft(2, '0')}:${'$minute'.padLeft(2, '0')}';
 
   // A new schedule starts from the last one's settings, so a token isn't
   // retyped
@@ -186,11 +224,24 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final upcoming = nextRuns(
-      _compiled,
-      sleep: widget.sleep,
-      count: 4,
-    ).map(_formatRun).toList();
+    // Named only if they differ
+    final named = _withSettings && _cards.map(_sourceKey).toSet().length > 1;
+    final cards = _cardOfRule;
+    final upcoming = [
+      for (final run in nextRunsByRule(
+        _compiled,
+        sleep: widget.sleep,
+        count: 4,
+      ))
+        [
+          _formatRun(run.at),
+          if (named)
+            switch (cards[run.rule]) {
+              ScheduleCard(:final pick?) => _server!.nameOf(pick.source),
+              final card => sourceName(card),
+            },
+        ].join(' \u2022 '),
+    ];
 
     return Scaffold(
       appBar: AppBar(
@@ -249,6 +300,11 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
                 ),
               ),
           ],
+          if (_conflict case final conflict?)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(conflict),
+            ),
           const Divider(height: 32),
           Text(
             'Upcoming rotations',
@@ -269,7 +325,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
             const SizedBox(height: 6),
             Text(
               "Times shown in this phone's time zone; the frame follows its own "
-              'timezone setting.',
+              'time zone setting.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -295,6 +351,10 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     if (!compileCard(card).every(isValidCron)) return 'Invalid cron rule';
     if (card.source == 'url' && !scheduleUrlValid(card.url)) {
       return 'Needs an http:// or https:// image URL';
+    }
+    // The frame refuses these, and with them all the others
+    if (card.source == 'storage' && !widget.hasStorage) {
+      return 'This frame has no storage to rotate from';
     }
     return _aiProblem(card);
   }
@@ -496,7 +556,9 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
             label: 'Source',
             value: card.pick != null ? 'server' : card.source,
             items: {
-              'storage': 'Storage',
+              // One set before its card was taken out still shows
+              if (widget.hasStorage || card.source == 'storage')
+                'storage': 'Storage',
               'url': 'URL',
               if (_server != null) 'server': 'Server',
             },
@@ -554,12 +616,13 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
           (v) => card.headerValue = v,
           obscure: true,
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Save downloaded images'),
-          value: card.saveDownloaded,
-          onChanged: (v) => setState(() => card.saveDownloaded = v),
-        ),
+        if (widget.hasStorage)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Save downloaded images'),
+            value: card.saveDownloaded,
+            onChanged: (v) => setState(() => card.saveDownloaded = v),
+          ),
       ],
       if (card.source == 'url')
         SwitchListTile(

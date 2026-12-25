@@ -110,23 +110,76 @@ List<DateTime> nextRuns(
   DateTime? from,
   int count = 5,
   QuietHours? sleep,
+}) => [
+  for (final run in nextRunsByRule(
+    exprs,
+    from: from,
+    count: count,
+    sleep: sleep,
+  ))
+    run.at,
+];
+
+/// [nextRuns], each with the index of its rule: the first that has the minute,
+/// as on the frame.
+List<({DateTime at, int rule})> nextRunsByRule(
+  List<String> exprs, {
+  DateTime? from,
+  int count = 5,
+  QuietHours? sleep,
 }) {
-  final rules = exprs.map(parseCron).whereType<CronRule>().toList();
-  if (rules.isEmpty) return [];
+  final rules = exprs.map(parseCron).toList();
+  if (rules.nonNulls.isEmpty) return [];
   final base = from ?? DateTime.now();
   final t0 = base.millisecondsSinceEpoch;
   final startMs = ((t0 + 1) / 60000).ceil() * 60000;
-  final runs = <DateTime>[];
+  final runs = <({DateTime at, int rule})>[];
   for (var i = 0; i < _horizonMin && runs.length < count; i++) {
     final d = DateTime.fromMillisecondsSinceEpoch(startMs + i * 60000);
     // No minimum-delay guard: rotations never run ahead of their scheduled
     // minute (the firmware scans from the next whole minute), so an imminent
     // match is a legitimate target — mirror that here.
-    if (!rules.any((r) => _matches(r, d))) continue;
-    if (_inQuiet(d, sleep)) continue;
-    runs.add(d);
+    final rule = rules.indexWhere((r) => r != null && _matches(r, d));
+    if (rule < 0 || _inQuiet(d, sleep)) continue;
+    runs.add((at: d, rule: rule));
   }
   return runs;
+}
+
+/// The first minute of the week that rules of two different sources both have,
+/// [keys] naming each rule's; null if there is none. The earlier rule wins it
+/// on the frame.
+({int first, int second, int day, int hour, int minute})? sourceConflict(
+  List<String> exprs,
+  List<String> keys,
+) {
+  final rules = exprs.map(parseCron).toList();
+  for (var day = 0; day < 7; day++) {
+    for (var hour = 0; hour < 24; hour++) {
+      for (var minute = 0; minute < 60; minute++) {
+        int? first;
+        for (final (i, r) in rules.indexed) {
+          if (r == null ||
+              !r.dow.contains(day) ||
+              !r.hour.contains(hour) ||
+              !r.minute.contains(minute)) {
+            continue;
+          }
+          first ??= i;
+          if (keys[i] != keys[first]) {
+            return (
+              first: first,
+              second: i,
+              day: day,
+              hour: hour,
+              minute: minute,
+            );
+          }
+        }
+      }
+    }
+  }
+  return null;
 }
 
 const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -541,10 +594,18 @@ List<Map<String, dynamic>> schedulesFromCards(List<ScheduleCard> cards) => [
 /// One line for a schedule's list tile: its rules and where it rotates from.
 String describeSchedule(ScheduleCard c) {
   final from = c.source == 'url'
-      ? 'URL: ${Uri.tryParse(c.url)?.host ?? c.url}'
+      ? 'URL: ${sourceName(c)}'
       : 'Storage, ${c.order == 'sequential' ? 'in order' : 'shuffled'}';
   return '${describeCard(c)} \u2022 $from';
 }
+
+/// Where [c] takes its pictures from, in a word
+String sourceName(ScheduleCard c) => c.source != 'url'
+    ? 'Storage'
+    : switch (Uri.tryParse(c.url.trim())?.host) {
+        final host? when host.isNotEmpty => host,
+        _ => c.url,
+      };
 
 String _daysLabel(ScheduleCard c) {
   switch (c.daysMode) {
