@@ -67,7 +67,7 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
         ImageProvider photo = const AssetImage('assets/sample.jpg');
         if (id != null) {
           photo = CachedNetworkImageProvider(
-            c.thumbnailUrl(id),
+            c.photoUrl(id),
             headers: c.imageHeaders,
           );
         }

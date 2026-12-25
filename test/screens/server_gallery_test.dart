@@ -111,6 +111,20 @@ void main() {
     expect(find.text('Add photo'), findsOneWidget);
   });
 
+  testWidgets('opens a photo in more detail', (tester) async {
+    await openServer(tester);
+    await tap(tester, photo(11));
+    expect(
+      imageLoads.loads.map((l) => l.$1),
+      contains('http://nas.local:9607/api/gallery/thumbnail/11?size=large'),
+    );
+    // Only that one
+    expect(
+      imageLoads.loads.where((l) => l.$1.contains('size=')).map((l) => l.$1),
+      everyElement(contains('/11?')),
+    );
+  });
+
   testWidgets('shows the photos, signed in, and each album', (tester) async {
     await openServer(tester);
     expect(photo(11), findsOneWidget);

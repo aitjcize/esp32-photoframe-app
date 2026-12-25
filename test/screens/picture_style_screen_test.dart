@@ -116,7 +116,7 @@ void main() {
     await open(tester);
     expect(
       (photo()! as CachedNetworkImageProvider).url,
-      endsWith('/api/gallery/thumbnail/11'),
+      endsWith('/api/gallery/thumbnail/11?size=large'),
     );
   });
 

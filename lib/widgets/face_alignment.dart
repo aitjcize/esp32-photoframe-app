@@ -56,7 +56,8 @@ class _FaceAlignmentState extends State<FaceAlignment> {
   void didUpdateWidget(FaceAlignment old) {
     super.didUpdateWidget(old);
     if (widget.image == old.image) return;
-    _seen = null;
+    // Cropped as before until the faces in this one are known: it may be the
+    // same photo in more detail
     _load();
   }
 

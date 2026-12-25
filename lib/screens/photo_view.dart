@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -8,11 +10,12 @@ import '../widgets/frame_picture.dart';
 
 /// One photo, framed, with what can be done with it. Pops with the action
 /// chosen. The photo grows out of the thumbnail with the same [heroTag].
-class PhotoView<T> extends StatelessWidget {
+class PhotoView<T> extends StatefulWidget {
   const PhotoView({
     super.key,
     required this.heroTag,
     required this.image,
+    this.large,
     this.caption = '',
     this.onFrame = true,
     this.keepFaces = false,
@@ -22,6 +25,9 @@ class PhotoView<T> extends StatelessWidget {
 
   final Object heroTag;
   final ImageProvider image;
+
+  /// The same photo in more detail, shown in place of [image] once it is there
+  final ImageProvider? large;
   final String caption;
 
   /// Whether it is laid out as the open frame would show it, or whole
@@ -36,15 +42,37 @@ class PhotoView<T> extends StatelessWidget {
   final List<({IconData icon, String label, T action})> actions;
 
   @override
+  State<PhotoView<T>> createState() => _PhotoViewState<T>();
+}
+
+class _PhotoViewState<T> extends State<PhotoView<T>> {
+  late ImageProvider _image = widget.image;
+  bool _asked = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_asked) return;
+    _asked = true;
+    if (widget.large case final large?) unawaited(_sharpen(large));
+  }
+
+  Future<void> _sharpen(ImageProvider large) async {
+    var failed = false;
+    await precacheImage(large, context, onError: (_, _) => failed = true);
+    if (mounted && !failed) setState(() => _image = large);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final frame = onFrame ? context.watch<DeviceProvider>() : null;
+    final frame = widget.onFrame ? context.watch<DeviceProvider>() : null;
     final processing = switch (frame?.processingSettings) {
       final json? => ProcessingSettings.fromJson(json),
       null => null,
     };
     FramePicture picture({required bool keepFaces}) => FramePicture(
-      image: image,
+      image: _image,
       shape: frame?.shape,
       around: processing?.scaleMode != ScaleMode.fit
           ? null
@@ -52,13 +80,13 @@ class PhotoView<T> extends StatelessWidget {
           ? Colors.black
           : Colors.white,
       keepFaces: keepFaces,
-      semanticLabel: caption,
+      semanticLabel: widget.caption,
     );
     return Scaffold(
       appBar: AppBar(
         leading: const CloseButton(),
         actions: [
-          for (final (:icon, :label, :action) in actions)
+          for (final (:icon, :label, :action) in widget.actions)
             IconButton(
               icon: Icon(icon),
               tooltip: label,
@@ -73,21 +101,21 @@ class PhotoView<T> extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
                 child: Hero(
-                  tag: heroTag,
+                  tag: widget.heroTag,
                   // Looks for faces once it is there, not also on the way
                   flightShuttleBuilder: (_, _, way, _, to) =>
                       way == HeroFlightDirection.push
                       ? picture(keepFaces: false)
                       : (to.widget as Hero).child,
-                  child: picture(keepFaces: keepFaces),
+                  child: picture(keepFaces: widget.keepFaces),
                 ),
               ),
             ),
-            if (caption.isNotEmpty)
+            if (widget.caption.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
                 child: Text(
-                  caption,
+                  widget.caption,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
@@ -96,7 +124,7 @@ class PhotoView<T> extends StatelessWidget {
                   ),
                 ),
               ),
-            if (show case final show?)
+            if (widget.show case final show?)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
                 child: SizedBox(

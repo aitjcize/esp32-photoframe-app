@@ -1154,6 +1154,10 @@ class ServerGalleryState extends State<ServerGallery> {
             client.thumbnailUrl(photo.id),
             headers: client.imageHeaders,
           ),
+          large: CachedNetworkImageProvider(
+            client.photoUrl(photo.id),
+            headers: client.imageHeaders,
+          ),
           caption: photo.caption,
           onFrame: widget.forFrame,
           keepFaces: true,

@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:esp32_photoframe_app/screens/photo_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 
 import '../support/fake_frame.dart';
 import '../support/harness.dart';
@@ -26,6 +28,7 @@ void main() {
   Future<List<double>> open(
     WidgetTester tester, {
     bool keepFaces = true,
+    ImageProvider? large,
   }) async {
     await pumpScreen(
       tester,
@@ -45,6 +48,7 @@ void main() {
                       image: MemoryImage(
                         File('test/fixtures/portrait.jpg').readAsBytesSync(),
                       ),
+                      large: large,
                       keepFaces: keepFaces,
                     ),
                   ),
@@ -79,6 +83,34 @@ void main() {
     for (var i = 1; i < places.length; i++) {
       expect(places[i - 1] - places[i], inInclusiveRange(0, 0.15));
     }
+  });
+
+  group('in more detail', () {
+    ImageProvider shown(WidgetTester tester) =>
+        tester.widget<Image>(find.byType(Image)).image;
+
+    testWidgets('takes its place without a jump', (tester) async {
+      final photo = img.decodeJpg(
+        File('test/fixtures/portrait.jpg').readAsBytesSync(),
+      )!;
+      final large = MemoryImage(
+        img.encodeJpg(img.copyResize(photo, width: 900)),
+      );
+      final places = await open(tester, large: large);
+      expect(shown(tester), large);
+      expect(places.last, closeTo(-0.98, 0.03));
+      for (var i = 1; i < places.length; i++) {
+        expect(places[i - 1] - places[i], inInclusiveRange(-0.03, 0.15));
+      }
+    });
+
+    testWidgets('is done without when it can not be had', (tester) async {
+      final large = MemoryImage(Uint8List.fromList([1, 2, 3]));
+      final places = await open(tester, large: large);
+      expect(shown(tester), isNot(large));
+      expect(places.last, closeTo(-0.98, 0.02));
+      expect(tester.takeException(), isNull);
+    });
   });
 
   testWidgets('or at once with reduced motion', (tester) async {

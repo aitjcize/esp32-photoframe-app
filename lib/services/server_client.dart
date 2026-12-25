@@ -198,6 +198,11 @@ class ServerClient {
 
   /// For the image widgets, which do their own fetching.
   String thumbnailUrl(int photo) => '${_uri('gallery/thumbnail/$photo')}';
+
+  /// The same photo, large enough to look at by itself. An older server sends
+  /// the thumbnail.
+  String photoUrl(int photo) =>
+      '${_uri('gallery/thumbnail/$photo', {'size': 'large'})}';
   Map<String, String> get imageHeaders => {'authorization': 'Bearer $token'};
 
   Future<void> upload(Uint8List bytes, String filename, {int? album}) =>
