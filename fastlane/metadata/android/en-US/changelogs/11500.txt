@@ -1,0 +1,5 @@
+- Set up a frame over Bluetooth, without leaving your WiFi (needs frame firmware v2.27.0).
+- Wake a sleeping frame over Bluetooth, on the Bloomin8 Canvas 13.3" Gen 2 or with a wake module.
+- Setup sets the frame's time zone from your phone.
+- Choose Stable or Dev firmware for a frame.
+- Network settings have their own section.
