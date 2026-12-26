@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../models/device.dart';
 import '../models/server.dart';
 import '../providers/server_provider.dart';
 import '../services/saved_devices.dart';
 import '../services/server_client.dart';
+import '../widgets/open_in_browser.dart';
 import '../widgets/settings_group.dart';
 import 'server_account_screen.dart';
 import 'server_frame_screen.dart';
@@ -23,22 +23,6 @@ const _whatItDoes =
 
 String _why(ServerException e) =>
     e is ServerUnreachableException ? '${e.message} ${e.advice}' : e.message;
-
-Future<void> openServerProject(BuildContext context) async {
-  final messenger = ScaffoldMessenger.of(context);
-  var opened = false;
-  try {
-    opened = await launchUrl(
-      serverProjectUrl,
-      mode: LaunchMode.externalApplication,
-    );
-  } catch (e) {
-    debugPrint('Could not open the browser: $e');
-  }
-  if (!opened) {
-    messenger.showSnackBar(SnackBar(content: Text('See $serverProjectUrl')));
-  }
-}
 
 /// Asked once, after setup. Pops true to connect to a server.
 class ServerQuestionDialog extends StatelessWidget {
@@ -59,7 +43,7 @@ class ServerQuestionDialog extends StatelessWidget {
         child: const Text('Not now'),
       ),
       TextButton(
-        onPressed: () => openServerProject(context),
+        onPressed: () => openInBrowser(context, serverProjectUrl),
         child: const Text('How to install one'),
       ),
       FilledButton(
@@ -190,7 +174,7 @@ class _SignInState extends State<_SignIn> {
             alignment: AlignmentDirectional.centerStart,
             child: TextButton.icon(
               icon: const Icon(Icons.open_in_new),
-              onPressed: () => openServerProject(context),
+              onPressed: () => openInBrowser(context, serverProjectUrl),
               label: const Text('How to install one'),
             ),
           ),

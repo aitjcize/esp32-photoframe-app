@@ -2,33 +2,19 @@ import 'package:esp32_photoframe_app/screens/settings_screen.dart';
 import 'package:esp32_photoframe_app/screens/tailscale_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:plugin_platform_interface/plugin_platform_interface.dart';
-import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
+import '../support/fake_browser.dart';
 import '../support/fake_frame.dart';
 import '../support/harness.dart';
 
-class _Browser extends UrlLauncherPlatform with MockPlatformInterfaceMixin {
-  final opened = <String>[];
-
-  @override
-  LinkDelegate? get linkDelegate => null;
-
-  @override
-  Future<bool> launchUrl(String url, LaunchOptions options) async {
-    opened.add(url);
-    return true;
-  }
-}
-
 void main() {
   late FakeFrame frame;
-  late _Browser browser;
+  late FakeBrowser browser;
 
   setUp(() {
     resetStorage();
-    UrlLauncherPlatform.instance = browser = _Browser();
+    UrlLauncherPlatform.instance = browser = FakeBrowser();
     frame = FakeFrame()
       ..systemInfo['tailscale_supported'] = true
       ..tailscaleAfter = {

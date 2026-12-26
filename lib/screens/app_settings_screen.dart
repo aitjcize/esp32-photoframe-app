@@ -5,12 +5,16 @@ import 'package:provider/provider.dart';
 import '../providers/server_provider.dart';
 import '../services/server_client.dart';
 import '../widgets/keys_dialog.dart';
+import '../widgets/open_in_browser.dart';
 import '../widgets/settings_group.dart';
 import 'accounts_screen.dart';
 import 'server_account_screen.dart';
 import 'server_screen.dart';
 import 'server_settings_screen.dart';
 import 'server_tokens_screen.dart';
+
+/// Where the project is, for all of its parts
+final projectUrl = Uri.parse('https://github.com/aitjcize/esp32-photoframe');
 
 /// What isn't of a single frame: the server, and the app itself.
 class AppSettingsScreen extends StatefulWidget {
@@ -175,6 +179,12 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                   title: const Text('Server version'),
                   subtitle: Text(_serverVersion),
                 ),
+              ListTile(
+                title: const Text('Star on GitHub'),
+                subtitle: const Text('Helps others find the project'),
+                trailing: const Icon(Icons.open_in_new),
+                onTap: () => openInBrowser(context, projectUrl),
+              ),
               ListTile(
                 title: const Text('Licenses'),
                 trailing: const Icon(Icons.chevron_right),
