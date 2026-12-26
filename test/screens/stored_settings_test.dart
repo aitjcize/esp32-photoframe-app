@@ -743,6 +743,17 @@ void main() {
     );
   });
 
+  testWidgets('says so when the server is out of reach', (tester) async {
+    await run(tester);
+    server.up = false;
+    await open(tester);
+    expect(
+      find.textContaining("Can't reach your PhotoFrame server at"),
+      findsNWidgets(2), // the dialog's, and the notice below it
+    );
+    expect(find.textContaining('asleep or not on your'), findsOneWidget);
+  });
+
   testWidgets('a frame with a radio need not be woken for them', (
     tester,
   ) async {
@@ -765,6 +776,29 @@ void main() {
     await wait(tester, 2);
     expect(find.byType(GalleryScreen), findsOneWidget);
     expect(provider.stored, isNotNull);
+
+    // Nor does it claim there are none when the server can't be asked
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    server.up = false;
+    await open(tester);
+    await wait(tester, 60);
+    await tester.tap(find.text('Open without waking'));
+    await wait(tester, 2);
+    expect(find.textContaining('has no settings'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.textContaining("Can't reach your"),
+      ),
+      findsOneWidget,
+    );
+    server.up = true;
+    await signedIn.frames();
+    await open(tester);
+    await wait(tester, 60);
+    await tester.tap(find.text('Open without waking'));
+    await wait(tester, 2);
 
     // Not when there is a picture to put on the frame
     await tester.tap(find.byType(BackButton));

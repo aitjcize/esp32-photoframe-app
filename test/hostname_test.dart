@@ -30,4 +30,27 @@ void main() {
     expect(mdnsHostname('abc def', maxLength: 4), 'abc');
     expect(mdnsHostname('a' * 80), hasLength(63));
   });
+
+  test('which addresses only work at home', () {
+    for (final host in [
+      'homeassistant.local',
+      'NAS.LOCAL',
+      'nas',
+      '192.168.1.4',
+      '10.0.0.4',
+      '172.20.0.4',
+      'fd00::4',
+    ]) {
+      expect(isHomeOnly(host), isTrue, reason: host);
+    }
+    for (final host in [
+      'nas.tail1234.ts.net',
+      '100.64.0.4',
+      'photos.example.com',
+      '172.32.0.4',
+      'fd7a:115c:a1e0::4',
+    ]) {
+      expect(isHomeOnly(host), isFalse, reason: host);
+    }
+  });
 }

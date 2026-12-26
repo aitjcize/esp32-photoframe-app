@@ -177,6 +177,31 @@ void main() {
       expect((hall.host, hall.port, hall.id), ('hall.local', 8080, 'dd'));
     });
 
+    testWidgets('come with a notice while the server is out of reach', (
+      tester,
+    ) async {
+      await openSignedIn(tester);
+      final notice = find.textContaining("Can't reach your PhotoFrame server");
+      expect(notice, findsNothing);
+      fake.up = false;
+      await expectLater(server!.frames(), throwsA(anything));
+      await tester.pumpAndSettle();
+      expect(notice, findsOneWidget);
+      // Asked again by itself, also with a frame online
+      discovery.online = {'study.local'};
+      discovery.startOnlineCheck(const [study]);
+      await tester.pumpAndSettle();
+      expect(notice, findsOneWidget);
+      await tapAndSettle(tester, notice);
+      expect(find.byType(ServerScreen), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      fake.up = true;
+      discovery.startOnlineCheck(const [study]);
+      await tester.pumpAndSettle();
+      expect(notice, findsNothing);
+    });
+
     testWidgets("are not offered from a server that isn't used any more", (
       tester,
     ) async {

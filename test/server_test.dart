@@ -8,9 +8,12 @@ import 'package:esp32_photoframe_app/screens/bluetooth_wake_dialog.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:esp32_photoframe_app/services/server_client.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
@@ -141,7 +144,7 @@ void main() {
     );
     await expectLater(
       provider.connect('nope.local', 'admin', 'pw'),
-      fails('Your PhotoFrame server at nope.local:9607 did not answer.'),
+      fails("Can't reach your PhotoFrame server at nope.local:9607."),
     );
     server.initialized = false;
     await expectLater(
@@ -255,6 +258,85 @@ void main() {
     server.up = false;
     await expectLater(provider.frames(), throwsA(isA<ServerException>()));
     expect(provider.isConnected, isTrue);
+  });
+
+  test('says while the server is out of reach, and tells it once', () async {
+    final provider = await connected();
+    var told = 0;
+    provider.addListener(() => told++);
+    expect(provider.unreachable, isNull);
+    server.up = false;
+    for (var i = 0; i < 2; i++) {
+      await expectLater(
+        provider.frames(),
+        throwsA(isA<ServerUnreachableException>()),
+      );
+    }
+    expect(provider.unreachable?.advice, contains('Away from home'));
+    expect(told, 1);
+    // A refusal is an answer
+    server
+      ..up = true
+      ..wakeError = (504, 'the radio was not found');
+    await expectLater(
+      provider.use((c) => c.wake(const ServerFrame(id: 1, name: '', host: ''))),
+      throwsA(isA<ServerException>()),
+    );
+    expect((provider.unreachable, told), (null, 2));
+    server.up = false;
+    await expectLater(provider.frames(), throwsA(isA<ServerException>()));
+    await provider.disconnect();
+    expect(provider.unreachable, isNull);
+  });
+
+  test('a late failure does not count once the server has answered', () async {
+    final late = Completer<http.Response>();
+    var requests = 0;
+    ServerUnreachableException? failure;
+    final client = ServerClient(
+      address: Uri.parse('http://nas.tail1234.ts.net:9607'),
+      client: MockClient(
+        (_) async => requests++ == 0 ? late.future : http.Response('[]', 200),
+      ),
+      onReach: (f) => failure = f,
+    );
+    final first = expectLater(
+      client.frames(),
+      throwsA(
+        isA<ServerUnreachableException>().having(
+          (e) => e.advice,
+          'advice',
+          contains('Tailscale is on'),
+        ),
+      ),
+    );
+    await client.frames();
+    late.completeError(http.ClientException('gone'));
+    await first;
+    expect(failure, isNull);
+  });
+
+  test('waiting for a frame does not mean the server is out of reach', () {
+    const frame = ServerFrame(id: 1, name: '', host: '');
+    fakeAsync((async) {
+      Object? error, failure;
+      bool? answers;
+      final client = ServerClient(
+        address: Uri.parse('http://nas.local:9607'),
+        client: MockClient((_) => Completer<http.Response>().future),
+        onReach: (f) => failure = f,
+      );
+      client.wake(frame).catchError((Object e) => error = e);
+      client.answers(frame).then((up) => answers = up);
+      async.elapse(const Duration(minutes: 2));
+      expect('$error', 'Your PhotoFrame server took too long.');
+      expect(answers, isFalse);
+      expect(failure, isNull);
+      // Its own list needs nobody else
+      client.frames().ignore();
+      async.elapse(const Duration(minutes: 1));
+      expect(failure, isA<ServerUnreachableException>());
+    });
   });
 
   test('signing out forgets the server and ends the session there', () async {
@@ -510,6 +592,31 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Try again'), findsOneWidget);
+    });
+
+    testWidgets('says first that the server is out of reach', (tester) async {
+      final provider = await connected();
+      ble.on = false;
+      server.up = false;
+      await open(tester, by: provider);
+      expect(
+        find.text(
+          "Can't reach your PhotoFrame server at nas.local:9607. Away from "
+          'home, use an address that works there, such as its Tailscale name.'
+          '\n\nThis phone could not wake the frame by Bluetooth: Turn on '
+          'Bluetooth and try again.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('server could not wake'), findsNothing);
+    });
+
+    testWidgets('and with no radio to try, just that', (tester) async {
+      final provider = await connected();
+      server.up = false;
+      await open(tester, mac: '', by: provider);
+      expect(find.textContaining("Can't reach your"), findsOneWidget);
+      expect(find.textContaining('Bluetooth:'), findsNothing);
     });
 
     testWidgets('is as before for a frame the server cannot wake', (

@@ -38,6 +38,7 @@ class ServerProvider extends ChangeNotifier {
   ServerClient? _client;
   String _username = '';
   bool _signedOut = false;
+  ServerUnreachableException? _unreachable;
   bool _disposed = false;
 
   /// Counts connects and disconnects: a late sign-in must not undo a newer one
@@ -53,6 +54,10 @@ class ServerProvider extends ChangeNotifier {
 
   /// The login ended: the address is kept, for signing in again.
   bool get needsSignIn => _client != null && _signedOut;
+
+  /// Why the last request got no answer, null if it got one.
+  ServerUnreachableException? get unreachable =>
+      isConnected ? _unreachable : null;
 
   @override
   void dispose() {
@@ -74,6 +79,12 @@ class ServerProvider extends ChangeNotifier {
       now: _now,
       onToken: (_) async {
         if (identical(client, _client)) await _save();
+      },
+      onReach: (failure) {
+        if (!identical(client, _client)) return;
+        final changed = (failure == null) != (_unreachable == null);
+        _unreachable = failure;
+        if (changed) _changed();
       },
     );
   }
@@ -147,6 +158,7 @@ class ServerProvider extends ChangeNotifier {
     _client = client;
     _username = username;
     _signedOut = false;
+    _unreachable = null;
     _changed();
     await _save();
   }

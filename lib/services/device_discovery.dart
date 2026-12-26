@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -304,7 +303,7 @@ class DeviceDiscovery {
     // One that answers shows the phone is on their network: the others sleep
     if (networked.any((d) => !online.contains(d.onlineKey)) &&
         !networked.any(
-          (d) => online.contains(d.onlineKey) && !_overTailscale(d.host),
+          (d) => online.contains(d.onlineKey) && !isOverTailscale(d.host),
         )) {
       final away = networked.where((d) => !online.contains(d.onlineKey));
       for (final device in await _throughServer(away.toList())) {
@@ -408,26 +407,6 @@ class DeviceDiscovery {
     caseSensitive: false,
   );
 
-  /// Such a frame answers anywhere: https://tailscale.com/kb/1015
-  static bool _overTailscale(String host) {
-    final b = InternetAddress.tryParse(host)?.rawAddress;
-    return host.toLowerCase().endsWith('.ts.net') ||
-        (b?.length == 4 && b![0] == 100 && b[1] >= 64 && b[1] < 128);
-  }
-
-  static bool _isLocalAddress(String host) {
-    final ip = InternetAddress.tryParse(host);
-    if (ip == null) return false;
-    if (ip.isLoopback || ip.isLinkLocal) return true;
-    final b = ip.rawAddress;
-    if (ip.type == InternetAddressType.IPv4) {
-      return b[0] == 10 ||
-          (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
-          (b[0] == 192 && b[1] == 168);
-    }
-    return (b[0] & 0xfe) == 0xfc; // IPv6 unique local, fc00::/7
-  }
-
   /// Feeds [service] in as if mDNS had just found it.
   @visibleForTesting
   void handleServiceFound(nsd.Service service) => _onServiceFound(service);
@@ -454,8 +433,7 @@ class DeviceDiscovery {
         : host;
     // The resolved host comes from the advertisement too: only a .local name
     // or an address on the local network, never one elsewhere
-    if (!_localHostName.hasMatch(persistHost) &&
-        !_isLocalAddress(persistHost)) {
+    if (!_localHostName.hasMatch(persistHost) && !isLocalAddress(persistHost)) {
       debugPrint('mDNS: ignoring $displayName at non-local $persistHost');
       return;
     }

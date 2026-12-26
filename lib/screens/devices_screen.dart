@@ -123,6 +123,7 @@ class DevicesScreenState extends State<DevicesScreen>
     _onlineSub = _discovery.onlineHosts.listen((hosts) {
       setState(() => _onlineHosts = hosts);
       _askForPictures();
+      _tryServerAgain();
     });
     _loadSavedDevices();
     _startScan();
@@ -203,6 +204,19 @@ class DevicesScreenState extends State<DevicesScreen>
       _pictured[device] = at;
     });
     return true;
+  }
+
+  bool _tryingServer = false;
+
+  /// So that its notice goes away once it answers: with a frame online, nothing
+  /// else asks it.
+  Future<void> _tryServerAgain() async {
+    if (_tryingServer || context.read<ServerProvider?>()?.unreachable == null) {
+      return;
+    }
+    _tryingServer = true;
+    await _askServerForPictures();
+    _tryingServer = false;
   }
 
   /// Fills in what the server sent to frames since this phone last saw them.
@@ -572,7 +586,8 @@ class DevicesScreenState extends State<DevicesScreen>
   bool _mayBeStored(Device device) =>
       !device.isHotspot && context.read<ServerProvider?>()?.isConnected == true;
 
-  /// The settings the PhotoFrame server keeps for [device], if any.
+  /// The settings the PhotoFrame server keeps for [device], if any and if it
+  /// can be reached.
   Future<StoredSettings?> _storedSettings(Device device) async {
     if (!_mayBeStored(device)) return null;
     try {
@@ -594,8 +609,11 @@ class DevicesScreenState extends State<DevicesScreen>
     Navigator.pop(context); // dismiss spinner
     if (stored == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Your server has no settings of this frame.'),
+        SnackBar(
+          content: Text(
+            context.read<ServerProvider>().unreachable?.message ??
+                'Your server has no settings of this frame.',
+          ),
         ),
       );
       return;
@@ -756,28 +774,33 @@ class DevicesScreenState extends State<DevicesScreen>
   }
 
   /// Says how to wake a frame that didn't answer. Whether to try again.
-  Future<bool> _offerAgain(Device device) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text("${device.name} doesn't answer"),
-          content: Text(
-            'It is asleep${device.isHotspot ? '' : ' or not on your network'}. '
-            '${device.wakeHint} Then try again.',
+  Future<bool> _offerAgain(Device device) async {
+    final noServer = device.isHotspot
+        ? null
+        : context.read<ServerProvider?>()?.unreachable;
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text("${device.name} doesn't answer"),
+            content: Text(
+              'It is asleep${device.isHotspot ? '' : ' or not on your network'}. '
+              '${device.wakeHint} Then try again.'
+              '${noServer == null ? '' : '\n\n${noServer.message} ${noServer.advice}'}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Try again'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Try again'),
-            ),
-          ],
-        ),
-      ) ??
-      false;
+        ) ??
+        false;
+  }
 
   // The app couldn't join a hotspot frame: asleep, or its hotspot password
   // changed (switched again from the web UI, or another phone). Its screen
@@ -1033,6 +1056,7 @@ class DevicesScreenState extends State<DevicesScreen>
     final theme = Theme.of(context);
     final empty = _savedDevices.isEmpty && _starting == null;
     final nearby = _nearby(), onServer = _newOnServer();
+    final noServer = context.watch<ServerProvider?>()?.unreachable;
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 72,
@@ -1050,6 +1074,23 @@ class DevicesScreenState extends State<DevicesScreen>
       body: SafeArea(
         child: CustomScrollView(
           slivers: [
+            if (noServer != null)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                sliver: SliverToBoxAdapter(
+                  child: Card(
+                    margin: EdgeInsets.zero,
+                    clipBehavior: Clip.antiAlias,
+                    child: ListTile(
+                      leading: const Icon(Icons.cloud_off),
+                      title: Text(noServer.message),
+                      subtitle: Text(noServer.advice),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: _openServer,
+                    ),
+                  ),
+                ),
+              ),
             if (empty) SliverToBoxAdapter(child: _welcome(theme)) else _wall(),
             if (nearby.isNotEmpty) ..._section('Found nearby', nearby),
             if (onServer.isNotEmpty)

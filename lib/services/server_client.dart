@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../models/server.dart';
+import 'hostname.dart';
 
 class ServerException implements Exception {
   const ServerException(this.message, {this.status});
@@ -16,6 +17,23 @@ class ServerException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Nothing answered at the server's address.
+class ServerUnreachableException extends ServerException {
+  ServerUnreachableException(this.address)
+    : super(
+        "Can't reach your PhotoFrame server at "
+        '${address.hasPort ? '${address.host}:${address.port}' : address.host}.',
+      );
+
+  final Uri address;
+
+  /// What to do about it
+  String get advice => isHomeOnly(address.host)
+      ? 'Away from home, use an address that works there, such as its '
+            'Tailscale name.'
+      : 'Check that it is running, and that Tailscale is on if you use it.';
 }
 
 /// The login expired or was signed out on the server.
@@ -62,6 +80,7 @@ class ServerClient {
     required http.Client client,
     this.token = '',
     this.onToken,
+    this.onReach,
     DateTime Function() now = DateTime.now,
   }) : _http = client,
        _now = now;
@@ -72,9 +91,13 @@ class ServerClient {
   /// Called with a new token, to be kept in place of the last one.
   final Future<void> Function(String token)? onToken;
 
+  /// Told after each request whether the server answered: null if it did.
+  final void Function(ServerUnreachableException? failure)? onReach;
+
   final http.Client _http;
   final DateTime Function() _now;
   Future<void>? _refreshing;
+  int _answers = 0;
 
   static const _timeout = Duration(seconds: 15);
 
@@ -1069,16 +1092,25 @@ class ServerClient {
     // A login must not follow a redirect to another host
     request.followRedirects = false;
     if (token.isNotEmpty) request.headers['authorization'] = 'Bearer $token';
+    final answers = _answers;
     final http.Response response;
     try {
       response = await () async {
         return http.Response.fromStream(await _http.send(request));
       }().timeout(timeout);
-    } catch (_) {
-      throw ServerException(
-        'Your PhotoFrame server at $_shown did not answer.',
-      );
+    } catch (e) {
+      // Those with a time of their own wait for more than the server: a frame,
+      // or another service
+      if (e is TimeoutException && timeout != _timeout) {
+        throw const ServerException('Your PhotoFrame server took too long.');
+      }
+      final failure = ServerUnreachableException(address);
+      // Not if it answered another request meanwhile
+      if (answers == _answers) onReach?.call(failure);
+      throw failure;
     }
+    _answers++;
+    onReach?.call(null);
     final ok = response.statusCode >= 200 && response.statusCode < 300;
     if (ok && bytes) return response.bodyBytes;
     Object? json;
@@ -1096,7 +1128,4 @@ class ServerClient {
       status: response.statusCode,
     );
   }
-
-  String get _shown =>
-      address.hasPort ? '${address.host}:${address.port}' : address.host;
 }

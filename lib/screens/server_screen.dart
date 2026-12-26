@@ -21,6 +21,9 @@ const _whatItDoes =
     'It shows photos from Immich, Google Photos and other sources, and can '
     'wake your frames when your phone is not near them.';
 
+String _why(ServerException e) =>
+    e is ServerUnreachableException ? '${e.message} ${e.advice}' : e.message;
+
 Future<void> openServerProject(BuildContext context) async {
   final messenger = ScaffoldMessenger.of(context);
   var opened = false;
@@ -158,7 +161,7 @@ class _SignInState extends State<_SignIn> {
     } on NoAccountException {
       _new = _address.text.trim();
     } on ServerException catch (e) {
-      error = e.message;
+      error = _why(e);
     } catch (e) {
       debugPrint('Saving the server login: $e');
       error = 'Could not save the login on this phone.';
@@ -317,7 +320,7 @@ class _ServerFramesState extends State<_ServerFrames> {
         _error = null;
       });
     } on ServerException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) setState(() => _error = _why(e));
     }
   }
 

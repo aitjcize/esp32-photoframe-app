@@ -1302,7 +1302,7 @@ void main() {
     await open(tester);
     server.up = false;
     await tap(tester, find.text('Server'));
-    expect(find.textContaining('did not answer'), findsOneWidget);
+    expect(find.textContaining("Can't reach your"), findsOneWidget);
     server.up = true;
     await tap(tester, find.text('Try again'));
     expect(photo(11), findsOneWidget);

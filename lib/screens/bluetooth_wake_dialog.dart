@@ -191,7 +191,19 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
       try {
         sent = await ask();
       } on ServerException catch (e) {
-        if (reason == null) throw WakeException(e.message);
+        // It never was asked: that comes first, and is what to fix
+        final unasked = switch (e) {
+          ServerUnreachableException() => '${e.message} ${e.advice}',
+          ServerSignedOutException() => e.message,
+          _ => null,
+        };
+        if (unasked != null && reason != null) {
+          throw WakeException(
+            '$unasked\n\nThis phone could not wake the frame by Bluetooth: '
+            '${reason.message}',
+          );
+        }
+        if (reason == null) throw WakeException(unasked ?? e.message);
         throw WakeException(
           '${reason.message}\n\nYour PhotoFrame server could not wake it '
           'either: ${e.message}',
