@@ -74,6 +74,9 @@ class FakeServer {
 
   List<Map<String, Object?>> sessions = [];
 
+  /// What frames fetch pictures with, as it lists them
+  List<Map<String, Object?>> accessTokens = [];
+
   /// The address it was given for frames, if any
   String? frameBase;
 
@@ -284,7 +287,17 @@ class FakeServer {
           frameProcessing;
       return json({'status': 'updated', 'push_result': pushed});
     }
-    if (call == 'POST /api/auth/tokens') return json({'token': 'new-token'});
+    if (call == 'POST /api/auth/tokens') {
+      accessTokens = [
+        ...accessTokens,
+        {
+          'id': 100 + accessTokens.length,
+          ...jsonDecode(request.body) as Map<String, dynamic>,
+          'created_at': '2027-01-01T00:00:00Z',
+        },
+      ];
+      return json({'token': 'new-token'});
+    }
     if (request.method == 'PUT' && url.pathSegments.length == 5) {
       final frame = frames.firstWhere(
         (f) => '${f['id']}' == url.pathSegments[2],
@@ -497,6 +510,21 @@ class FakeServer {
             : _json({'error': 'wrong password'}, 400);
       case 'GET /api/auth/sessions':
         return _json(sessions);
+      case 'GET /api/auth/tokens':
+        return _json(accessTokens);
+      case 'POST /api/auth/rotate-secret':
+        tokens.clear();
+        return _json({'status': 'ok'});
+    }
+    if (call.contains(' /api/auth/tokens/')) {
+      accessTokens = [
+        for (final t in accessTokens)
+          if ('${t['id']}' != id)
+            t
+          else if (request.method == 'PUT')
+            {...t, ...body!},
+      ];
+      return _json({'status': 'ok'});
     }
     if (call.startsWith('DELETE /api/auth/sessions/')) {
       sessions = [

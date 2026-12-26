@@ -566,6 +566,10 @@ typedef RemoteAlbum = ({String id, String name, int? count, String note});
 const everyPhoto = '__all__', favorites = '__favorites__';
 const memories = '__memories__';
 
+/// What frames may fetch pictures from the server with. [frame] is the
+/// server's number for the one it is meant for, if any.
+typedef ServerToken = ({int id, String name, int? frame, DateTime? since});
+
 /// Someone signed in to the server.
 typedef ServerSession = ({
   int id,

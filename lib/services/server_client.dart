@@ -823,7 +823,11 @@ class ServerClient {
           as Uint8List;
 
   /// A new token with which [frame] fetches its pictures.
-  Future<String> frameToken(ServerFrame frame) async => _tokenIn(
+  Future<String> frameToken(ServerFrame frame) =>
+      createToken(frame.name, frame: frame.id);
+
+  /// A new token called [name]. The server doesn't show it again.
+  Future<String> createToken(String name, {int? frame}) async => _tokenIn(
     await _authed(
       'POST',
       'auth/tokens',

@@ -5,10 +5,12 @@ import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/account_screen.dart';
 import 'package:esp32_photoframe_app/screens/accounts_screen.dart';
+import 'package:esp32_photoframe_app/screens/app_settings_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_account_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_settings_screen.dart';
+import 'package:esp32_photoframe_app/screens/server_tokens_screen.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -562,6 +564,127 @@ void main() {
       await tap(tester, find.widgetWithText(TextButton, 'Sign out'));
       await tap(tester, button('Sign out'));
       expect(server.sessions.single['id'], 7);
+    });
+  });
+
+  group('the tokens of frames', () {
+    setUp(() {
+      server
+        ..frames = [
+          {'id': 1, 'name': 'Study', 'host': 'a'},
+          {'id': 2, 'name': 'Hall', 'host': 'b'},
+        ]
+        ..accessTokens = [
+          {
+            'id': 7,
+            'name': 'By hand',
+            'device_id': null,
+            'created_at': '2026-12-03T12:00:00Z',
+          },
+          {'id': 8, 'name': 'Old one', 'device_id': 9},
+        ];
+    });
+
+    testWidgets('are listed, given to a frame and revoked', (tester) async {
+      await open(tester, const AppSettingsScreen(bottomBar: SizedBox()));
+      await tap(tester, find.text('Frame access tokens'));
+      expect(find.textContaining('No frame chosen, since'), findsOneWidget);
+      expect(find.text('A frame that was removed'), findsOneWidget);
+
+      await tap(tester, find.text('By hand'));
+      await tap(tester, find.text('Hall'));
+      expect(bodyOf('PUT /api/auth/tokens/7'), {'device_id': 2});
+      expect(find.textContaining('Hall, since'), findsOneWidget);
+      await tap(tester, find.text('By hand'));
+      await tap(tester, find.text('None'));
+      expect(bodyOf('PUT /api/auth/tokens/7'), {'device_id': null});
+
+      await tap(tester, find.widgetWithText(TextButton, 'Revoke').last);
+      expect(find.text('Revoke Old one?'), findsOneWidget);
+      await tap(tester, find.text('Cancel'));
+      expect(server.accessTokens, hasLength(2));
+      await tap(tester, find.widgetWithText(TextButton, 'Revoke').last);
+      await tap(tester, button('Revoke'));
+      expect(server.accessTokens.single['id'], 7);
+      expect(find.text('Old one'), findsNothing);
+    });
+
+    testWidgets('are made and shown once, to be copied', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await open(tester, const ServerTokensScreen());
+      await tap(tester, find.text('New token'));
+      expect(tester.widget<FilledButton>(button('Create')).enabled, isFalse);
+      await type(tester, 'Name', ' Kitchen ');
+      await tap(tester, find.byType(DropdownButtonFormField<int?>));
+      await tap(tester, find.text('Study').last);
+      await tap(tester, button('Create'));
+      expect(bodyOf('POST /api/auth/tokens'), {
+        'name': 'Kitchen',
+        'device_id': 1,
+      });
+      expect(find.text('new-token'), findsOneWidget);
+      await tap(tester, button('Copy'));
+      expect(copied, 'new-token');
+      expect(find.text('new-token'), findsNothing);
+      expect(find.text('Kitchen'), findsOneWidget);
+    });
+
+    testWidgets('say what went wrong', (tester) async {
+      server.failing.add('GET /api/auth/tokens');
+      await open(tester, const ServerTokensScreen());
+      expect(find.text('New token'), findsNothing);
+      server.failing.clear();
+      await tap(tester, button('Try again'));
+      expect(find.text('By hand'), findsOneWidget);
+      server.failing.add('DELETE /api/auth/tokens/7');
+      await tap(tester, find.widgetWithText(TextButton, 'Revoke').first);
+      await tap(tester, button('Revoke'));
+      expect(find.textContaining('Not revoked: '), findsOneWidget);
+      expect(find.text('By hand'), findsOneWidget);
+    });
+
+    testWidgets('are not shown as before if they cannot be read again', (
+      tester,
+    ) async {
+      await open(tester, const ServerTokensScreen());
+      server.failing.add('GET /api/auth/tokens');
+      await tap(tester, find.widgetWithText(TextButton, 'Revoke').first);
+      await tap(tester, button('Revoke'));
+      expect(find.text('By hand'), findsNothing);
+      expect(button('Try again'), findsOneWidget);
+    });
+
+    testWidgets('notice a login that ended', (tester) async {
+      await open(tester, const AppSettingsScreen(bottomBar: SizedBox()));
+      server.tokens.clear();
+      await tap(tester, find.text('Frame access tokens'));
+      expect(provider.isConnected, isFalse);
+    });
+
+    testWidgets('are all revoked with every login', (tester) async {
+      await open(tester, const AppSettingsScreen(bottomBar: SizedBox()));
+      await tap(tester, find.text('Frame access tokens'));
+      await tap(tester, find.text('Revoke all tokens'));
+      await tap(tester, button('Revoke all'));
+      expect(server.calls, contains('POST /api/auth/rotate-secret'));
+      expect(provider.isConnected, isFalse);
+      expect(find.text('Sign in again'), findsOneWidget);
+      expect(find.textContaining('All tokens are revoked'), findsOneWidget);
     });
   });
 

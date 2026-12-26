@@ -10,6 +10,7 @@ import 'accounts_screen.dart';
 import 'server_account_screen.dart';
 import 'server_screen.dart';
 import 'server_settings_screen.dart';
+import 'server_tokens_screen.dart';
 
 /// What isn't of a single frame: the server, and the app itself.
 class AppSettingsScreen extends StatefulWidget {
@@ -138,6 +139,11 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                     'Username and password',
                     'And where you are signed in',
                     const ServerAccountScreen(),
+                  ),
+                  _page(
+                    'Frame access tokens',
+                    'What frames fetch their pictures with',
+                    const ServerTokensScreen(),
                   ),
                 ],
               ],
