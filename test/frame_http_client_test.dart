@@ -36,6 +36,26 @@ void main() {
     await expectLater(client.post(url), throwsA(isA<NotConnectedException>()));
   });
 
+  test('a server with https gets an encrypted connection', () async {
+    final asked = <String>[];
+    SocketConnect refuse(String how) => (host, port) {
+      asked.add('$how $host:$port');
+      throw const SocketException('No route to host');
+    };
+    final client = frameHttpClient(
+      connect: refuse('plain'),
+      connectSecurely: refuse('secure'),
+    );
+    addTearDown(client.close);
+    for (final url in ['https://server/api', 'http://server:9607/api']) {
+      await expectLater(
+        client.get(Uri.parse(url)),
+        throwsA(isA<NotConnectedException>()),
+      );
+    }
+    expect(asked, ['secure server:443', 'plain server:9607']);
+  });
+
   test('a silent frame is given up on, and the attempt cancelled', () async {
     var cancelled = false;
     final client = frameHttpClient(

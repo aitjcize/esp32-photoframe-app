@@ -28,6 +28,11 @@ class FakeServer {
   final tokens = <String>{};
   List<Map<String, Object?>> frames = [];
 
+  /// The frames it reaches, by its number for them, and whether it is new
+  /// enough to pass requests on to them
+  Map<int, Future<http.Response> Function(http.Request)> reaches = {};
+  bool passesOn = true;
+
   /// What it answers a wake with, if not success
   (int, String)? wakeError;
   void Function()? onWake;
@@ -204,6 +209,23 @@ class FakeServer {
       return json({'error': 'it broke'}, 500);
     }
     if (call == 'GET /api/devices') return json(frames);
+    if (url.pathSegments.length > 4 && url.pathSegments[3] == 'frame') {
+      final id = int.parse(url.pathSegments[2]);
+      final path = url.pathSegments.skip(4).join('/');
+      if (!passesOn) return json({'message': 'Not Found'}, 404);
+      final onFrame = http.Request(request.method, url.replace(path: path))
+        ..headers.addAll({...request.headers}..remove('authorization'))
+        ..bodyBytes = request.bodyBytes;
+      try {
+        final frame = reaches[id] ?? (throw http.ClientException('asleep'));
+        final answer = await frame(onFrame);
+        return answer.statusCode == 401
+            ? json({'error': 'refused', 'code': 'frame_auth_required'}, 409)
+            : answer;
+      } on http.ClientException {
+        return json({'error': 'no', 'code': 'frame_unreachable'}, 502);
+      }
+    }
     if (call == 'POST /api/ai/generate' && onMake != null) return onMake!();
     if (url.path.endsWith('/picture')) {
       await picturesGate;

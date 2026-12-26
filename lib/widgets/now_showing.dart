@@ -51,6 +51,8 @@ class NowShowing extends StatelessWidget {
                     ? 'Asleep or offline'
                     : provider.asleep
                     ? 'Asleep, showing this'
+                    : provider.throughServer
+                    ? 'On the frame now, through your server'
                     : 'On the frame now',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: scheme.onSurfaceVariant,

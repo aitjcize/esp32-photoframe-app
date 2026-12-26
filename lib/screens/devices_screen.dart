@@ -115,7 +115,8 @@ class DevicesScreenState extends State<DevicesScreen>
 
   void _startLooking() {
     _searching = true;
-    _discovery = widget.createDiscovery?.call() ?? DeviceDiscovery();
+    _discovery = (widget.createDiscovery?.call() ?? DeviceDiscovery())
+      ..askServer = context.read<ServerProvider?>()?.reachable;
     _sub = _discovery.devices.listen((devices) {
       setState(() => _discoveredDevices = devices);
     });

@@ -42,6 +42,19 @@ Map<String, dynamic>? tokenClaims(String token) {
   }
 }
 
+/// A frame's API as the user's PhotoFrame server passes it on, for when the
+/// phone is not on the frame's network.
+class ServerRoute {
+  const ServerRoute({required this.baseUrl, required this.headers});
+
+  final String baseUrl;
+
+  /// The login on the server, which can be renewed meanwhile
+  final Map<String, String> Function() headers;
+
+  bool leadsTo(Uri url) => '$url'.startsWith('$baseUrl/');
+}
+
 /// The PhotoFrame server's API, as the user signed in with [token].
 class ServerClient {
   ServerClient({
@@ -194,6 +207,29 @@ class ServerClient {
       ],
       total: (json['total'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  /// The way to [frame]'s own API through the server. Older servers have none:
+  /// they answer 404.
+  ServerRoute routeTo(ServerFrame frame) => ServerRoute(
+    baseUrl: '${_uri('devices/${frame.id}/frame')}',
+    headers: () => imageHeaders,
+  );
+
+  /// Whether [frame] answers the server now, even to refuse its password.
+  Future<bool> answers(ServerFrame frame) async {
+    try {
+      await _authed(
+        'GET',
+        'devices/${frame.id}/frame/api/time',
+        timeout: const Duration(seconds: 8),
+      );
+      return true;
+    } on ServerSignedOutException {
+      rethrow;
+    } on ServerException catch (e) {
+      return e.status == 409 || e.status == 429;
+    }
   }
 
   /// For the image widgets, which do their own fetching.

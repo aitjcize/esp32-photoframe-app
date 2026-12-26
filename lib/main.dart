@@ -51,13 +51,14 @@ class PhotoFrameApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
+        ChangeNotifierProvider(create: (_) => ServerProvider(), lazy: false),
         ChangeNotifierProvider(
-          create: (_) => DeviceProvider()
+          create: (context) => DeviceProvider()
+            ..findServerRoute = context.read<ServerProvider>().routeTo
             ..wakePrompt = wakePromptOn(
               (router ?? _router).routerDelegate.navigatorKey,
             ),
         ),
-        ChangeNotifierProvider(create: (_) => ServerProvider()),
       ],
       child: MaterialApp.router(
         title: 'ESP Frame',

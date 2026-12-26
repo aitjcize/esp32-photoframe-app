@@ -10,6 +10,7 @@ import '../models/device.dart';
 import '../models/tailscale.dart';
 import '../models/wifi_network.dart';
 import 'frame_http_client.dart';
+import 'server_client.dart';
 
 /// The frame ignores the username; the password is the whole credential.
 const String _authUsername = 'photoframe';
@@ -24,21 +25,50 @@ Map<String, String> frameAuthHeaders(String password) => password.isEmpty
             'Basic ${base64Encode(utf8.encode('$_authUsername:$password'))}',
       };
 
-/// Wraps an [http.Client] and attaches the frame's password to everything that
-/// passes through it. Doing it here rather than at each call site means a
-/// request added later cannot silently go out unauthenticated -- [ApiClient]
-/// already makes more than twenty, including multipart uploads that build
-/// their request object by hand.
+/// Wraps an [http.Client] and attaches the frame's password, or the login on
+/// the server, to everything that passes through it. Doing it here rather than
+/// at each call site means a request added later cannot silently go out
+/// unauthenticated -- [ApiClient] already makes more than twenty, including
+/// multipart uploads that build their request object by hand.
 class _AuthenticatedClient extends http.BaseClient {
-  _AuthenticatedClient(this._inner, this._headers);
+  _AuthenticatedClient(this._inner, this._api);
 
   final http.Client _inner;
-  final Map<String, String> _headers;
+  final ApiClient _api;
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    request.headers.addAll(_headers);
-    return _inner.send(request);
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final url = request.url;
+    request.headers.addAll(_api._headersFor(url));
+    if (_api.route?.leadsTo(url) != true) return _inner.send(request);
+    // The login must not follow a redirect to another host
+    request.followRedirects = false;
+    final response = await _inner.send(request);
+    // The server's own words. The frame's 401 comes as another status.
+    if (response.statusCode == 401) {
+      response.stream.drain<void>().ignore();
+      throw const ServerSignedOutException();
+    }
+    if (response.statusCode != 502) return response;
+    final body = await response.stream.toBytes();
+    if (_codeIn(body) == 'frame_unreachable') {
+      throw NotConnectedException("The server can't reach the frame", url);
+    }
+    return http.StreamedResponse(
+      Stream.value(body),
+      502,
+      headers: response.headers,
+      request: request,
+    );
+  }
+
+  static Object? _codeIn(List<int> body) {
+    try {
+      final json = jsonDecode(utf8.decode(body));
+      return json is Map ? json['code'] : null;
+    } on FormatException {
+      return null;
+    }
   }
 
   @override
@@ -59,8 +89,15 @@ class FrameAsleepException implements Exception {
 /// Those the app makes by itself (keep-alive, refreshes, polling) must not,
 /// or the frame would never sleep.
 class ApiClient {
-  /// Changes when a woken frame comes back at another address
+  /// Changes when a woken frame comes back at another address, or when the way
+  /// to it changes between the network and [route]
   String baseUrl;
+
+  /// The way through the user's server, once known. Requests take it while it
+  /// is the [baseUrl].
+  ServerRoute? route;
+
+  bool get throughServer => route != null && baseUrl == route!.baseUrl;
 
   /// Password for the frame's own HTTP API. Empty means the frame is open.
   final String password;
@@ -74,6 +111,10 @@ class ApiClient {
   /// [FrameAsleepException].
   Future<void> Function()? wake;
 
+  /// Looks for another way to the frame after no connection could be made.
+  /// Whether it answers at the [baseUrl] this leaves.
+  Future<bool> Function()? reroute;
+
   /// Whether what answers at [baseUrl] may be another frame. [wake] clears it;
   /// until then no request of the user's is sent there.
   bool unverified = false;
@@ -85,15 +126,23 @@ class ApiClient {
     final inner =
         client ??
         frameHttpClient(
-          connectTimeout: () => canWake() ? _connectTimeout : null,
+          connectTimeout: () =>
+              canWake() || reroute != null ? _connectTimeout : null,
         );
-    _client = password.isEmpty
-        ? inner
-        : _AuthenticatedClient(inner, frameAuthHeaders(password));
+    _client = _AuthenticatedClient(inner, this);
   }
 
-  /// Runs [send], and once more after waking the frame if it could not be
-  /// connected to. Any other failure may have reached the frame. [timeout] is
+  /// By the address: a request can outlive a change of [baseUrl], and neither
+  /// the frame nor the server may get the other's credentials.
+  Map<String, String> _headersFor(Uri url) {
+    final route = this.route;
+    return route != null && route.leadsTo(url)
+        ? route.headers()
+        : frameAuthHeaders(password);
+  }
+
+  /// Runs [send], and once more by another way or after waking the frame if it
+  /// could not be connected to. Any other failure may have reached the frame. [timeout] is
   /// for each attempt, not the wake.
   Future<T> _awake<T>(
     Future<T> Function() send, {
@@ -107,7 +156,15 @@ class ApiClient {
       try {
         return await attempt();
       } on NotConnectedException {
-        if (!canWake()) rethrow;
+        if (await reroute?.call() ?? false) {
+          try {
+            return await attempt();
+          } on NotConnectedException {
+            if (!canWake()) rethrow;
+          }
+        } else if (!canWake()) {
+          rethrow;
+        }
       }
     }
     await waker();
@@ -117,7 +174,7 @@ class ApiClient {
   /// Headers for fetching a device image from outside this client: the image
   /// widgets are handed [getImageUrl] and do their own fetching, so they never
   /// pass through the wrapper above.
-  Map<String, String> get imageHeaders => frameAuthHeaders(password);
+  Map<String, String> get imageHeaders => _headersFor(Uri.parse('$baseUrl/'));
 
   void dispose() {
     _client.close();
@@ -682,6 +739,15 @@ class ApiException implements Exception {
   /// The frame is refusing this client for a while after too many wrong
   /// passwords (esp32-photoframe #130).
   bool get isRateLimited => statusCode == 429;
+
+  /// Whether the answer is one a frame's API gives, and not a web page.
+  bool get isJson {
+    try {
+      return jsonDecode(body) is Map;
+    } on FormatException {
+      return false;
+    }
+  }
 
   /// What went wrong, in the frame's own words. It answers with JSON
   /// (`message` or `error`) or with plain text.

@@ -11,9 +11,11 @@ import '../models/config.dart';
 import '../models/device.dart';
 import '../models/wifi_network.dart';
 import '../services/api_client.dart';
+import '../services/frame_http_client.dart';
 import '../services/frame_pictures.dart';
 import '../services/hotspot_wifi.dart';
 import '../services/saved_devices.dart';
+import '../services/server_client.dart';
 import '../services/epaper/panel.dart';
 import '../services/stored_settings.dart';
 import '../services/wifi_binding.dart';
@@ -100,6 +102,10 @@ typedef WakePrompt =
       required Future<void> Function(String id) onWoken,
     });
 
+/// Asks the user's server for a way to [device], for when the phone is not on
+/// the frame's network. Null at once if there is no server to ask.
+typedef FindServerRoute = Future<ServerRoute?>? Function(Device device);
+
 typedef _IdentityRead = ({int revision, SystemInfo info});
 
 typedef _ConfigRead = ({
@@ -164,6 +170,21 @@ class DeviceProvider extends ChangeNotifier {
   WakePrompt? wakePrompt;
   WakeTarget? _wakeTarget;
 
+  /// Without one, a frame is only reached on its own network.
+  FindServerRoute? findServerRoute;
+
+  /// The way to the open frame through the server, once it was needed
+  ServerRoute? _route;
+
+  /// Whether the frame is reached through the server: the phone is away from
+  /// the frame's network.
+  bool get throughServer => _apiClient?.throughServer ?? false;
+
+  /// The host the frame answers at, or '' through the server, which has not
+  /// told it.
+  String get frameHost =>
+      throughServer ? '' : Uri.parse(_apiClient?.baseUrl ?? '').host;
+
   bool get _canWake => wakePrompt != null && _wakeTarget != null;
 
   /// Out of reach, but the next thing the user does with it wakes it. Not
@@ -201,14 +222,22 @@ class DeviceProvider extends ChangeNotifier {
   }
 
   ApiClient _wakingClient(String baseUrl, String password) {
-    final client = _newApiClient(baseUrl: baseUrl, password: password);
+    final client = _clientAt(baseUrl, password);
     // Shared by this client's requests, not by those to the next frame
     Future<void>? waking;
+    if (findServerRoute != null && _device?.isHotspot == false) {
+      Future<bool>? finding;
+      client.reroute = () =>
+          finding ??= _reroute(client).whenComplete(() => finding = null);
+    }
     return client
       ..canWake = (() => _canWake && _isCurrent(client))
       ..wake = () =>
           waking ??= _wakeFrame(client).whenComplete(() => waking = null);
   }
+
+  ApiClient _clientAt(String baseUrl, String password) =>
+      _newApiClient(baseUrl: baseUrl, password: password)..route = _route;
 
   Future<void> _wakeFrame(ApiClient client) async {
     final device = _device, target = _wakeTarget, prompt = wakePrompt;
@@ -240,7 +269,7 @@ class DeviceProvider extends ChangeNotifier {
     if (!woken) throw const FrameAsleepException();
     checkCurrent();
     if (wokenBaseUrl != lastBaseUrl) {
-      client.baseUrl = _apiBaseUrl = wokenBaseUrl;
+      _goTo(client, wokenBaseUrl);
     }
     if (device.isHotspot && !await _answers(client.baseUrl)) {
       checkCurrent();
@@ -263,7 +292,7 @@ class DeviceProvider extends ChangeNotifier {
       }
     } catch (_) {
       // Nothing, the background included, goes to an address not told apart
-      if (_isCurrent(client)) client.baseUrl = _apiBaseUrl = lastBaseUrl;
+      if (_isCurrent(client)) _goTo(client, lastBaseUrl);
       rethrow;
     }
     client.unverified = false;
@@ -316,6 +345,11 @@ class DeviceProvider extends ChangeNotifier {
       return await _answers(client.baseUrl) ? true : null;
     }
     final last = client.baseUrl;
+    if (findServerRoute != null) {
+      final way = await _wayTo(device);
+      if (way.answers == true) onAnswer(way.baseUrl);
+      if (way.answers case final answers?) return answers;
+    }
     final baseUrl = await _resolve(
       device,
       fallback: last,
@@ -323,6 +357,124 @@ class DeviceProvider extends ChangeNotifier {
     if (!await _answers(baseUrl)) return false;
     onAnswer(baseUrl);
     return true;
+  }
+
+  /// How long the frame has to answer by itself before the server is tried too
+  static const _headStart = Duration(seconds: 1);
+  static const _directPatience = Duration(seconds: 3);
+  static const _routePatience = Duration(seconds: 5);
+
+  /// Where [device] answers: on this network if it does, or else through the
+  /// server. Null for "answers" leaves that open: there is no server to ask, or
+  /// another frame took its place, as far as that knows.
+  Future<({String baseUrl, bool? answers})> _wayTo(Device device) async {
+    final finding = device.isHotspot ? null : findServerRoute?.call(device);
+    if (finding == null) {
+      return (baseUrl: await _resolve(device), answers: null);
+    }
+    var directly = device.baseUrl;
+    // The server's word counts: elsewhere, the address may be anyone's
+    var replaced = false, known = false;
+    final found = finding.then<ServerRoute?>(
+      (route) => route,
+      onError: (Object _) => null,
+    );
+    final direct = () async {
+      directly = await _resolve(device);
+      final there = await _isAt(directly, device, _directPatience);
+      replaced = there == null;
+      return there ?? false;
+    }().timeout(_directPatience, onTimeout: () => false);
+    if (await direct.timeout(_headStart, onTimeout: () => false)) {
+      return (baseUrl: directly, answers: true);
+    }
+    final answer = Completer<String?>();
+    void take(String? baseUrl) {
+      if (!answer.isCompleted) answer.complete(baseUrl);
+    }
+
+    final connection = _connection;
+    final through = () async {
+      final route = await found;
+      if (route == null) return;
+      known = true;
+      final there = await _isAt(route.baseUrl, device, _routePatience, route);
+      if (there == null) known = false;
+      if (there != true) return;
+      // Another frame may be open by now
+      if (_disposed || connection != _connection) return;
+      _route = route;
+      _apiClient?.route = route;
+      take(route.baseUrl);
+    }().timeout(_routePatience, onTimeout: () {});
+    unawaited(
+      Future.wait([
+        direct.then((there) => there ? take(directly) : null),
+        through,
+      ]).whenComplete(() => take(null)),
+    );
+    final baseUrl = await answer.future;
+    return baseUrl != null
+        ? (baseUrl: baseUrl, answers: true)
+        : (baseUrl: directly, answers: replaced && !known ? null : false);
+  }
+
+  /// Whether [device] answers at [baseUrl], null for another frame. Elsewhere
+  /// its address may be anyone's, who must not get its password. Nor would the
+  /// frame forgive many wrong ones.
+  Future<bool?> _isAt(
+    String baseUrl,
+    Device device,
+    Duration patience, [
+    ServerRoute? route,
+  ]) async {
+    final probe = _newApiClient(baseUrl: baseUrl, password: '')..route = route;
+    try {
+      final info = await probe.getSystemInfo().timeout(patience);
+      final id = info.deviceId;
+      final own = device.id.isEmpty ? _systemInfo?.deviceId ?? '' : device.id;
+      // Old firmware has no ID to tell, but always a panel
+      if (id.isEmpty) return info.displayWidth > 0;
+      return own.isEmpty || id == own ? true : null;
+    } on ApiException catch (e) {
+      // Up, and refusing this phone or the server. Many a router answers 401 to
+      // everything, but with a page.
+      return e.isJson &&
+          (e.isRateLimited || e.statusCode == (route == null ? 401 : 409));
+    } catch (_) {
+      return false;
+    } finally {
+      probe.dispose();
+    }
+  }
+
+  /// Has [client] go where the frame answers now. False if it does nowhere.
+  Future<bool> _reroute(ApiClient client) async {
+    final device = _device;
+    if (device == null || !_isCurrent(client)) return false;
+    final way = await _wayTo(device);
+    if (way.answers != true || !_isCurrent(client)) return false;
+    _goTo(client, way.baseUrl);
+    return true;
+  }
+
+  void _goTo(ApiClient client, String baseUrl) {
+    if (client.baseUrl == baseUrl) return;
+    client.baseUrl = _apiBaseUrl = baseUrl;
+    notifyListeners();
+  }
+
+  /// Leaves the server out again once the phone is back on the frame's network.
+  Future<void> _preferDirect(ApiClient client) async {
+    final device = _device;
+    if (device == null || !client.throughServer) return;
+    final baseUrl = await _resolve(
+      device,
+    ).timeout(_directPatience, onTimeout: () => device.baseUrl);
+    final there = await _isAt(baseUrl, device, _directPatience);
+    if (there == true && _isCurrent(client) && client.throughServer) {
+      _goTo(client, baseUrl);
+    }
   }
 
   // Without the password: a wrong one would count towards the lockout
@@ -579,6 +731,7 @@ class DeviceProvider extends ChangeNotifier {
     _stored = null;
     _device = device;
     _wakeTarget = null;
+    _route = null;
     _keptShape = null;
     _systemInfo = null;
     _clockSet = false;
@@ -589,8 +742,11 @@ class DeviceProvider extends ChangeNotifier {
       notifyListeners();
       throw HotspotJoinFailedException(device.hotspotSsid);
     }
-    final baseUrl = await _resolve(device);
+    final way = await _wayTo(device);
     checkCurrent();
+    final baseUrl = way.baseUrl;
+    // Just found not to answer: no need to wait for that once more
+    var nowhere = way.answers == false;
     _apiBaseUrl = baseUrl;
     final client = _wakingClient(baseUrl, device.password);
     _apiClient = client;
@@ -603,7 +759,13 @@ class DeviceProvider extends ChangeNotifier {
 
     final answer = await _firstRequest(
       client,
-      () => _readIdentity(client, device),
+      () {
+        if (nowhere) {
+          nowhere = false;
+          throw NotConnectedException('No answer', Uri.parse(baseUrl));
+        }
+        return _readIdentity(client, device);
+      },
       onAnswered: (reply) async {
         // A hotspot frame saved without its hotspot (set up from an iPhone)
         // learns it, so it is told apart from other hotspot frames from now on
@@ -738,7 +900,8 @@ class DeviceProvider extends ChangeNotifier {
     required Duration after,
   }) {
     _retryTimer?.cancel();
-    _retryTimer = Timer(after, () {
+    _retryTimer = Timer(after, () async {
+      if (_keepAliveFailures > 0) await client.reroute?.call();
       if (!_isCurrent(client)) return;
       _firstRequest(client, request, onAnswered: onAnswered).ignore();
     });
@@ -778,12 +941,16 @@ class DeviceProvider extends ChangeNotifier {
       );
     }
 
+    // The server asks the frame before and after the change
+    final passwordTimeout = client.throughServer
+        ? const Duration(seconds: 35)
+        : _passwordRequestTimeout;
     _changingPassword = true;
     try {
       try {
         await client.updateConfig({
           'http_password': newPassword,
-        }, timeout: _passwordRequestTimeout);
+        }, timeout: passwordTimeout);
       } on FrameAsleepException catch (e) {
         throw FramePasswordException('$e The password was not changed.');
       } on ApiException catch (e) {
@@ -800,7 +967,10 @@ class DeviceProvider extends ChangeNotifier {
         // No answer. The frame may still have applied it before the reply
         // was lost; ask it with the new password before giving up on it.
         // At the client's address: a wake may have changed it.
-        if (!await _frameUses(client.baseUrl, newPassword)) {
+        final applied = client.throughServer
+            ? await _changedThroughServer(client, newPassword)
+            : await _frameUses(client.baseUrl, newPassword);
+        if (!applied) {
           throw const FramePasswordException(
             'Could not reach the frame. The app still uses the old password. '
             'If the frame applied the change anyway and starts asking for a '
@@ -933,7 +1103,7 @@ class DeviceProvider extends ChangeNotifier {
   /// match. A frame that is open answers any password, so answering alone
   /// proves nothing.
   Future<bool> _frameUses(String baseUrl, String password) async {
-    final probe = _newApiClient(baseUrl: baseUrl, password: password);
+    final probe = _clientAt(baseUrl, password);
     try {
       final config = await probe.getConfig().timeout(_passwordRequestTimeout);
       return config.httpAuthEnabled == password.isNotEmpty;
@@ -941,6 +1111,19 @@ class DeviceProvider extends ChangeNotifier {
       return false;
     } finally {
       probe.dispose();
+    }
+  }
+
+  /// The server uses the password it has, so reading through it tells nothing
+  /// about [password]. Changing to it again does no harm if it is in use.
+  Future<bool> _changedThroughServer(ApiClient client, String password) async {
+    try {
+      await client.updateConfig({
+        'http_password': password,
+      }, timeout: const Duration(seconds: 35));
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -1057,6 +1240,7 @@ class DeviceProvider extends ChangeNotifier {
     _apiBaseUrl = null;
     _device = null;
     _wakeTarget = null;
+    _route = null;
     _stored = null;
     _systemInfo = null;
     _batteryInfo = null;
@@ -1116,7 +1300,16 @@ class DeviceProvider extends ChangeNotifier {
           return;
         }
       }
-      await client.keepAlive().timeout(const Duration(seconds: 5));
+      await _preferDirect(client);
+      if (!_isCurrent(client)) return;
+      try {
+        await client.keepAlive().timeout(const Duration(seconds: 5));
+      } on ApiException {
+        rethrow;
+      } catch (_) {
+        if (!(await client.reroute?.call() ?? false)) rethrow;
+        await client.keepAlive().timeout(const Duration(seconds: 5));
+      }
       // Answered by a client setPassword or a reconnect has since replaced:
       // says nothing about the current one.
       if (!_isCurrent(client)) return;

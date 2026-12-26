@@ -265,6 +265,21 @@ class DeviceDiscovery {
     );
   }
 
+  /// Which of the frames answer through the user's server. For when the phone
+  /// is not on their network.
+  Future<Set<Device>> Function(Iterable<Device> devices)? askServer;
+
+  // The server can take longer than the time between two checks
+  int _pings = 0, _shownPing = 0;
+
+  Future<Set<Device>> _throughServer(Iterable<Device> devices) async {
+    try {
+      return await askServer?.call(devices) ?? const {};
+    } catch (_) {
+      return const {}; // Signed out, or out of reach itself
+    }
+  }
+
   Future<void> _pingDevices(List<Device> devices) async {
     final probe = probeHotspot();
     final online = <String>{};
@@ -275,14 +290,26 @@ class DeviceDiscovery {
         ? _hotspotWifi.visibleSsids()
         : Future.value(null);
     final client = http.Client();
+    final ping = ++_pings;
+    final networked = devices.where((d) => !d.isHotspot).toList();
     try {
       await Future.wait(
-        devices.where((d) => !d.isHotspot).map((device) async {
+        networked.map((device) async {
           if (await _answers(client, device)) online.add(device.onlineKey);
         }),
       );
     } finally {
       client.close();
+    }
+    // One that answers shows the phone is on their network: the others sleep
+    if (networked.any((d) => !online.contains(d.onlineKey)) &&
+        !networked.any(
+          (d) => online.contains(d.onlineKey) && !_overTailscale(d.host),
+        )) {
+      final away = networked.where((d) => !online.contains(d.onlineKey));
+      for (final device in await _throughServer(away.toList())) {
+        online.add(device.onlineKey);
+      }
     }
     online.addAll(await probe);
     final seen = await visible ?? const <String>{};
@@ -290,7 +317,8 @@ class DeviceDiscovery {
       if (seen.contains(d.hotspotSsid)) online.add(d.onlineKey);
     }
 
-    if (_stopped) return;
+    if (_stopped || ping < _shownPing) return;
+    _shownPing = ping;
     _onlineDevices
       ..clear()
       ..addAll(online);
@@ -353,7 +381,23 @@ class DeviceDiscovery {
     }
     final client = http.Client();
     try {
-      return await _answers(client, device);
+      final up = Completer<bool>();
+      Future<void> check(Future<bool> answer) async {
+        if (await answer && !up.isCompleted) up.complete(true);
+      }
+
+      Future.wait([
+        check(_answers(client, device)),
+        // A server that is off must not hold up waking the frame
+        check(
+          _throughServer([device])
+              .then((up) => up.isNotEmpty)
+              .timeout(const Duration(seconds: 5), onTimeout: () => false),
+        ),
+      ]).whenComplete(() {
+        if (!up.isCompleted) up.complete(false);
+      });
+      return await up.future;
     } finally {
       client.close();
     }
@@ -363,6 +407,13 @@ class DeviceDiscovery {
     r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.local$',
     caseSensitive: false,
   );
+
+  /// Such a frame answers anywhere: https://tailscale.com/kb/1015
+  static bool _overTailscale(String host) {
+    final b = InternetAddress.tryParse(host)?.rawAddress;
+    return host.toLowerCase().endsWith('.ts.net') ||
+        (b?.length == 4 && b![0] == 100 && b[1] >= 64 && b[1] < 128);
+  }
 
   static bool _isLocalAddress(String host) {
     final ip = InternetAddress.tryParse(host);

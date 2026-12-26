@@ -5,7 +5,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/device.dart';
 import '../models/server.dart';
+import '../services/saved_devices.dart';
 import '../services/server_client.dart';
 
 /// The PhotoFrame server the app is signed in to, if any. The app does
@@ -14,7 +16,7 @@ class ServerProvider extends ChangeNotifier {
   ServerProvider({http.Client? client, DateTime Function() now = DateTime.now})
     : _http = client ?? http.Client(),
       _now = now {
-    ready = _load();
+    ready = _load().whenComplete(() => _loaded = true);
   }
 
   static const _addressKey = 'server_address';
@@ -31,6 +33,7 @@ class ServerProvider extends ChangeNotifier {
 
   /// Done once the saved login is read.
   late final Future<void> ready;
+  bool _loaded = false;
 
   ServerClient? _client;
   String _username = '';
@@ -229,6 +232,63 @@ class ServerProvider extends ChangeNotifier {
 
   Future<ServerFrame> addFrame(String host, {String password = ''}) =>
       use((client) => client.addFrame(host, password: password));
+
+  /// The way to [device] through the server, null if it has none. Null at once
+  /// when not signed in to one.
+  Future<ServerRoute?>? routeTo(Device device) {
+    if (device.isHotspot || (_loaded && !isConnected)) return null;
+    return () async {
+      await ready;
+      if (!isConnected) return null;
+      final prefs = await SharedPreferences.getInstance();
+      return use((client) async {
+        final frame = _frameOf(
+          await client.frames(),
+          device,
+          SavedDevices.wakeTarget(prefs, device)?.frameId,
+        );
+        return frame == null ? null : client.routeTo(frame);
+      });
+    }();
+  }
+
+  /// Which of [devices] answer through the server.
+  Future<Set<Device>> reachable(Iterable<Device> devices) async {
+    await ready;
+    if (!isConnected) return {};
+    final prefs = await SharedPreferences.getInstance();
+    return use((client) async {
+      final frames = await client.frames();
+      final up = <Device>{};
+      await Future.wait([
+        for (final device in devices)
+          if (_frameOf(
+                frames,
+                device,
+                SavedDevices.wakeTarget(prefs, device)?.frameId,
+              )
+              case final frame?)
+            () async {
+              if (await client.answers(frame)) up.add(device);
+            }(),
+      ]);
+      return up;
+    });
+  }
+
+  /// Not by its name: requests would go to the wrong one of two.
+  static ServerFrame? _frameOf(
+    List<ServerFrame> frames,
+    Device device,
+    String? wakeId,
+  ) {
+    final frame = matchServerFrame(
+      frames,
+      frameId: device.id.isEmpty ? wakeId ?? '' : device.id,
+      host: device.address,
+    );
+    return frame == null || frame.host.isEmpty ? null : frame;
+  }
 
   /// Has the server wake the frame with [frameId], at [host]. False if it has
   /// no part in it: no server, or one that doesn't know how to wake it.

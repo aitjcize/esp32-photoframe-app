@@ -8,7 +8,7 @@ Companion app for the [esp32-photoframe](https://github.com/aitjcize/esp32-photo
 
 - **Device discovery** -- auto-detect photo frames on your network via mDNS
 - **Gallery management** -- browse albums, upload photos, move or delete several at once
-- **[PhotoFrame server](https://github.com/aitjcize/esp32-photoframe-server) (optional)** -- browse its photos, choose what each frame shows, set up its sources, and change the settings of sleeping frames; needs server v2.0.0
+- **[PhotoFrame server](https://github.com/aitjcize/esp32-photoframe-server) (optional)** -- browse its photos, choose what each frame shows, set up its sources, and change the settings of sleeping frames; needs server v2.0.0. When only the server can be reached, for example over a VPN, the app reaches the frames through it (needs a server newer than v2.0.0)
 - **Image processing** -- Floyd-Steinberg dithering, tone mapping, exposure/saturation adjustments with live preview
 - **AI image generation** -- generate images with OpenAI or Google Gemini
 - **Device settings** -- WiFi, orientation, auto-rotate, sleep schedule, OTA updates with Stable and Dev channels on supported frames

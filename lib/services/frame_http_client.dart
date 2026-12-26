@@ -51,13 +51,17 @@ class _FrameHttpClient extends IOClient {
 http.Client frameHttpClient({
   Duration? Function()? connectTimeout,
   SocketConnect connect = Socket.startConnect,
+  SocketConnect connectSecurely = SecureSocket.startConnect,
 }) {
   final client = HttpClient();
   client.connectionFactory = (uri, proxyHost, proxyPort) async {
     Never failed(Object e) => throw NotConnectedException(e, uri);
     final ConnectionTask<Socket> task;
     try {
-      task = await connect(proxyHost ?? uri.host, proxyPort ?? uri.port);
+      // Dart leaves the encryption to this, except through a proxy
+      task = uri.isScheme('https') && proxyHost == null
+          ? await connectSecurely(uri.host, uri.port)
+          : await connect(proxyHost ?? uri.host, proxyPort ?? uri.port);
     } catch (e) {
       failed(e);
     }

@@ -399,6 +399,71 @@ void main() {
       expect(seen.every((r) => r.headers['authorization'] == null), isTrue);
     });
 
+    test('the server is asked only when no frame answers here', () async {
+      final asked = <List<Device>>[];
+      discovery.askServer = (devices) async {
+        asked.add([...devices]);
+        return {gone};
+      };
+      await http.runWithClient(() async {
+        discovery.startOnlineCheck([study, gone]);
+        await pumpEventQueue();
+        expect(asked, isEmpty);
+        expect(online.last, {'study.local'});
+
+        discovery.updateSavedDevices([gone]);
+        await pumpEventQueue();
+        expect(asked, [
+          [gone],
+        ]);
+        expect(online.last, {'gone.local'});
+        expect(await discovery.isReachable(gone), isTrue);
+
+        const remote = Device(name: 'Remote', host: 'study.tail1.ts.net');
+        asked.clear();
+        await http.runWithClient(
+          () async {
+            discovery.updateSavedDevices([remote, gone]);
+            await pumpEventQueue();
+          },
+          () => MockClient((r) async {
+            if (r.url.host != remote.host) throw http.ClientException('no');
+            return http.Response('{}', 200);
+          }),
+        );
+        expect(asked, [
+          [gone],
+        ], reason: 'a frame on Tailscale answers away from home too');
+        expect(online.last, {remote.host, 'gone.local'});
+        asked.clear();
+        await http.runWithClient(() async {
+          discovery.updateSavedDevices([remote]);
+          await pumpEventQueue();
+        }, () => MockClient((_) async => http.Response('{}', 200)));
+        expect(asked, isEmpty, reason: 'there is nothing to ask');
+
+        discovery.askServer = (_) async => throw Exception('signed out');
+        discovery.updateSavedDevices([gone]);
+        await pumpEventQueue();
+        expect(online.last, isEmpty);
+        expect(await discovery.isReachable(gone), isFalse);
+        expect(await discovery.isReachable(study), isTrue);
+      }, () => frames([]));
+    });
+
+    test('a server that is off holds up a check for five seconds', () {
+      fakeAsync((async) {
+        discovery.askServer = (_) => Completer<Set<Device>>().future;
+        bool? up;
+        http.runWithClient(
+          () => discovery.isReachable(gone).then((v) => up = v),
+          () => frames([]),
+        );
+        async.elapse(const Duration(seconds: 5));
+        expect(up, isFalse);
+      });
+    });
+
     test('frames are pinged again every 15 seconds until stopped', () {
       fakeAsync((async) {
         final seen = <http.Request>[];

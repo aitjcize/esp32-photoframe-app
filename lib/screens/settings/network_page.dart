@@ -158,10 +158,8 @@ Future<void> _editAddress(
 ) async {
   final updates = await showDialog<Map<String, dynamic>>(
     context: context,
-    builder: (_) => IpAddressDialog(
-      config: config,
-      current: Uri.parse(provider.apiClient?.baseUrl ?? '').host,
-    ),
+    builder: (_) =>
+        IpAddressDialog(config: config, current: provider.frameHost),
   );
   if (updates == null || !context.mounted) return;
   await saveSettings(context, provider, updates);
