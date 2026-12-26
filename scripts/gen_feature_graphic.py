@@ -19,11 +19,11 @@ ICON_PATH = os.path.join(PROJECT_DIR, "assets", "icon.png")
 DEFAULT_OUTPUT = os.path.join(PROJECT_DIR, "docs", "feature_graphic.png")
 DEFAULT_SCREENSHOTS_DIR = os.path.join(PROJECT_DIR, "img")
 
-# Best screenshots: Image Processing (colorful), AI Generation, Settings
+# Taken by scripts/screenshots.py
 DEFAULT_SCREENSHOTS = [
-    "image_processing.png",
-    "ai_generation.png",
-    "settings.png",
+    "frames.png",
+    "photos.png",
+    "edit.png",
 ]
 
 
