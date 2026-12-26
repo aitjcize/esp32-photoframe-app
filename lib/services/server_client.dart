@@ -831,9 +831,31 @@ class ServerClient {
     await _authed(
       'POST',
       'auth/tokens',
-      body: {'name': frame.name, 'device_id': frame.id},
+      body: {'name': name, 'device_id': frame},
     ),
   );
+
+  Future<List<ServerToken>> tokens() async {
+    final json = await _authed('GET', 'auth/tokens');
+    return [
+      for (final t in json as List? ?? const [])
+        (
+          id: ((t as Map)['id'] as num).toInt(),
+          name: t['name'] as String? ?? '',
+          frame: (t['device_id'] as num?)?.toInt(),
+          since: DateTime.tryParse(t['created_at'] as String? ?? ''),
+        ),
+    ];
+  }
+
+  /// Has the token [id] stand for [frame], or for none.
+  Future<void> bindToken(int id, int? frame) =>
+      _authed('PUT', 'auth/tokens/$id', body: {'device_id': frame});
+
+  Future<void> revokeToken(int id) => _authed('DELETE', 'auth/tokens/$id');
+
+  /// Makes every token and login useless, this one too.
+  Future<void> revokeEverything() => _authed('POST', 'auth/rotate-secret');
 
   /// Has the server read [frame]'s settings, which must be awake.
   Future<void> readFrame(ServerFrame frame) => _authed(
@@ -842,16 +864,17 @@ class ServerClient {
     timeout: const Duration(seconds: 60),
   );
 
+  /// The albums chosen for [schedule], of [source] if given.
   Future<List<int>> scheduleAlbums(
     ServerFrame frame,
-    String schedule,
-    String source,
-  ) async {
+    String schedule, [
+    String? source,
+  ]) async {
     final json =
         await _authed(
               'GET',
               'devices/${frame.id}/schedules/$schedule/albums',
-              query: {'source': source},
+              query: {'source': ?source},
             )
             as Map<String, dynamic>;
     return [

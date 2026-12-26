@@ -70,9 +70,7 @@ class ServerSchedules extends ServerSources {
       picks[b.schedule] = ServerPick(
         sources.keyOf(b.source, b.connection),
         order: b.order,
-        albums: sources.hasPhotos(b.source)
-            ? await client.scheduleAlbums(frame, b.schedule, b.source)
-            : null,
+        albums: await client.scheduleAlbums(frame, b.schedule),
         prompt: usablePrompt(
           b.prompt == null || b.prompt!.text.isEmpty ? frame.prompt : b.prompt!,
           makers,
@@ -131,11 +129,16 @@ class ServerSchedules extends ServerSources {
     ];
   }
 
+  /// The albums listed that [pick] shows, empty for all.
+  Set<int> chosen(ServerPick pick) => {
+    for (final a in albumsFor(pick))
+      if (pick.albums.contains(a.id)) a.id,
+  };
+
   /// Whether [pick] shows every photo of its source. As on the server, only
   /// the albums listed count: those picked of another account are kept for
   /// when the schedule returns to it.
-  bool showsAll(ServerPick pick) =>
-      !albumsFor(pick).any((a) => pick.albums.contains(a.id));
+  bool showsAll(ServerPick pick) => chosen(pick).isEmpty;
 
   void showAll(ServerPick pick) {
     final listed = {for (final a in albumsFor(pick)) a.id};
@@ -155,12 +158,6 @@ class ServerSchedules extends ServerSources {
     addresses: frame.addresses?.join('\n'),
   );
 
-  void setSource(ServerPick pick, String source) {
-    // Another kind of source has none of these albums
-    if (sourceOf(source) != sourceOf(pick.source)) pick.albums = [];
-    pick.source = source;
-  }
-
   bool isServerUrl(String url) => isServerImageUrl(url, imageUrl, _urls);
 
   /// Notes which of [cards] show the server's photos.
@@ -175,7 +172,7 @@ class ServerSchedules extends ServerSources {
   /// Turns [card] to the server's photos.
   void use(ScheduleCard card, List<ScheduleCard> cards) {
     card
-      ..pick = _picks[card.id]?.copy() ?? _newPick('gallery')
+      ..pick = card.lastPick ?? _picks[card.id]?.copy() ?? _newPick('gallery')
       ..source = 'url'
       ..url = _before[card.id] != null && isServerUrl(_before[card.id]!)
           ? _before[card.id]!
@@ -191,6 +188,7 @@ class ServerSchedules extends ServerSources {
 
   /// Turns [card] away from the server, whose token goes nowhere else.
   static void leave(ScheduleCard card) => card
+    ..lastPick = card.pick ?? card.lastPick
     ..pick = null
     ..url = ''
     ..accessToken = ''
@@ -240,7 +238,15 @@ class ServerSchedules extends ServerSources {
         ),
       );
       if (ordered(pick)) {
-        await client.setScheduleAlbums(frame, card.id, source, pick.albums);
+        // The server refuses albums of another source
+        final others = {
+          for (final a in albums)
+            if (a.source != source) a.id,
+        };
+        await client.setScheduleAlbums(frame, card.id, source, [
+          for (final id in pick.albums)
+            if (!others.contains(id)) id,
+        ]);
       }
     }
   }

@@ -314,10 +314,27 @@ class FakeServer {
       // Of a schedule, or else the frame's usual ones
       final of = url.pathSegments.length > 4 ? url.pathSegments[4] : '';
       if (request.method == 'PUT') {
-        final ids = (jsonDecode(request.body) as Map)['album_ids'] as List;
-        scheduleAlbums = {...scheduleAlbums, of: ids.cast<int>()};
+        final body = jsonDecode(request.body) as Map;
+        final ids = (body['album_ids'] as List).cast<int>();
+        if (ids.any((id) => !_isOf(id, body['source']))) {
+          return json({'error': 'album not found for source'}, 400);
+        }
+        scheduleAlbums = {
+          ...scheduleAlbums,
+          of: [
+            for (final id in scheduleAlbums[of] ?? const <int>[])
+              if (!_isOf(id, body['source'])) id,
+            ...ids,
+          ],
+        };
       }
-      return json({'album_ids': scheduleAlbums[of] ?? []});
+      final source = url.queryParameters['source'];
+      return json({
+        'album_ids': [
+          for (final id in scheduleAlbums[of] ?? const <int>[])
+            if (source == null || _isOf(id, source)) id,
+        ],
+      });
     }
     if (url.path.contains('/schedules/')) return json({});
     if (request.method == 'PUT' && url.pathSegments.length == 3) {
@@ -410,6 +427,10 @@ class FakeServer {
     if (request.method == 'DELETE') return json({'status': 'ok'});
     return json({'message': 'Not Found'}, 404);
   });
+
+  /// Whether the album [id] is of [source], as far as is known
+  bool _isOf(int id, Object? source) =>
+      albums.where((a) => a['id'] == id).every((a) => a['source'] == source);
 
   static http.Response _json(Object? body, [int status = 200]) =>
       http.Response(jsonEncode(body), status);

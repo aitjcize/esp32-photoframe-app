@@ -192,7 +192,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     final pick? => [
       'server',
       pick.source,
-      ...pick.albums.toList()..sort(),
+      ..._server!.chosen(pick).toList()..sort(),
       if (ServerSchedules.usesAi(pick)) pick.prompt.text.trim(),
       if (ServerSchedules.usesWeb(pick)) ...addressesIn(pick.addresses ?? ''),
     ].join('\n'),
@@ -634,7 +634,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
         value: pick.source,
         items: server.sources(pick.source),
         width: double.infinity,
-        onChanged: (v) => setState(() => server.setSource(pick, v)),
+        onChanged: (v) => setState(() => pick.source = v),
       ),
       if (ServerSchedules.usesAi(pick)) ...[
         const SizedBox(height: 12),

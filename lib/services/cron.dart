@@ -213,6 +213,9 @@ class ScheduleCard {
   /// Which photos of the PhotoFrame server it shows; null: not from there
   ServerPick? pick;
 
+  /// Those it showed before it was turned away from the server just now
+  ServerPick? lastPick;
+
   ScheduleCard({
     this.daysMode = 'everyday',
     Set<int>? customDays,
@@ -247,6 +250,7 @@ class ScheduleCard {
     saveDownloaded = o.saveDownloaded;
     manageConfig = o.manageConfig;
     pick = o.pick?.copy();
+    lastPick = o.lastPick?.copy();
   }
 }
 
@@ -264,7 +268,10 @@ class ServerPick {
   /// account of a kind ('any:immich'), or '' for the frame's usual one.
   String source;
   String order; // random | oldest_first | newest_first
-  List<int> albums; // empty: every photo of the source
+
+  /// The albums chosen of every source it had, so that it can return to one.
+  /// None of the present source: every photo of it.
+  List<int> albums;
 
   /// What the server makes for it with AI
   FramePrompt prompt;

@@ -371,6 +371,66 @@ void main() {
     expect(sent()[1], containsPair('manage_config', false));
   });
 
+  bool marked(WidgetTester tester, String album) => tester
+      .widget<FilterChip>(find.widgetWithText(FilterChip, album))
+      .selected;
+
+  testWidgets('away from the server and back finds what was chosen', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, find.text('Schedule 2'));
+    await pick(tester, 'Source on your server', 'Gallery');
+    await tap(tester, find.widgetWithText(FilterChip, 'Trips'));
+    for (final other in ['Frame storage', 'URL']) {
+      await pick(tester, 'Source', other);
+      await pick(tester, 'Source', 'Server');
+      expect(marked(tester, 'Trips'), isTrue);
+    }
+    // Each source has its own albums
+    await pick(tester, 'Source on your server', 'Immich · Home');
+    expect(marked(tester, 'Family'), isTrue);
+    await pick(tester, 'Source on your server', 'Gallery');
+    expect(marked(tester, 'Trips'), isTrue);
+    await tap(tester, find.text('Save'));
+    expect(server.bodies.whereType<Map>().last, {
+      'source': 'gallery',
+      'album_ids': [1],
+    });
+    expect(server.scheduleAlbums['00000002'], unorderedEquals([1, 2]));
+  });
+
+  testWidgets('the cron form does not lose what was chosen', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Schedule 2'));
+    await pick(tester, 'Source on your server', 'Gallery');
+    await pick(tester, 'Source', 'Frame storage');
+    await tap(tester, find.textContaining('Advanced'));
+    await tap(tester, find.textContaining('Use builder'));
+    await pick(tester, 'Source', 'Server');
+    expect(find.widgetWithText(FilterChip, 'Trips'), findsOneWidget);
+  });
+
+  testWidgets('a schedule on storage returns to what the server kept', (
+    tester,
+  ) async {
+    (server.frames.single['schedule_bindings']! as List).add({
+      'schedule_id': '00000001',
+      'source': 'immich',
+      'image_connection_id': 3,
+      'rotation_order': 'oldest_first',
+    });
+    server.scheduleAlbums['00000001'] = [2, 1];
+    await open(tester);
+    await tap(tester, find.text('Schedule 1'));
+    expect(find.text('Source on your server'), findsNothing);
+    await pick(tester, 'Source', 'Server');
+    expect(find.text('Oldest first'), findsOneWidget);
+    expect(marked(tester, 'Family'), isTrue);
+    await pick(tester, 'Source on your server', 'Gallery');
+    expect(marked(tester, 'Trips'), isTrue);
+  });
+
   testWidgets('another account starts from all its photos, as shown', (
     tester,
   ) async {
