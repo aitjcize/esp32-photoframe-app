@@ -19,8 +19,17 @@ const _minScore = 0.7;
 /// Boxes overlapping more than this are the same face
 const _maxOverlap = 0.3;
 
-/// Where a face is, as fractions of the photo's width and height.
-typedef Face = ({double x, double y, double w, double h, double score});
+/// Where a face is, as fractions of the photo's width and height. The turn is
+/// how far the nose is to the right of between the eyes, of the face's width: a
+/// face turned that way in the photo. Negative to the left.
+typedef Face = ({
+  double x,
+  double y,
+  double w,
+  double h,
+  double score,
+  double turn,
+});
 
 /// Finds the faces in [photo], the largest first, with the [weights] in
 /// assets/yunet.bin. It takes a moment: see `facesIn`.
@@ -41,6 +50,7 @@ List<Face> detectFaces(img.Image photo, ByteData weights) {
           w: share(f.x + f.w, w) - x,
           h: share(f.y + f.h, h) - y,
           score: f.score,
+          turn: f.turn,
         ),
   ]..sort((a, b) => (b.w * b.h).compareTo(a.w * a.h));
 }
@@ -156,6 +166,7 @@ class _Network {
     sure = heads(1);
     where = heads(4);
     there = heads(1);
+    marks = heads(6);
   }
 
   late final _Conv stem;
@@ -166,9 +177,9 @@ class _Network {
   /// For strides 32, 16 and 8
   late final List<_Block> neck;
 
-  /// For strides 8, 16 and 32: whether it is a face, its box, and whether
-  /// there is anything
-  late final List<_Block> sure, where, there;
+  /// For strides 8, 16 and 32: whether it is a face, its box, whether there is
+  /// anything, and where the eyes and then the nose are
+  late final List<_Block> sure, where, there, marks;
 
   /// The faces in [input], in its pixels.
   List<Face> run(_Plane input) {
@@ -189,18 +200,20 @@ class _Network {
     for (final (level, x) in levels.indexed) {
       final stride = 8 << level;
       final face = _run(sure[level], x).v, thing = _run(there[level], x).v;
-      final box = _run(where[level], x).v;
+      final box = _run(where[level], x).v, points = _run(marks[level], x).v;
       for (var i = 0; i < x.size; i++) {
         final score = math.sqrt(_sigmoid(face[i]) * _sigmoid(thing[i]));
         if (score < _minScore) continue;
         double at(int k) => box[k * x.size + i];
         final w = math.exp(at(2)) * stride, h = math.exp(at(3)) * stride;
+        double mark(int k) => points[2 * k * x.size + i] * stride;
         found.add((
           x: (i % x.w + at(0)) * stride - w / 2,
           y: (i ~/ x.w + at(1)) * stride - h / 2,
           w: w,
           h: h,
           score: score,
+          turn: (mark(2) - (mark(0) + mark(1)) / 2) / w,
         ));
       }
     }

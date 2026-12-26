@@ -27,9 +27,13 @@ const _hairAbove = 0.4;
 const _chinBelow = 0.1;
 const _headBeside = 0.3;
 
-/// One turned away is narrower, with the back of its head beside it: up to
+/// One turned away is narrower, with the back of its head behind it: up to
 /// this much of its height
 const _headBehind = 0.5;
+
+/// The turn from which a face is turned away. Others can be as narrow, for
+/// example with hair over them.
+const _minTurn = 0.1;
 
 /// Left around a head that has to be moved into view, of its size
 const _margin = 0.1;
@@ -97,16 +101,16 @@ Area _around(Area a, Area b) {
 /// Where the head of a face is, as far as it is in the photo.
 Area _head(Face f, num photoW, num photoH) {
   final h = f.h * photoH / photoW; // On the scale of the width
-  final beside = math.max(
-    _headBeside * f.w,
-    math.min(_headBehind * h, 1.8 * h - 2 * f.w),
-  );
-  final x = math.max(0.0, f.x - beside);
+  final beside = _headBeside * f.w;
+  final behind = math.max(beside, math.min(_headBehind * h, 1.8 * h - 2 * f.w));
+  final left = f.turn >= _minTurn ? behind : beside;
+  final right = f.turn <= -_minTurn ? behind : beside;
+  final x = math.max(0.0, f.x - left);
   final y = math.max(0.0, f.y - _hairAbove * f.h);
   return (
     x: x,
     y: y,
-    w: math.min(1.0, f.x + f.w + beside) - x,
+    w: math.min(1.0, f.x + f.w + right) - x,
     h: math.min(1.0, f.y + (1 + _chinBelow) * f.h) - y,
   );
 }

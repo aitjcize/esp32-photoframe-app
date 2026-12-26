@@ -30,6 +30,7 @@ void main() {
       expect(face.w, closeTo(0.2857, slack));
       expect(face.h, closeTo(0.3565, slack));
       expect(face.score, closeTo(0.95, 0.02));
+      expect(face.turn, closeTo(-0.0052, 0.02));
     }
 
     test('finds what the server does', () {
@@ -91,8 +92,21 @@ void main() {
         final area = subjectOf(
           [
             for (final f in c['faces'] as List)
-              if (numbers(f) case [final x, final y, final w, final h])
-                (x: x, y: y, w: w, h: h, score: 0.9),
+              if (numbers(f) case [
+                final x,
+                final y,
+                final w,
+                final h,
+                ...final turn,
+              ])
+                (
+                  x: x,
+                  y: y,
+                  w: w,
+                  h: h,
+                  score: 0.9,
+                  turn: turn.firstOrNull ?? 0,
+                ),
           ],
           photoW,
           photoH,
@@ -110,7 +124,7 @@ void main() {
     test('is moved into view if only the hair is cut', () {
       // From 0.2 to 0.8 is seen of the height
       final crop = cropAround(
-        [(x: 0.4, y: 0.22, w: 0.2, h: 0.2, score: 0.9)],
+        [(x: 0.4, y: 0.22, w: 0.2, h: 0.2, score: 0.9, turn: 0)],
         10,
         10,
         800,
@@ -140,7 +154,7 @@ void main() {
     }
 
     test('is around the center of nothing', () {
-      final faces = [(x: 0.1, y: 0.0, w: 0.3, h: 0.4, score: 0.9)];
+      final faces = [(x: 0.1, y: 0.0, w: 0.3, h: 0.4, score: 0.9, turn: 0.0)];
       for (final (w, h, boxW, boxH) in [
         (0, 0, 800, 480),
         (400, 500, 0, 0),
@@ -176,7 +190,8 @@ void main() {
         File('test/fixtures/side.jpg').readAsBytesSync(),
       )!;
       final crop = await cropFor(ScaleMode.cover, side, 480, 800);
-      expect(crop.x, closeTo(0.418, 0.01)); // The server's
+      expect(crop.x, closeTo(0.463, 0.01)); // The server's
+      expect((await facesIn(side)).first.turn, closeTo(-0.186, 0.02));
       expect(crop.y, 0.5);
     });
 
