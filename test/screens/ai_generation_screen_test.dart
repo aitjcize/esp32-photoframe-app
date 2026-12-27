@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/screens/ai_generation_screen.dart';
+import 'package:esp32_photoframe_app/services/picture_services.dart';
 import 'package:esp32_photoframe_app/widgets/picture_form.dart';
 import 'package:esp32_photoframe_app/widgets/prompt_field.dart';
 import 'package:flutter/material.dart';
@@ -253,6 +254,66 @@ void main() {
       list.jumpTo(0);
       await tester.pumpAndSettle();
       expect(find.text(examplePrompts['Woodblock print']!), findsOneWidget);
+    });
+  });
+
+  testWidgets('the last picture stays while the next is made, and if that '
+      'fails', (tester) async {
+    await withScreen(tester, openai: 'sk-test', (_) async {
+      await generate(tester, 'a fox');
+      final use = find.text('Use this picture');
+      expect(use, findsOneWidget);
+      apis.pending = Completer();
+      await tester.ensureVisible(find.text('Create'));
+      await tester.tap(find.text('Create'));
+      await tester.pump();
+      expect(find.text('Creating…'), findsOneWidget);
+      expect(use, findsOneWidget);
+      apis.pending!.complete(http.Response('{"error":"quota"}', 429));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Generation failed'), findsOneWidget);
+      await tester.tap(use);
+      await tester.pumpAndSettle();
+      expect(results.single, tinyPng);
+    });
+  });
+
+  testWidgets('it starts with what was used last', (tester) async {
+    Future<void> open(Future<void> Function(DeviceProvider) body) =>
+        withScreen(tester, openai: 'sk', google: 'g', body);
+    await open((_) async {
+      await tester.tap(find.text('Gemini'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Nano Banana 3'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Nano Banana 2.1').last);
+      await tester.pumpAndSettle();
+      await generate(tester, 'a fox');
+    });
+    await tester.pumpWidget(const SizedBox());
+    await open((_) async {
+      expect(find.text('a fox'), findsOneWidget);
+      expect(find.text('Nano Banana 2.1'), findsOneWidget);
+    });
+    await tester.pumpWidget(const SizedBox());
+    // Without the key it had
+    await withScreen(tester, openai: 'sk', (_) async {
+      expect(find.text('a fox'), findsOneWidget);
+      expect(find.text('GPT Image 2.6 Flare (fast)'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a model no longer offered gives way to the usual one', (
+    tester,
+  ) async {
+    await LastPictureRequest.save((
+      maker: 'google',
+      model: 'gone',
+      prompt: 'a fox',
+      portrait: false,
+    ));
+    await withScreen(tester, openai: 'sk', google: 'g', (_) async {
+      expect(find.text('Nano Banana 3'), findsOneWidget);
     });
   });
 

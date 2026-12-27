@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/server.dart';
 
@@ -58,6 +59,42 @@ typedef PictureRequest = ({
   String prompt,
   bool portrait,
 });
+
+/// What the last picture was asked for with, to start the next from.
+abstract final class LastPictureRequest {
+  static const _key = 'last_picture_request';
+
+  static Future<PictureRequest?> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return switch (jsonDecode(prefs.getString(_key) ?? 'null')) {
+        {
+          'maker': final String maker,
+          'model': final String model,
+          'prompt': final String prompt,
+          'portrait': final bool portrait,
+        } =>
+          (maker: maker, model: model, prompt: prompt, portrait: portrait),
+        _ => null,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> save(PictureRequest request) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _key,
+      jsonEncode({
+        'maker': request.maker,
+        'model': request.model,
+        'prompt': request.prompt,
+        'portrait': request.portrait,
+      }),
+    );
+  }
+}
 
 /// Has the service itself make a picture, with the owner's [key]. [longSide]
 /// is that of the panel it is for.

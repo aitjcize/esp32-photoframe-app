@@ -385,7 +385,27 @@ void main() {
         expect(find.text('Add to your server'), findsNothing);
         await tap(tester, find.widgetWithText(FilledButton, 'Create'));
         expect(find.textContaining('add an API key first'), findsOneWidget);
-        expect(find.text('Add an API key'), findsOneWidget);
+        expect(find.byTooltip('API keys'), findsOneWidget);
+        // It was paid for
+        expect(find.text('Show on a frame'), findsOneWidget);
+      });
+    });
+
+    testWidgets('start with the orientation used last', (tester) async {
+      server
+        ..makers = {'openai'}
+        ..onMake = () => http.Response.bytes(tinyPng, 200);
+      await run(tester, () async {
+        await tap(tester, tab('Create'));
+        await tap(tester, find.text('Portrait'));
+        await create(tester, 'a fox');
+      });
+      await tester.pumpWidget(const SizedBox());
+      await run(tester, () async {
+        await tap(tester, tab('Create'));
+        expect(find.text('a fox'), findsOneWidget);
+        await tap(tester, find.widgetWithText(FilledButton, 'Create'));
+        expect(server.bodies.last, containsPair('orientation', 'portrait'));
       });
     });
 

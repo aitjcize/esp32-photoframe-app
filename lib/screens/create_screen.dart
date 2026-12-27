@@ -50,6 +50,7 @@ class _CreateScreenState extends State<CreateScreen> {
   /// Whether a picture is being made or shown. It was paid for, and stays when
   /// what made it is gone.
   bool _held = false;
+  bool _made = false;
   Set<String> _lastMakers = const {};
   Uint8List? _added;
   bool _adding = false;
@@ -108,9 +109,11 @@ class _CreateScreenState extends State<CreateScreen> {
   Future<Uint8List> _make(PictureRequest request) async {
     setState(() => _held = true);
     try {
-      return await _makeNow(request);
+      final picture = await _makeNow(request);
+      _made = true;
+      return picture;
     } catch (_) {
-      if (mounted) setState(() => _held = false);
+      if (mounted) setState(() => _held = _made);
       rethrow;
     }
   }

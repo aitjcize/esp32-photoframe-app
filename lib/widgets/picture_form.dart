@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -39,12 +40,33 @@ class _PictureFormState extends State<PictureForm> {
   late String _model;
   bool _portrait = false;
   bool _making = false;
+
+  /// Whether what was used last is known
+  bool _ready = false;
   Uint8List? _picture;
 
   @override
   void initState() {
     super.initState();
     _use(pictureMakers.keys.firstWhere(widget.makers.contains));
+    unawaited(_restore());
+  }
+
+  Future<void> _restore() async {
+    final last = await LastPictureRequest.load();
+    if (!mounted) return;
+    setState(() {
+      _ready = true;
+      if (last == null) return;
+      _prompt = last.prompt;
+      _portrait = last.portrait;
+      if (!widget.makers.contains(last.maker)) return;
+      _use(last.maker);
+      // One no longer offered may be gone
+      if (pictureModels[last.maker]!.containsKey(last.model)) {
+        _model = last.model;
+      }
+    });
   }
 
   @override
@@ -69,17 +91,16 @@ class _PictureFormState extends State<PictureForm> {
     final prompt = _prompt.trim();
     if (prompt.isEmpty) return;
     FocusScope.of(context).unfocus();
-    setState(() {
-      _making = true;
-      _picture = null;
-    });
+    // The last picture stays: it was paid for, and this one may fail
+    setState(() => _making = true);
     try {
-      final picture = await widget.make((
-        maker: _maker,
-        model: _model,
-        prompt: prompt,
-        portrait: widget.portrait ?? _portrait,
-      ));
+      PictureRequest request({required bool portrait}) =>
+          (maker: _maker, model: _model, prompt: prompt, portrait: portrait);
+      // The choice made here, and not that of the frame
+      unawaited(LastPictureRequest.save(request(portrait: _portrait)));
+      final picture = await widget.make(
+        request(portrait: widget.portrait ?? _portrait),
+      );
       if (mounted) setState(() => _picture = picture);
     } catch (e) {
       _say('Generation failed: $e');
@@ -102,77 +123,79 @@ class _PictureFormState extends State<PictureForm> {
   }
 
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(16),
-    children: [
-      PromptField(
-        initial: _prompt,
-        onChanged: (text) => setState(() => _prompt = text),
-      ),
-      const SizedBox(height: 12),
-      if (widget.portrait == null) ...[
-        SegmentedButton<bool>(
-          showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: false, label: Text('Landscape')),
-            ButtonSegment(value: true, label: Text('Portrait')),
-          ],
-          selected: {_portrait},
-          onSelectionChanged: (v) => setState(() => _portrait = v.single),
-        ),
-        const SizedBox(height: 12),
-      ],
-      PictureMakerFields(
-        makers: widget.makers,
-        maker: _maker,
-        model: _model,
-        onChanged: (maker, model) => setState(() {
-          _maker = maker;
-          _model = model;
-        }),
-      ),
-      const SizedBox(height: 12),
-      FilledButton.icon(
-        onPressed: _making ? null : _create,
-        icon: _making
-            ? const SizedBox.square(
-                dimension: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.auto_awesome),
-        label: Text(_making ? 'Creating…' : 'Create'),
-      ),
-      if (widget.note.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Text(
-            widget.note,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      if (_picture case final picture?) ...[
-        const SizedBox(height: 16),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: Image.memory(picture, fit: BoxFit.contain),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) => !_ready
+      ? const SizedBox.shrink()
+      : ListView(
+          padding: const EdgeInsets.all(16),
           children: [
-            Expanded(child: widget.actions(picture)),
-            const SizedBox(width: 8),
-            IconButton(
-              onPressed: () => _save(picture),
-              icon: const Icon(Icons.save_alt),
-              tooltip: 'Save to photo album',
+            PromptField(
+              initial: _prompt,
+              onChanged: (text) => setState(() => _prompt = text),
             ),
+            const SizedBox(height: 12),
+            if (widget.portrait == null) ...[
+              SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: false, label: Text('Landscape')),
+                  ButtonSegment(value: true, label: Text('Portrait')),
+                ],
+                selected: {_portrait},
+                onSelectionChanged: (v) => setState(() => _portrait = v.single),
+              ),
+              const SizedBox(height: 12),
+            ],
+            PictureMakerFields(
+              makers: widget.makers,
+              maker: _maker,
+              model: _model,
+              onChanged: (maker, model) => setState(() {
+                _maker = maker;
+                _model = model;
+              }),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _making ? null : _create,
+              icon: _making
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.auto_awesome),
+              label: Text(_making ? 'Creating…' : 'Create'),
+            ),
+            if (widget.note.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  widget.note,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            if (_picture case final picture?) ...[
+              const SizedBox(height: 16),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.memory(picture, fit: BoxFit.contain),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: widget.actions(picture)),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    onPressed: () => _save(picture),
+                    icon: const Icon(Icons.save_alt),
+                    tooltip: 'Save to photo album',
+                  ),
+                ],
+              ),
+            ],
           ],
-        ),
-      ],
-    ],
-  );
+        );
 }
