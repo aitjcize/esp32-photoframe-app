@@ -1,0 +1,4 @@
+- Frames added from your PhotoFrame server can be woken from the app, by your phone or by the server.
+- See how far a firmware update is while the frame installs it.
+- Edit photo shows the picture and its controls side by side on wide screens.
+- Pages keep clear of the camera and the clock at the side of the screen.
