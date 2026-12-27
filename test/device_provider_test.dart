@@ -7,13 +7,16 @@ import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/services/api_client.dart';
 import 'package:esp32_photoframe_app/services/frame_pictures.dart';
+import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
+import 'package:esp32_photoframe_app/services/stored_settings.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_frame.dart';
+import 'support/fake_server.dart';
 import 'support/harness.dart';
 
 void main() {
@@ -25,6 +28,45 @@ void main() {
   setUp(() {
     resetStorage();
     frame = FakeFrame();
+  });
+
+  test('the panel of a frame is kept for when it sleeps', () async {
+    frame = FakeFrame(width: 40, height: 24);
+    frame.config['display_orientation'] = 'portrait';
+    frame.systemInfo['display_type'] = 'gc16';
+    provider = await connectedProvider(frame);
+    addTearDown(provider.dispose);
+    await pumpEventQueue();
+    final prefs = await SharedPreferences.getInstance();
+    Map<String, dynamic>? kept() =>
+        SavedDevices.panel(prefs, frameDevice)?.toJson();
+    expect(kept(), {
+      'width': 40,
+      'height': 24,
+      'portrait': true,
+      'display_type': 'gc16',
+    });
+
+    await provider.updateConfig({'display_orientation': 'landscape'});
+    await provider.refreshSettings();
+    expect(kept(), containsPair('portrait', false));
+
+    // Turned while it sleeps, on the server
+    final server = FakeServer()
+      ..frameConfig = {'display_orientation': 'landscape'}
+      ..frames = [
+        {'id': 4, 'name': 'Study', 'host': 'frame', 'width': 40, 'height': 24},
+      ];
+    final signedIn = ServerProvider(
+      client: server.client,
+      now: () => server.now,
+    );
+    addTearDown(signedIn.dispose);
+    await signedIn.connect('nas.local', 'admin', 'pw');
+    final stored = await StoredSettings.load(signedIn, (f) => f.single);
+    provider.openStored(frameDevice, stored!);
+    await provider.updateConfig({'display_orientation': 'portrait'});
+    expect(kept(), containsPair('portrait', true));
   });
 
   group('a frame in standalone hotspot mode (esp32-photoframe #90)', () {

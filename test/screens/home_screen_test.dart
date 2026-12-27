@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:esp32_photoframe_app/main.dart';
@@ -9,6 +10,7 @@ import 'package:esp32_photoframe_app/screens/devices_screen.dart';
 import 'package:esp32_photoframe_app/screens/frame_screen.dart';
 import 'package:esp32_photoframe_app/screens/preview_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
+import 'package:esp32_photoframe_app/services/frame_panel.dart';
 import 'package:esp32_photoframe_app/services/picture_services.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:flutter/material.dart';
@@ -381,13 +383,13 @@ void main() {
         await create(tester, 'a fox');
         await signedIn.disconnect();
         await tester.pumpAndSettle();
-        expect(find.text('Show on a frame'), findsOneWidget);
+        expect(find.text('Show on Study'), findsOneWidget);
         expect(find.text('Add to your server'), findsNothing);
         await tap(tester, find.widgetWithText(FilledButton, 'Create'));
         expect(find.textContaining('add an API key first'), findsOneWidget);
         expect(find.byTooltip('API keys'), findsOneWidget);
         // It was paid for
-        expect(find.text('Show on a frame'), findsOneWidget);
+        expect(find.text('Show on Study'), findsOneWidget);
       });
     });
 
@@ -468,7 +470,7 @@ void main() {
         await tap(tester, find.text('Save'));
         expect(await PictureKeys.load(), isEmpty);
         // The picture was paid for, and stays
-        expect(find.text('Show on a frame'), findsOneWidget);
+        expect(find.text('Show on Study'), findsOneWidget);
         expect(find.byTooltip('API keys'), findsOneWidget);
       });
     });
@@ -512,6 +514,176 @@ void main() {
           expect(find.text('Show on a frame'), findsOneWidget);
         },
       );
+    });
+
+    group('for a frame', () {
+      const hall = Device(name: 'Hall', host: 'hall');
+      final toggle = find.text('Landscape');
+      final field = find.byType(DropdownButtonFormField<Device?>);
+
+      Future<void> choose(WidgetTester tester, String name) async {
+        await tap(tester, field);
+        await tap(tester, find.text(name).last);
+      }
+
+      setUp(
+        () => server
+          ..makers = {'openai'}
+          ..onMake = () => http.Response.bytes(tinyPng, 200),
+      );
+
+      testWidgets('have its orientation, and go straight to it', (
+        tester,
+      ) async {
+        await run(tester, frames: const [hall, frameDevice], () async {
+          tester.view.physicalSize = const Size(700, 1600);
+          await SavedDevices.rememberPanel(
+            frameDevice,
+            const FramePanel(width: 40, height: 24, portrait: true),
+          );
+          await tap(tester, tab('Create'));
+          expect(find.text('Any frame'), findsOneWidget);
+          expect(toggle, findsOneWidget);
+          await choose(tester, 'Study');
+          expect(toggle, findsNothing);
+          await create(tester, 'a fox');
+          expect(server.bodies.last, containsPair('orientation', 'portrait'));
+          expect(server.bodies.last, containsPair('prompt', 'a fox'));
+          await tester.ensureVisible(find.text('Show on Study'));
+          await tester.tap(find.text('Show on Study'));
+          for (var i = 0; i < 20; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+          expect(provider.device?.host, 'frame');
+        });
+        // Still that one the next time
+        await tester.pumpWidget(const SizedBox());
+        await run(tester, frames: const [hall, frameDevice], () async {
+          await tap(tester, tab('Create'));
+          expect(
+            find.descendant(of: field, matching: find.text('Study')),
+            findsOneWidget,
+          );
+          await choose(tester, 'Any frame');
+          expect(toggle, findsOneWidget);
+          await create(tester, 'a fox');
+          expect(find.text('Show on a frame'), findsOneWidget);
+        });
+      });
+
+      testWidgets('without colors ask for none', (tester) async {
+        await run(tester, () async {
+          await SavedDevices.rememberPanel(
+            frameDevice,
+            const FramePanel(
+              width: 40,
+              height: 24,
+              portrait: false,
+              displayType: 'gc16',
+            ),
+          );
+          await create(tester, 'a fox');
+          expect(
+            server.bodies.last,
+            containsPair(
+              'prompt',
+              'a fox Black and white, grayscale, high tonal contrast.',
+            ),
+          );
+          // Not among one's own words
+          expect(find.text('a fox'), findsOneWidget);
+          expect((await LastPictureRequest.load())?.prompt, 'a fox');
+        });
+      });
+
+      Map<String, Object?> hung(String orientation, String type) => {
+        'id': 4,
+        'name': 'Study',
+        'host': 'frame',
+        'width': 40,
+        'height': 24,
+        'orientation': orientation,
+        'display_type': type,
+      };
+      const list = 'GET /api/devices';
+      bool ready(WidgetTester tester) => tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Create'))
+          .enabled;
+
+      testWidgets('never opened here are asked of the server first', (
+        tester,
+      ) async {
+        final answer = Completer<void>();
+        server
+          ..frames = [hung('portrait', 'gc16')]
+          ..gates[list] = answer.future;
+        await run(tester, () async {
+          await tap(tester, tab('Create'));
+          await tester.enterText(find.byType(TextField), 'a fox');
+          await tester.pumpAndSettle();
+          // Not with a guess at how it hangs
+          expect(ready(tester), isFalse);
+          answer.complete();
+          await tester.pumpAndSettle();
+          expect(ready(tester), isTrue);
+          await tap(tester, find.widgetWithText(FilledButton, 'Create'));
+          expect(server.bodies.last, containsPair('orientation', 'portrait'));
+          expect(
+            server.bodies.last,
+            containsPair('prompt', contains('grayscale')),
+          );
+        });
+      });
+
+      testWidgets('can be made if the server does not say', (tester) async {
+        server
+          ..frames = [hung('portrait', 'gc16')]
+          ..failing.add(list);
+        await run(tester, () async {
+          await create(tester, 'a fox');
+          expect(server.bodies.last, containsPair('prompt', 'a fox'));
+        });
+      });
+
+      testWidgets('are not as a server left meanwhile has it', (tester) async {
+        final answer = Completer<void>();
+        server
+          ..frames = [hung('portrait', 'gc16')]
+          ..gates[list] = answer.future;
+        await PictureKeys.save({'openai': 'sk'});
+        await run(tester, () async {
+          await tap(tester, tab('Create'));
+          await signedIn.disconnect();
+          await tester.pumpAndSettle();
+          expect(ready(tester), isTrue);
+          answer.complete();
+          await tester.pumpAndSettle();
+          await create(tester, 'a fox');
+          expect(asked.single.body, isNot(contains('grayscale')));
+        });
+      });
+
+      testWidgets('of an unknown kind ask how it hangs', (tester) async {
+        await run(tester, () async {
+          await tap(tester, tab('Create'));
+          expect(toggle, findsOneWidget);
+          expect(field, findsOneWidget);
+        });
+      });
+
+      testWidgets('with a key on the phone are as large as its panel', (
+        tester,
+      ) async {
+        await PictureKeys.save({'google': 'g'});
+        await run(tester, connect: false, () async {
+          await SavedDevices.rememberPanel(
+            frameDevice,
+            const FramePanel(width: 3000, height: 1600, portrait: false),
+          );
+          await create(tester, 'a fox');
+          expect(asked.single.body, contains('"imageSize":"4K"'));
+        });
+      });
     });
 
     testWidgets('need a frame to go to', (tester) async {

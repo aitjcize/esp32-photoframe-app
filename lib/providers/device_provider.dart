@@ -12,6 +12,7 @@ import '../models/device.dart';
 import '../models/wifi_network.dart';
 import '../services/api_client.dart';
 import '../services/frame_http_client.dart';
+import '../services/frame_panel.dart';
 import '../services/frame_pictures.dart';
 import '../services/hotspot_wifi.dart';
 import '../services/saved_devices.dart';
@@ -219,6 +220,23 @@ class DeviceProvider extends ChangeNotifier {
     if (shape == _keptShape) return;
     _keptShape = shape;
     await SavedDevices.rememberShape(device, shape);
+  }
+
+  /// The same for its panel, for making pictures for it while it sleeps.
+  Future<void> _keepPanel() async {
+    final device = _device, config = _config;
+    final info = _systemInfo, stored = _stored?.frame;
+    final width = info?.displayWidth ?? stored?.width ?? 0;
+    if (device == null || config == null || width <= 0) return;
+    await SavedDevices.rememberPanel(
+      device,
+      FramePanel(
+        width: width,
+        height: info?.displayHeight ?? stored?.height ?? 0,
+        portrait: config.displayOrientation == 'portrait',
+        displayType: info?.displayType ?? stored?.displayType ?? '',
+      ),
+    );
   }
 
   ApiClient _wakingClient(String baseUrl, String password) {
@@ -583,6 +601,7 @@ class DeviceProvider extends ChangeNotifier {
     }
     if (reply.identity case final identity?) await _acceptIdentity(identity);
     await _keepShape();
+    await _keepPanel();
   }
 
   List<Album> _albums = [];
@@ -1559,6 +1578,7 @@ class DeviceProvider extends ChangeNotifier {
     _config = DeviceConfig.fromJson(stored.config);
     _picture = picture;
     notifyListeners();
+    unawaited(_keepPanel());
   }
 
   /// Shows what the server has put on the frame of [stored], if still open.
@@ -1583,6 +1603,7 @@ class DeviceProvider extends ChangeNotifier {
     show();
     try {
       await saved;
+      if (identical(stored, _stored)) await _keepPanel();
       return null;
     } catch (e) {
       return e;

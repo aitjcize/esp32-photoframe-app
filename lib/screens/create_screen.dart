@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/device.dart';
+import '../models/server.dart';
 import '../providers/server_provider.dart';
+import '../services/frame_panel.dart';
 import '../services/picture_services.dart';
 import '../services/saved_devices.dart';
 import '../services/server_client.dart';
@@ -53,6 +57,24 @@ class _CreateScreenState extends State<CreateScreen> {
   bool _made = false;
   Set<String> _lastMakers = const {};
   Uint8List? _added;
+
+  static const _frameKey = 'create_frame';
+  static String _nameOf(Device? frame) =>
+      frame == null ? '' : '${frame.onlineKey}:${frame.port}';
+  List<Device> _frames = const [];
+
+  /// The one the picture is for. Null: any
+  Device? _frame;
+  FramePanel? _framePanel;
+
+  /// Known of some whose panel isn't
+  bool? _framePortrait;
+
+  /// Whether that is still being found out
+  bool _learning = false;
+
+  /// Count [_choose]s and [_learn]s: what began before the last is too late
+  int _choice = 0, _lesson = 0;
   bool _adding = false;
 
   @override
@@ -83,6 +105,12 @@ class _CreateScreenState extends State<CreateScreen> {
   Future<void> _look() async {
     final address = _address, round = ++_round;
     final server = context.read<ServerProvider?>();
+    try {
+      await _findFrames();
+    } catch (e) {
+      debugPrint('Reading the frames: $e');
+    }
+    if (!mounted || round != _round) return;
     var served = const <String>{};
     var keys = const <String, String>{};
     try {
@@ -106,6 +134,80 @@ class _CreateScreenState extends State<CreateScreen> {
     });
   }
 
+  Future<void> _findFrames() async {
+    final choice = _choice;
+    final frames = await SavedDevices.load();
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    final chosen = prefs.getString(_frameKey);
+    final frame = choice != _choice
+        ? frames.where((f) => f == _frame).firstOrNull
+        : chosen == null && frames.length == 1
+        ? frames.single
+        : frames.where((f) => _nameOf(f) == chosen).firstOrNull;
+    setState(() {
+      _frames = frames;
+      if (frame != _frame) _framePanel = _framePortrait = null;
+      _frame = frame;
+    });
+    unawaited(_learn());
+  }
+
+  Future<void> _choose(Device? frame) async {
+    _choice++;
+    setState(() {
+      _frame = frame;
+      _framePanel = _framePortrait = null;
+    });
+    unawaited(_learn());
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_frameKey, _nameOf(frame));
+  }
+
+  /// Finds out what the frame chosen has for a panel.
+  Future<void> _learn() async {
+    final frame = _frame, lesson = ++_lesson;
+    setState(() => _learning = frame != null);
+    if (frame == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || lesson != _lesson) return;
+    final shape = SavedDevices.shape(prefs, frame);
+    final panel =
+        SavedDevices.panel(prefs, frame) ?? await _askServer(prefs, frame);
+    if (!mounted || lesson != _lesson) return;
+    setState(() {
+      _learning = false;
+      _framePanel = panel;
+      _framePortrait = panel?.portrait ?? (shape == null ? null : shape < 1);
+    });
+  }
+
+  /// Of a frame this phone hasn't opened yet.
+  Future<FramePanel?> _askServer(SharedPreferences prefs, Device frame) async {
+    final address = _address;
+    if (address == null) return null;
+    try {
+      return await context.read<ServerProvider>().use(at: address, (c) async {
+        final there = serverFrameOf(
+          await c.frames(),
+          frame,
+          all: _frames,
+          wakeId: SavedDevices.wakeTarget(prefs, frame)?.frameId,
+        );
+        if (there == null || there.width <= 0) return null;
+        return FramePanel(
+          width: there.width,
+          height: there.height,
+          portrait: there.portrait,
+          displayType: there.displayType,
+        );
+      });
+    } catch (e) {
+      debugPrint('The panel of ${frame.name}: $e');
+      return null;
+    }
+  }
+
   Future<Uint8List> _make(PictureRequest request) async {
     setState(() => _held = true);
     try {
@@ -126,8 +228,11 @@ class _CreateScreenState extends State<CreateScreen> {
         _client,
         request,
         key: key,
-        // For no frame in particular: enough for the largest
-        longSide: 1600,
+        longSide: switch (_framePanel) {
+          final panel? => math.max(panel.width, panel.height),
+          // Enough for the largest
+          null => 1600,
+        },
       );
     }
     try {
@@ -159,8 +264,9 @@ class _CreateScreenState extends State<CreateScreen> {
     final frames = await SavedDevices.load();
     if (!mounted) return;
     if (frames.isEmpty) return _say('Set up a frame first, under Frames.');
-    final frame = frames.length == 1
-        ? frames.single
+    final chosen = frames.where((f) => f == _frame).firstOrNull;
+    final frame = chosen != null || frames.length == 1
+        ? chosen ?? frames.single
         : await showModalBottomSheet<Device>(
             context: context,
             isScrollControlled: true,
@@ -216,7 +322,7 @@ class _CreateScreenState extends State<CreateScreen> {
     children: [
       FilledButton(
         onPressed: () => _show(picture),
-        child: const Text('Show on a frame'),
+        child: Text('Show on ${_frame?.name ?? 'a frame'}'),
       ),
       if (_address != null)
         OutlinedButton(
@@ -262,6 +368,10 @@ class _CreateScreenState extends State<CreateScreen> {
               makers: makers.isEmpty ? _lastMakers : makers,
               make: _make,
               actions: _actions,
+              portrait: _framePortrait,
+              waiting: _learning && _framePanel == null,
+              grayscale: _framePanel?.grayscale ?? false,
+              frameField: _frames.isEmpty ? null : _frameField(),
               note: _served.isEmpty
                   ? ''
                   : 'Made with the API key on your PhotoFrame server.',
@@ -269,6 +379,25 @@ class _CreateScreenState extends State<CreateScreen> {
       bottomNavigationBar: widget.bottomBar,
     );
   }
+
+  Widget _frameField() => DropdownButtonFormField<Device?>(
+    key: ValueKey(_frame),
+    initialValue: _frame,
+    isExpanded: true,
+    decoration: const InputDecoration(
+      labelText: 'For',
+      border: OutlineInputBorder(),
+    ),
+    items: [
+      for (final frame in _frames)
+        DropdownMenuItem(
+          value: frame,
+          child: Text(frame.name, overflow: TextOverflow.ellipsis),
+        ),
+      const DropdownMenuItem(child: Text('Any frame')),
+    ],
+    onChanged: _choose,
+  );
 
   Widget _noKeys(ThemeData theme) => Center(
     child: SingleChildScrollView(

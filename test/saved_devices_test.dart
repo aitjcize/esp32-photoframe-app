@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/services/frame_panel.dart';
 import 'package:esp32_photoframe_app/services/frame_pictures.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -150,16 +151,26 @@ void main() {
     final at = DateTime.utc(2027, 1, 2, 3, 4, 5);
     await FramePictures.save(lan, picture, at: at);
     await SavedDevices.rememberShape(lan, 0.6);
+    const panel = FramePanel(
+      width: 800,
+      height: 480,
+      portrait: true,
+      displayType: 'gc4',
+    );
+    await SavedDevices.rememberPanel(lan, panel);
     await SavedDevices.moveDevice(lan, moved, '');
     expect(await FramePictures.load(lan), isNull);
     final prefs = await SharedPreferences.getInstance();
     expect(SavedDevices.shape(prefs, lan), isNull);
     expect(SavedDevices.shape(prefs, moved), 0.6);
+    expect(SavedDevices.panel(prefs, lan), isNull);
+    expect(SavedDevices.panel(prefs, moved)?.toJson(), panel.toJson());
     final kept = await FramePictures.load(moved);
     expect(kept?.picture, picture);
     expect(kept?.at.toUtc(), at);
     await SavedDevices.removeDevice(moved);
     expect(await FramePictures.load(moved), isNull);
     expect(SavedDevices.shape(prefs, moved), isNull);
+    expect(SavedDevices.panel(prefs, moved), isNull);
   });
 }

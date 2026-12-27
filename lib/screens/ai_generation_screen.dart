@@ -96,6 +96,7 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
             portrait:
                 context.read<DeviceProvider>().config?.displayOrientation ==
                 'portrait',
+            grayscale: context.read<DeviceProvider>().panel.grayscale,
             make: _make,
             actions: (picture) => FilledButton.icon(
               onPressed: () => Navigator.pop(context, picture),

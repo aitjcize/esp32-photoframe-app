@@ -16,6 +16,9 @@ class PictureForm extends StatefulWidget {
     required this.make,
     required this.actions,
     this.portrait,
+    this.waiting = false,
+    this.grayscale = false,
+    this.frameField,
     this.note = '',
   });
 
@@ -28,6 +31,15 @@ class PictureForm extends StatefulWidget {
 
   /// The frame's orientation; null asks
   final bool? portrait;
+
+  /// Whether what is needed of the frame is still to come
+  final bool waiting;
+
+  /// Whether the frame has no colors
+  final bool grayscale;
+
+  /// Chooses the frame, if there is a choice
+  final Widget? frameField;
   final String note;
 
   @override
@@ -94,12 +106,18 @@ class _PictureFormState extends State<PictureForm> {
     // The last picture stays: it was paid for, and this one may fail
     setState(() => _making = true);
     try {
-      PictureRequest request({required bool portrait}) =>
+      PictureRequest request(String prompt, bool portrait) =>
           (maker: _maker, model: _model, prompt: prompt, portrait: portrait);
-      // The choice made here, and not that of the frame
-      unawaited(LastPictureRequest.save(request(portrait: _portrait)));
+      // What was chosen here, without what the frame adds
+      unawaited(LastPictureRequest.save(request(prompt, _portrait)));
       final picture = await widget.make(
-        request(portrait: widget.portrait ?? _portrait),
+        request(
+          // As the server asks for its frames' own pictures (ai_generation.go)
+          widget.grayscale
+              ? '$prompt Black and white, grayscale, high tonal contrast.'
+              : prompt,
+          widget.portrait ?? _portrait,
+        ),
       );
       if (mounted) setState(() => _picture = picture);
     } catch (e) {
@@ -133,6 +151,10 @@ class _PictureFormState extends State<PictureForm> {
               onChanged: (text) => setState(() => _prompt = text),
             ),
             const SizedBox(height: 12),
+            if (widget.frameField case final field?) ...[
+              field,
+              const SizedBox(height: 12),
+            ],
             if (widget.portrait == null) ...[
               SegmentedButton<bool>(
                 showSelectedIcon: false,
@@ -156,7 +178,7 @@ class _PictureFormState extends State<PictureForm> {
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
-              onPressed: _making ? null : _create,
+              onPressed: _making || widget.waiting ? null : _create,
               icon: _making
                   ? const SizedBox.square(
                       dimension: 16,

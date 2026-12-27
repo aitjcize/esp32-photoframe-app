@@ -317,6 +317,17 @@ void main() {
     });
   });
 
+  testWidgets('a frame without colors asks for none', (tester) async {
+    frame.systemInfo['display_type'] = 'gc4';
+    await withScreen(tester, openai: 'sk-test', (_) async {
+      await generate(tester, 'a fox');
+      expect(
+        apis.body(0)['prompt'],
+        'a fox Black and white, grayscale, high tonal contrast.',
+      );
+    });
+  });
+
   testWidgets('an empty prompt sends nothing', (tester) async {
     await withScreen(tester, openai: 'sk-test', (_) async {
       await generate(tester, '   ');

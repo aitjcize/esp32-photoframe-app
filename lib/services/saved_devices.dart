@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/bluetooth_wake.dart';
 import '../models/device.dart';
 import '../models/server.dart';
+import 'frame_panel.dart';
 import 'frame_pictures.dart';
 
 /// Saved frames. Name, host, port and hotspot name live in preferences; each
@@ -194,6 +196,29 @@ class SavedDevices {
     }
   }
 
+  static String _panelKey(Device device) => 'frame_panel:${_id(device)}';
+
+  /// The panel of [device], once known
+  static FramePanel? panel(SharedPreferences prefs, Device device) {
+    try {
+      final kept = prefs.getString(_panelKey(device));
+      return kept == null
+          ? null
+          : FramePanel.fromJson(jsonDecode(kept) as Map<String, dynamic>);
+    } catch (e) {
+      debugPrint('Panel of a frame: $e');
+      return null;
+    }
+  }
+
+  static Future<void> rememberPanel(Device device, FramePanel panel) async {
+    final prefs = await SharedPreferences.getInstance();
+    final json = jsonEncode(panel.toJson());
+    if (prefs.getString(_panelKey(device)) != json) {
+      await prefs.setString(_panelKey(device), json);
+    }
+  }
+
   // Setup knows the radio before the frame has an address to save it under.
   // The setup SSID is built from the frame's ID, which ties the two.
   static String _setupRadioKey(String ssid) => 'setup_radio:$ssid';
@@ -324,13 +349,14 @@ class SavedDevices {
     final prefs = await SharedPreferences.getInstance();
     final target = wakeTarget(prefs, old);
     final picture = await FramePictures.load(old);
-    final hangs = shape(prefs, old);
+    final hangs = shape(prefs, old), kept = panel(prefs, old);
     await removeDevice(old);
     await addDevice(next);
     if (picture case (:final picture, :final at)?) {
       await FramePictures.save(next, picture, at: at);
     }
     if (hangs != null) await rememberShape(next, hangs);
+    if (kept != null) await rememberPanel(next, kept);
     if (target != null && frameId.isNotEmpty && target.frameId == frameId) {
       await prefs.setStringList(_wakeKey(next), _targetValues(target));
     } else {
@@ -343,6 +369,7 @@ class SavedDevices {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_wakeKey(device));
     await prefs.remove(_shapeKey(device));
+    await prefs.remove(_panelKey(device));
     await _secure.delete(key: _passwordKey(device));
     await _secure.delete(key: _hotspotPasswordKey(device));
     await FramePictures.remove(device);
