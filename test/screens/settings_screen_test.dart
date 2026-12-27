@@ -7,6 +7,7 @@ import 'package:esp32_photoframe_app/services/api_client.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/screens/rotation_schedule_screen.dart';
+import 'package:esp32_photoframe_app/screens/settings/firmware_page.dart';
 import 'package:esp32_photoframe_app/screens/settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1381,6 +1382,7 @@ void main() {
       tester,
     ) async {
       frame.otaStatus = [
+        stableOffer, // asked on connecting
         stableOffer,
         {...stableOffer, 'state': 'downloading'},
         {...stableOffer, 'state': 'idle'},
@@ -1421,6 +1423,7 @@ void main() {
     for (final result in ['success', 'error']) {
       testWidgets('a refused switch preserves install $result', (tester) async {
         frame.otaStatus = [
+          stableOffer, // asked on connecting
           stableOffer,
           {...stableOffer, 'state': 'installing'},
           {
@@ -1447,6 +1450,60 @@ void main() {
         expect(find.text('Install'), findsNothing);
       });
     }
+
+    testWidgets('the new version shows after the restart', (tester) async {
+      frame.otaStatus = [stableOffer];
+      await open(tester, 'Firmware');
+      await tapTile(tester, 'Install');
+      await tester.tap(find.widgetWithText(FilledButton, 'Install').last);
+      await poll(tester, 4);
+      expect(find.text('Installed. The frame restarts now.'), findsOneWidget);
+
+      frame.unreachable = true;
+      await poll(tester, 20);
+      frame
+        ..unreachable = false
+        ..otaStatus = [
+          {
+            'state': 'idle',
+            'current_version': 'v2.22.0',
+            'latest_version': '',
+            'channel': 'stable',
+          },
+        ];
+      await poll(tester, 4);
+      expect(find.text('v2.22.0'), findsOneWidget);
+      expect(find.text('Installed. The frame restarts now.'), findsNothing);
+    });
+
+    testWidgets('a request the restart swallowed does not leave an error', (
+      tester,
+    ) async {
+      frame.otaStatus = [
+        {...stableOffer, 'state': 'installing'},
+      ];
+      final provider = await connectedProvider(frame);
+      await pumpScreen(tester, provider, const FirmwarePage());
+      await poll(tester, 2);
+      expect(find.text('Installing firmware…'), findsOneWidget);
+
+      final swallowed = Completer<void>();
+      frame.gate = swallowed.future;
+      await poll(tester, 1);
+      frame
+        ..gate = null
+        ..otaStatus = [
+          {...stableOffer, 'state': 'idle', 'current_version': 'v2.22.0'},
+        ];
+      await poll(tester, 2);
+      expect(provider.firmwareUpdate, isNull);
+      await poll(tester, 10);
+      expect(find.textContaining('Failed to load'), findsNothing);
+      expect(find.text('v2.22.0'), findsWidgets);
+      expect(find.text('Installing firmware…'), findsNothing);
+      swallowed.complete();
+      await tester.pumpAndSettle();
+    });
 
     for (final cause in ['timeout', 'disconnect']) {
       testWidgets('install $cause polls status without repeating the POST', (

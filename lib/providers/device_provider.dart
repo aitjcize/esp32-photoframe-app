@@ -9,6 +9,7 @@ import '../models/album.dart';
 import '../models/bluetooth_wake.dart';
 import '../models/config.dart';
 import '../models/device.dart';
+import '../models/firmware_update.dart';
 import '../models/wifi_network.dart';
 import '../services/api_client.dart';
 import '../services/frame_http_client.dart';
@@ -1283,6 +1284,7 @@ class DeviceProvider extends ChangeNotifier {
     _keepAliveTimer = Timer.periodic(_keepAliveInterval, (_) {
       _sendKeepAlive();
     });
+    if (_apiClient case final client?) unawaited(_checkUpdate(client));
     // Refresh settings in background every 5 minutes
     _refreshSettingsInBackground();
     _backgroundRefreshTimer = Timer.periodic(const Duration(minutes: 5), (_) {
@@ -1297,11 +1299,106 @@ class DeviceProvider extends ChangeNotifier {
     _backgroundRefreshTimer = null;
     _retryTimer?.cancel();
     _retryTimer = null;
+    _forgetUpdate();
+  }
+
+  FirmwareUpdate? _update;
+  Timer? _updatePoll;
+  Timer? _updateLost;
+  int _updateMisses = 0;
+
+  static const _updatePollInterval = Duration(seconds: 2);
+
+  /// A restart and joining the WiFi again take less
+  static const _restartLimit = Duration(minutes: 2);
+
+  /// The new firmware the open frame is installing, if it is
+  FirmwareUpdate? get firmwareUpdate => _update;
+
+  /// Takes what [client]'s frame answered about updates, and follows one until
+  /// the frame is back with the new firmware.
+  void noteFirmwareStatus(ApiClient client, Map<String, dynamic> status) {
+    // Late, when the periodic requests were stopped meanwhile
+    if (!_isCurrent(client) || _keepAliveTimer == null) return;
+    final id = status['device_id'], known = _systemInfo?.deviceId ?? '';
+    // After the restart its address may be another frame's
+    if (id is String && known.isNotEmpty && id != known) {
+      return _noteUpdateMissed(client);
+    }
+    _keepAliveFailures = 0;
+    _updateMisses = 0;
+    _updateLost?.cancel();
+    _updateLost = null;
+    final update = FirmwareUpdate.of(status);
+    if (update != null) _pollUpdate(client);
+    if (update == _update) return;
+    _update = update;
+    if (update == null) {
+      _forgetUpdate();
+      // Another version may have other settings
+      unawaited(refreshAll());
+    }
+    notifyListeners();
+  }
+
+  Future<void> _checkUpdate(ApiClient client) async {
+    if (!_isCurrent(client)) return;
+    if (_wifiBinding.awayForInternet) return _pollUpdate(client);
+    try {
+      final status = await client.getOtaStatus().timeout(
+        const Duration(seconds: 5),
+      );
+      noteFirmwareStatus(client, status);
+    } catch (e) {
+      // The server's 502 stands for a frame that didn't answer it. Any other
+      // refusal, the server's included, is for the keep-alive to judge.
+      if (e is ServerSignedOutException ||
+          (e is ApiException && e.statusCode < 500)) {
+        if (_isCurrent(client)) _giveUpUpdate();
+      } else {
+        _noteUpdateMissed(client);
+      }
+    }
+  }
+
+  void _pollUpdate(ApiClient client) {
+    _updatePoll?.cancel();
+    _updatePoll = Timer(_updatePollInterval, () => _checkUpdate(client));
+  }
+
+  /// No answer during an update: most likely the restart at its end.
+  void _noteUpdateMissed(ApiClient client) {
+    final update = _update;
+    if (!_isCurrent(client) || update == null) return;
+    _updateLost ??= Timer(_restartLimit, _giveUpUpdate);
+    _pollUpdate(client);
+    if (++_updateMisses < 2 || update.restarting) return;
+    _update = FirmwareUpdate(percent: update.percent, restarting: true);
+    notifyListeners();
+  }
+
+  /// Leaves it to the keep-alive to say whether the frame is there.
+  void _giveUpUpdate() {
+    if (_update == null) return;
+    _forgetUpdate();
+    notifyListeners();
+    unawaited(_sendKeepAlive());
+  }
+
+  void _forgetUpdate() {
+    _update = null;
+    _updateMisses = 0;
+    _updatePoll?.cancel();
+    _updatePoll = null;
+    _updateLost?.cancel();
+    _updateLost = null;
   }
 
   Future<void> _sendKeepAlive() async {
     final client = _apiClient;
     if (client == null || _wifiBinding.awayForInternet) return;
+    // It stays awake for the update, and may not answer while it restarts
+    if (_update != null) return;
     try {
       // The phone may have moved to another frame's hotspot, at the same
       // address: requests meant for this frame would reach that one
@@ -1334,6 +1431,7 @@ class DeviceProvider extends ChangeNotifier {
       if (!_isCurrent(client)) return;
       // A success also means the password (if any) is accepted again.
       if (_noteAnswered()) notifyListeners();
+      await _checkUpdate(client);
     } catch (e) {
       if (!_isCurrent(client)) return;
       // A 401 is definitive -- the frame is up, it just wants a password we do
@@ -1357,6 +1455,7 @@ class DeviceProvider extends ChangeNotifier {
         notifyListeners();
         return;
       }
+      if (_update != null) return;
       _keepAliveFailures++;
       if (_keepAliveFailures >= 2 && !_deviceOffline) {
         _deviceOffline = true;

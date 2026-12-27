@@ -4,15 +4,18 @@ import 'dart:convert';
 
 import 'package:esp32_photoframe_app/models/album.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/models/firmware_update.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/services/api_client.dart';
 import 'package:esp32_photoframe_app/services/frame_pictures.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
+import 'package:esp32_photoframe_app/services/server_client.dart';
 import 'package:esp32_photoframe_app/services/stored_settings.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_frame.dart';
@@ -484,6 +487,165 @@ void main() {
         expect(provider.deviceOffline, isFalse);
         provider.dispose();
         expect(async.periodicTimerCount, 0);
+      });
+    });
+
+    group('during a firmware update', () {
+      int asked() => frame.requestsTo('GET', '/api/ota/status').length;
+
+      /// Opens the frame and has it start an update, noticed by [body].
+      void updating(void Function(FakeAsync async) body) => fakeAsync((async) {
+        provider = providerFor(frame);
+        provider.connectToDevice(frameDevice).ignore();
+        async.flushMicrotasks();
+        expect(provider.firmwareUpdate, isNull);
+        frame.otaStatus = [
+          {'state': 'installing', 'progress_percent': 40},
+        ];
+        async.elapse(const Duration(seconds: 30));
+        expect(provider.firmwareUpdate, const FirmwareUpdate(percent: 40));
+        body(async);
+        provider.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+
+      test('it is followed through the restart, however slow', () {
+        updating((async) {
+          frame.otaStatus = [
+            {'state': 'installing', 'progress_percent': 70},
+          ];
+          async.elapse(const Duration(seconds: 2));
+          expect(provider.firmwareUpdate, const FirmwareUpdate(percent: 70));
+
+          frame.unreachable = true;
+          async.elapse(const Duration(seconds: 2));
+          // A single one may be lost
+          expect(provider.firmwareUpdate, const FirmwareUpdate(percent: 70));
+          async.elapse(const Duration(seconds: 2));
+          expect(provider.firmwareUpdate?.restarting, isTrue);
+          async.elapse(const Duration(seconds: 90));
+          expect(provider.firmwareUpdate?.restarting, isTrue);
+          expect(provider.deviceOffline, isFalse);
+
+          frame
+            ..unreachable = false
+            ..systemInfo['version'] = 'v2.22.0'
+            ..otaStatus = [
+              {'state': 'idle'},
+            ];
+          async.elapse(const Duration(seconds: 2));
+          expect(provider.firmwareUpdate, isNull);
+          expect(provider.systemInfo?.firmwareVersion, 'v2.22.0');
+          // Back to asking along with the keep-alive
+          final before = asked();
+          async.elapse(const Duration(seconds: 25));
+          expect(asked() - before, lessThanOrEqualTo(1));
+        });
+      });
+
+      test('a frame that does not come back is offline', () {
+        updating((async) {
+          frame.unreachable = true;
+          async.elapse(const Duration(minutes: 1));
+          expect(provider.deviceOffline, isFalse);
+          async.elapse(const Duration(minutes: 2));
+          expect(provider.firmwareUpdate, isNull);
+          expect(provider.deviceOffline, isTrue);
+        });
+      });
+
+      test('another frame at its address is not taken for it', () {
+        updating((async) {
+          frame.otaStatus = [
+            {'state': 'idle', 'device_id': 'dd:ee:ff'},
+          ];
+          async.elapse(const Duration(seconds: 4));
+          expect(provider.firmwareUpdate?.restarting, isTrue);
+        });
+      });
+
+      test('a failed one is over', () {
+        updating((async) {
+          frame.otaStatus = [
+            {'state': 'error', 'error_message': 'OTA update failed'},
+          ];
+          async.elapse(const Duration(seconds: 2));
+          expect(provider.firmwareUpdate, isNull);
+        });
+      });
+
+      test('a new password is not tried every two seconds', () {
+        updating((async) {
+          frame.password = 'set-elsewhere';
+          async.elapse(const Duration(seconds: 2));
+          expect(provider.firmwareUpdate, isNull);
+          expect(provider.needsPassword, isTrue);
+          final before = frame.requests.length;
+          async.elapse(const Duration(minutes: 1));
+          expect(frame.requests, hasLength(before));
+        });
+      });
+
+      test('an answer after the periodic requests stopped is dropped', () {
+        updating((async) {
+          final client = provider.apiClient!;
+          frame.password = 'set-elsewhere';
+          async.elapse(const Duration(seconds: 2));
+          expect(provider.needsPassword, isTrue);
+          provider.noteFirmwareStatus(client, frame.otaStatus.first);
+          expect(provider.firmwareUpdate, isNull);
+          expect(async.pendingTimers, isEmpty);
+        });
+      });
+
+      test('a login the server no longer takes is not a restart', () {
+        fakeAsync((async) {
+          var signedOut = false;
+          provider = DeviceProvider(
+            apiClientFactory: ({required baseUrl, required password}) =>
+                ApiClient(
+                  baseUrl: baseUrl,
+                  password: password,
+                  client: MockClient(
+                    (request) => signedOut
+                        ? throw const ServerSignedOutException()
+                        : frame.handle(request),
+                  ),
+                ),
+          );
+          frame.otaStatus = [
+            {'state': 'installing', 'progress_percent': 40},
+          ];
+          provider.connectToDevice(frameDevice).ignore();
+          async.flushMicrotasks();
+          expect(provider.firmwareUpdate, isNotNull);
+          signedOut = true;
+          async.elapse(const Duration(seconds: 2));
+          expect(provider.firmwareUpdate, isNull);
+          provider.dispose();
+        });
+      });
+
+      test('the server saying it got no answer counts as none', () {
+        updating((async) {
+          frame.failures['GET /api/ota/status'] = 502;
+          async.elapse(const Duration(seconds: 4));
+          expect(provider.firmwareUpdate?.restarting, isTrue);
+          frame.failures.clear();
+        });
+      });
+    });
+
+    test('firmware that tells nothing about updates is left alone', () {
+      fakeAsync((async) {
+        frame.failures['GET /api/ota/status'] = 404;
+        provider = providerFor(frame);
+        provider.connectToDevice(frameDevice).ignore();
+        async.elapse(const Duration(seconds: 61));
+        expect(provider.firmwareUpdate, isNull);
+        expect(provider.deviceOffline, isFalse);
+        expect(frame.requestsTo('GET', '/api/ota/status'), hasLength(3));
+        provider.dispose();
       });
     });
 

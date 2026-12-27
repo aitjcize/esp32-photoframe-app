@@ -432,6 +432,50 @@ void main() {
     });
   });
 
+  testWidgets('a firmware update shows in place of the next picture', (
+    tester,
+  ) async {
+    final provider = await open(tester);
+    expect(find.text('Next picture'), findsOneWidget);
+
+    frame.otaStatus = [
+      {'state': 'installing', 'progress_percent': 42},
+    ];
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pump();
+    expect(find.text('Updating the firmware, 42%'), findsOneWidget);
+    expect(find.text('Next picture'), findsNothing);
+    double? bar() => tester
+        .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+        .value;
+    expect(bar(), 0.42);
+
+    frame.otaStatus = [
+      {'state': 'success', 'progress_percent': 100},
+    ];
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    frame.unreachable = true;
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(seconds: 2));
+    }
+    // Still here, though it hasn't answered for longer than one gets
+    expect(find.text('Restarting with the new firmware…'), findsOneWidget);
+    expect(bar(), isNull);
+    expect(provider.device, isNotNull);
+
+    frame
+      ..unreachable = false
+      ..otaStatus = [
+        {'state': 'idle'},
+      ];
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('On the frame now'), findsOneWidget);
+    expect(find.text('Next picture'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
   group('leaving', () {
     testWidgets('a frame that goes offline sends the user back', (
       tester,

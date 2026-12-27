@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/firmware_update.dart';
 import '../providers/device_provider.dart';
 import 'frame_picture.dart';
 import 'frame_tile.dart';
@@ -19,7 +20,7 @@ class NowShowing extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme;
     final provider = context.watch<DeviceProvider>();
-    final device = provider.device;
+    final device = provider.device, update = provider.firmwareUpdate;
     final picture = Padding(
       padding: const EdgeInsets.all(6),
       child: FramePicture.bytes(
@@ -47,7 +48,9 @@ class NowShowing extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                onNext == null
+                update != null
+                    ? _describe(update)
+                    : onNext == null
                     ? 'Asleep or offline'
                     : provider.asleep
                     ? 'Asleep, showing this'
@@ -58,7 +61,8 @@ class NowShowing extends StatelessWidget {
                   color: scheme.onSurfaceVariant,
                 ),
               ),
-              if (onNext != null)
+              // The frame takes no picture meanwhile
+              if (onNext != null && update == null)
                 OutlinedButton.icon(
                   onPressed: busy ? null : onNext,
                   style: OutlinedButton.styleFrom(
@@ -75,8 +79,20 @@ class NowShowing extends StatelessWidget {
                 ),
             ],
           ),
+          if (update != null)
+            LinearProgressIndicator(
+              value: update.restarting || update.percent == 0
+                  ? null
+                  : update.percent / 100,
+              borderRadius: BorderRadius.circular(2),
+            ),
         ],
       ),
     );
   }
+
+  static String _describe(FirmwareUpdate update) => update.restarting
+      ? 'Restarting with the new firmware…'
+      : 'Updating the firmware'
+            '${update.percent == 0 ? '…' : ', ${update.percent}%'}';
 }

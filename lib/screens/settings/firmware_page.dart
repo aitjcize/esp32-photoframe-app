@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../models/server.dart';
+import '../../providers/device_provider.dart';
 import '../../services/api_client.dart';
 import '../../services/stored_settings.dart';
 import '../../widgets/settings_group.dart';
@@ -228,6 +230,26 @@ class _OtaSectionState extends State<_OtaSection> {
     _loadStatus();
   }
 
+  bool _updating = false;
+
+  /// The update ended while a request from before was still waiting
+  bool _reload = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final updating = context.watch<DeviceProvider>().firmwareUpdate != null;
+    // Over: show the version it left
+    if (_updating && !updating) {
+      _reload = _pending;
+      if (!_pending) {
+        _poll?.cancel();
+        _loadStatus();
+      }
+    }
+    _updating = updating;
+  }
+
   @override
   void dispose() {
     _poll?.cancel();
@@ -241,6 +263,7 @@ class _OtaSectionState extends State<_OtaSection> {
         const Duration(seconds: 10),
       );
       if (!mounted) return;
+      context.read<DeviceProvider>().noteFirmwareStatus(widget.api, data);
       final channel = data['channel'];
       if (channel != null && !_channels.containsKey(channel)) {
         throw const FormatException('Unknown release channel');
@@ -257,6 +280,7 @@ class _OtaSectionState extends State<_OtaSection> {
         _fail(refusal);
         return;
       }
+      _reload = false;
       setState(() {
         _pending = false;
         _state = state;
@@ -281,6 +305,10 @@ class _OtaSectionState extends State<_OtaSection> {
         );
       }
     } catch (e) {
+      if (_reload && mounted) {
+        _reload = false;
+        return _loadStatus(refusal: refusal);
+      }
       _channel = null;
       _fail(refusal ?? 'Failed to load firmware status: $e');
     }

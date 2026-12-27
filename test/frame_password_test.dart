@@ -429,7 +429,7 @@ void main() {
         expect(async.periodicTimerCount, 2);
         final started = frame.requests.length;
         async.elapse(const Duration(seconds: 30));
-        expect(sent(started), ['POST /api/keep_alive']);
+        expect(sent(started), ['POST /api/keep_alive', 'GET /api/ota/status']);
         provider.dispose();
       });
     });
@@ -470,7 +470,7 @@ void main() {
         expect(async.periodicTimerCount, 2);
         final resumed = frame.requests.length;
         async.elapse(const Duration(seconds: 30));
-        expect(sent(resumed), ['POST /api/keep_alive']);
+        expect(sent(resumed), ['POST /api/keep_alive', 'GET /api/ota/status']);
         provider.dispose();
       });
     });
