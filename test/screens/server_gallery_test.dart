@@ -11,6 +11,7 @@ import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/services/server_sources.dart';
 import 'package:esp32_photoframe_app/widgets/frame_picture.dart';
+import 'package:esp32_photoframe_app/widgets/prompt_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
@@ -517,6 +518,14 @@ void main() {
       expect(set(), containsPair('ai_provider', 'google'));
       expect(set(), containsPair('ai_model', 'gemini-nano-banana-3'));
       expect(set(), containsPair('ai_prompt', 'a fox'));
+
+      await tap(tester, find.text('Change'));
+      await tap(tester, find.text('Woodblock print'));
+      await tap(tester, find.text('Save'));
+      expect(
+        set(),
+        containsPair('ai_prompt', examplePrompts['Woodblock print']),
+      );
     });
 
     testWidgets('and AI generation says when the server has no key', (

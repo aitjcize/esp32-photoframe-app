@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/server.dart';
 import '../services/picture_services.dart';
+import 'prompt_field.dart';
 
 /// Chooses the service that makes pictures, one of [makers], and its model.
 class PictureMakerFields extends StatelessWidget {
@@ -84,17 +85,8 @@ class FramePromptFields extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 12,
     children: [
-      TextFormField(
-        initialValue: prompt.text,
-        minLines: 3,
-        maxLines: 6,
-        textCapitalization: TextCapitalization.sentences,
-        decoration: const InputDecoration(
-          labelText: 'Prompt',
-          hintText: 'A lighthouse at dusk, painted in oil',
-          border: OutlineInputBorder(),
-          alignLabelWithHint: true,
-        ),
+      PromptField(
+        initial: prompt.text,
         onChanged: (text) =>
             onChanged((maker: prompt.maker, model: prompt.model, text: text)),
       ),

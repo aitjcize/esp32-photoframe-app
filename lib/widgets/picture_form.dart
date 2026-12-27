@@ -5,6 +5,7 @@ import 'package:image_gallery_saver_plus/image_gallery_saver_plus.dart';
 
 import '../services/picture_services.dart';
 import 'picture_maker_fields.dart';
+import 'prompt_field.dart';
 
 /// Asks what a picture should show, has it made, and shows it.
 class PictureForm extends StatefulWidget {
@@ -33,7 +34,7 @@ class PictureForm extends StatefulWidget {
 }
 
 class _PictureFormState extends State<PictureForm> {
-  final _prompt = TextEditingController();
+  String _prompt = '';
   late String _maker;
   late String _model;
   bool _portrait = false;
@@ -59,19 +60,13 @@ class _PictureFormState extends State<PictureForm> {
     _model = pictureModels[maker]!.keys.first;
   }
 
-  @override
-  void dispose() {
-    _prompt.dispose();
-    super.dispose();
-  }
-
   void _say(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _create() async {
-    final prompt = _prompt.text.trim();
+    final prompt = _prompt.trim();
     if (prompt.isEmpty) return;
     FocusScope.of(context).unfocus();
     setState(() {
@@ -110,17 +105,9 @@ class _PictureFormState extends State<PictureForm> {
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.all(16),
     children: [
-      TextField(
-        controller: _prompt,
-        minLines: 3,
-        maxLines: 6,
-        textCapitalization: TextCapitalization.sentences,
-        decoration: const InputDecoration(
-          labelText: 'Prompt',
-          hintText: 'A lighthouse at dusk, painted in oil',
-          border: OutlineInputBorder(),
-          alignLabelWithHint: true,
-        ),
+      PromptField(
+        initial: _prompt,
+        onChanged: (text) => setState(() => _prompt = text),
       ),
       const SizedBox(height: 12),
       if (widget.portrait == null) ...[

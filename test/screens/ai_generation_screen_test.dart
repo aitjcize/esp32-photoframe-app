@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:esp32_photoframe_app/models/device.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/screens/ai_generation_screen.dart';
+import 'package:esp32_photoframe_app/widgets/picture_form.dart';
+import 'package:esp32_photoframe_app/widgets/prompt_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -207,6 +209,50 @@ void main() {
       await tester.tap(find.text('Use this picture'));
       await tester.pumpAndSettle();
       expect(results.single, tinyPng);
+    });
+  });
+
+  testWidgets('an example is a prompt like any other', (tester) async {
+    await withScreen(tester, openai: 'sk-test', (_) async {
+      await tester.tap(find.text('Woodblock print'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create'));
+      await tester.pumpAndSettle();
+      expect(apis.body(0)['prompt'], examplePrompts['Woodblock print']);
+    });
+  });
+
+  testWidgets('an example taken is still there after scrolling past it', (
+    tester,
+  ) async {
+    await withScreen(tester, openai: 'sk-test', (_) async {
+      await generate(tester, 'a lighthouse');
+      // Far enough below the prompt for the list to let go of it
+      tester.view.physicalSize = const Size(1000, 100);
+      tester.platformDispatcher.textScaleFactorTestValue = 3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      final chip = find.text('Woodblock print');
+      await tester.ensureVisible(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      final list = tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(PictureForm),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      list.jumpTo(list.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField, skipOffstage: false), findsNothing);
+      list.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(find.text(examplePrompts['Woodblock print']!), findsOneWidget);
     });
   });
 
