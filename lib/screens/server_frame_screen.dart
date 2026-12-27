@@ -5,6 +5,7 @@ import '../models/server.dart';
 import '../providers/server_provider.dart';
 import '../services/server_client.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 import 'picture_style_screen.dart';
 
@@ -115,7 +116,7 @@ class _ServerFrameScreenState extends State<ServerFrameScreen> {
   @override
   Widget build(BuildContext context) {
     final frame = _frame, error = Theme.of(context).colorScheme.error;
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(title: Text(_nameOf(frame))),
       body: ListView(
         padding: const EdgeInsets.only(top: 8),

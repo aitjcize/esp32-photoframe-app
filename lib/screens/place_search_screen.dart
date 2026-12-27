@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/server.dart';
 import '../services/server_client.dart';
+import '../widgets/page_scaffold.dart';
 
 /// Finds a place for the weather by name, or takes its coordinates. Pops with
 /// it.
@@ -96,7 +97,7 @@ class _PlaceSearchScreenState extends State<PlaceSearchScreen> {
     final theme = Theme.of(context), found = _found;
     final latitude = _degrees(_latitude.text, 90);
     final longitude = _degrees(_longitude.text, 180);
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(title: const Text('Weather for')),
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),

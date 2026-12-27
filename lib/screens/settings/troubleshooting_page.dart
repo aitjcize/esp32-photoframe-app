@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../models/device.dart';
 import '../../providers/device_provider.dart';
+import '../../widgets/page_scaffold.dart';
 import '../../widgets/settings_group.dart';
 import '../schedule_editing.dart';
 import 'settings_page.dart';
@@ -204,7 +205,7 @@ class _DebugLogPageState extends State<DebugLogPage> {
   Widget build(BuildContext context) {
     final lines = _lines, theme = Theme.of(context);
     final some = lines != null && lines.isNotEmpty;
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(
         title: const Text('Debug log'),
         actions: [

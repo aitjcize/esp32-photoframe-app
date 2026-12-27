@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../data/timezones.dart';
 import '../../services/phone_timezone.dart';
 import '../../services/timezone_label.dart';
+import '../../widgets/page_scaffold.dart';
 
 typedef _City = ({String name, String region, String rule});
 
@@ -59,7 +60,7 @@ class _TimezoneScreenState extends State<TimezoneScreen> {
     final phone = _phoneRule;
     String label(String rule) => timezoneLabel(rule) ?? rule;
 
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(title: const Text('Time zone')),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

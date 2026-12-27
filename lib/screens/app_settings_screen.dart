@@ -6,6 +6,7 @@ import '../providers/server_provider.dart';
 import '../services/server_client.dart';
 import '../widgets/keys_dialog.dart';
 import '../widgets/open_in_browser.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 import 'accounts_screen.dart';
 import 'server_account_screen.dart';
@@ -85,7 +86,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
   Widget build(BuildContext context) {
     final server = context.watch<ServerProvider?>();
     final address = server?.address;
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(
         toolbarHeight: 72,
         title: const Text('Settings'),

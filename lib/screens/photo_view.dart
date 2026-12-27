@@ -7,6 +7,7 @@ import '../providers/device_provider.dart';
 import '../services/epaper/image_processor.dart' show ScaleMode;
 import '../services/epaper/processing_settings.dart';
 import '../widgets/frame_picture.dart';
+import '../widgets/page_scaffold.dart';
 
 /// One photo, framed, with what can be done with it. Pops with the action
 /// chosen. The photo grows out of the thumbnail with the same [heroTag].
@@ -82,7 +83,7 @@ class _PhotoViewState<T> extends State<PhotoView<T>> {
       keepFaces: keepFaces,
       semanticLabel: widget.caption,
     );
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(
         leading: const CloseButton(),
         actions: [

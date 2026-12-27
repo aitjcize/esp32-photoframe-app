@@ -113,6 +113,17 @@ void main() {
     );
   });
 
+  testWidgets('Save keeps its margin beside what the phone shows there', (
+    tester,
+  ) async {
+    await open(tester, 'conn:3');
+    await tap(tester, 'Choose albums');
+    tester.view.padding = const FakeViewPadding(right: 72, bottom: 34);
+    await tester.pumpAndSettle();
+    final save = tester.getRect(find.widgetWithText(FilledButton, 'Save'));
+    expect((save.left, save.right), (16, 420 - 72 - 16));
+  });
+
   testWidgets('saves the whole choice, then copies and shows the photos', (
     tester,
   ) async {

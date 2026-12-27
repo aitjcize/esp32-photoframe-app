@@ -6,6 +6,7 @@ import '../models/server.dart';
 import '../providers/server_provider.dart';
 import '../services/server_client.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 
 /// The tokens with which frames fetch their pictures from the server.
@@ -192,7 +193,7 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
   @override
   Widget build(BuildContext context) {
     final tokens = _tokens;
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(title: const Text('Frame access tokens')),
       body: _error != null
           ? LoadProblem(_error!, onRetry: _load)

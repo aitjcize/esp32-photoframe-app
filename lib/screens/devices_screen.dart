@@ -22,6 +22,7 @@ import '../services/stored_settings.dart';
 import '../services/wifi_qr.dart';
 import '../widgets/frame_picture.dart';
 import '../widgets/frame_tile.dart';
+import '../widgets/page_scaffold.dart';
 import 'busy_card.dart';
 import 'bluetooth_wake_dialog.dart';
 import 'hotspot_join_dialog.dart';
@@ -1058,7 +1059,7 @@ class DevicesScreenState extends State<DevicesScreen>
     final empty = _savedDevices.isEmpty && _starting == null;
     final nearby = _nearby(), onServer = _newOnServer();
     final noServer = context.watch<ServerProvider?>()?.unreachable;
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(
         toolbarHeight: 72,
         title: const Text('Frames'),

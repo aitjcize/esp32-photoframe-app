@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/device_provider.dart';
 import '../services/picture_services.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/picture_form.dart';
 
 /// Makes a picture for the connected frame, with the API keys in its
@@ -66,7 +67,7 @@ class _AiGenerationScreenState extends State<AiGenerationScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PageScaffold(
     appBar: AppBar(title: const Text('Create a picture')),
     body: _keys.isEmpty
         ? Center(

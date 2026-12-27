@@ -10,6 +10,7 @@ import '../services/one_at_a_time.dart';
 import '../services/server_client.dart';
 import '../services/server_sources.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 
 /// The photo sources that can be added, with what the server needs for them.
@@ -339,7 +340,7 @@ class _AccountScreenState extends State<AccountScreen> {
     onPopInvokedWithResult: (popped, result) {
       if (popped && result == null) _left();
     },
-    child: Scaffold(
+    child: PageScaffold(
       appBar: AppBar(title: Text(_adding ? 'Add $_kind' : _account!.name)),
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),

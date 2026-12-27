@@ -9,6 +9,7 @@ import '../providers/server_provider.dart';
 import '../services/go_date.dart';
 import '../services/server_client.dart';
 import '../widgets/frame_picture.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 import '../widgets/style_preview.dart';
 import 'place_search_screen.dart';
@@ -269,7 +270,7 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PageScaffold(
     appBar: AppBar(title: const Text('Picture style')),
     body: switch (_frame) {
       _ when _error != null => Center(

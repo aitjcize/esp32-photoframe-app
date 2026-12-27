@@ -5,6 +5,7 @@ import '../models/server.dart';
 import '../providers/server_provider.dart';
 import '../services/server_sources.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/page_scaffold.dart';
 import 'account_screen.dart';
 
 /// The accounts the server gets photos and calendars from.
@@ -54,7 +55,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PageScaffold(
     appBar: AppBar(title: const Text('Accounts')),
     floatingActionButton: _accounts == null || _error != null
         ? null

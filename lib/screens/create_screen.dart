@@ -15,6 +15,7 @@ import '../services/picture_services.dart';
 import '../services/saved_devices.dart';
 import '../services/server_client.dart';
 import '../widgets/keys_dialog.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/picture_form.dart';
 
 /// Makes pictures with AI, for any frame or the server's gallery. The server's
@@ -345,7 +346,7 @@ class _CreateScreenState extends State<CreateScreen> {
     final theme = Theme.of(context), keys = _keys;
     final makers = _served.isNotEmpty ? _served : {...?keys?.keys};
     if (makers.isNotEmpty) _lastMakers = makers;
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(
         toolbarHeight: 72,
         title: const Text('Create'),

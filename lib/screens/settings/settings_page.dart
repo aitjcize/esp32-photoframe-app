@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../models/config.dart';
 import '../../providers/device_provider.dart';
 import '../../services/stored_settings.dart';
+import '../../widgets/page_scaffold.dart';
 import '../schedule_editing.dart';
 import 'password_dialogs.dart';
 
@@ -38,7 +39,7 @@ class SettingsPage extends StatelessWidget {
     // can change is shown, but not to be tapped
     final stored = provider.stored;
 
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(
         title: Text(title),
         bottom: provider.needsPassword

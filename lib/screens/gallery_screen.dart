@@ -15,6 +15,7 @@ import '../services/saved_devices.dart';
 import '../services/server_sources.dart';
 import '../widgets/add_sheet.dart';
 import '../widgets/now_showing.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/selectable_photo.dart';
 import 'ai_generation_screen.dart';
 import 'frame_screen.dart';
@@ -659,7 +660,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
       },
       child: Listener(
         onPointerDown: (_) => _touched = true,
-        child: Scaffold(
+        child: PageScaffold(
           appBar: _isSelecting ? _selectionBar(albums) : _frameBar(provider),
           // The picture makes room for the photos on the way down
           body: NestedScrollView(

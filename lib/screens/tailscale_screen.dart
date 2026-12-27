@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/tailscale.dart';
 import '../providers/device_provider.dart';
 import '../services/api_client.dart';
+import '../widgets/page_scaffold.dart';
 
 /// Puts the connected frame on the owner's tailnet, or takes it off.
 class TailscaleScreen extends StatefulWidget {
@@ -172,7 +173,7 @@ class _TailscaleScreenState extends State<TailscaleScreen> {
     final quiet = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(title: const Text('Tailscale')),
       body: ListView(
         padding: const EdgeInsets.all(20),

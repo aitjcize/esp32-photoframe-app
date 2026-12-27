@@ -6,6 +6,7 @@ import '../providers/server_provider.dart';
 import '../services/one_at_a_time.dart';
 import '../services/server_client.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 
 /// A text among the server's settings.
@@ -278,7 +279,7 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PageScaffold(
     appBar: AppBar(title: Text(widget.title)),
     body: _error != null
         ? LoadProblem(_error!, onRetry: _load)

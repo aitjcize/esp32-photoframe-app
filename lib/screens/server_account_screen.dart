@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/server.dart';
 import '../providers/server_provider.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 
 /// The account the app is signed in to the server with: its name, password and
@@ -72,7 +73,7 @@ class _ServerAccountScreenState extends State<ServerAccountScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PageScaffold(
     appBar: AppBar(title: const Text('Account')),
     body: ListView(
       padding: const EdgeInsets.only(top: 8),

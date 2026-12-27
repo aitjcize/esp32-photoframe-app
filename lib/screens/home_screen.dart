@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/server_provider.dart';
 import '../services/device_discovery.dart';
+import '../widgets/page_scaffold.dart';
 import 'app_settings_screen.dart';
 import 'create_screen.dart';
 import 'devices_screen.dart';
@@ -147,7 +148,7 @@ class _PhotosScreen extends StatelessWidget {
   final Widget bottomBar;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PageScaffold(
     appBar: AppBar(
       toolbarHeight: 72,
       title: const Text('Photos'),

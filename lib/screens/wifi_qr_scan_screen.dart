@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_zxing/scanner.dart';
 
 import '../services/wifi_qr.dart';
+import '../widgets/page_scaffold.dart';
 
 /// Scans the "Scan to connect" QR code on a frame's setup screen and
 /// returns the network it names (with the setup hotspot's password), or null
@@ -50,7 +51,7 @@ class _WifiQrScanScreenState extends State<WifiQrScanScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(
         title: Text(
           widget.viaBluetooth

@@ -8,6 +8,7 @@ import '../providers/server_provider.dart';
 import '../services/saved_devices.dart';
 import '../services/server_client.dart';
 import '../widgets/open_in_browser.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 import 'server_account_screen.dart';
 import 'server_frame_screen.dart';
@@ -62,7 +63,7 @@ class ServerScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final server = context.watch<ServerProvider>();
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(title: const Text('PhotoFrame Server')),
       body: SafeArea(
         child: server.isConnected

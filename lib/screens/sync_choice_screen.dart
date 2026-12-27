@@ -5,6 +5,7 @@ import '../models/server.dart';
 import '../providers/server_provider.dart';
 import '../services/server_client.dart';
 import '../services/server_sources.dart';
+import '../widgets/page_scaffold.dart';
 
 String _reason(Object error) =>
     error is ServerException ? error.message : '$error';
@@ -229,7 +230,7 @@ class _SyncChoiceScreenState extends State<SyncChoiceScreen> {
       );
       if (leave && mounted) navigator.pop();
     },
-    child: Scaffold(
+    child: PageScaffold(
       appBar: AppBar(
         title: Text(widget.topics ? 'Choose topics' : 'Choose albums'),
       ),
@@ -259,10 +260,13 @@ class _SyncChoiceScreenState extends State<SyncChoiceScreen> {
       bottomNavigationBar: _loading || _error != null
           ? null
           : SafeArea(
-              minimum: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              child: FilledButton(
-                onPressed: _changed && !_saving ? _save : null,
-                child: Text(_saving ? 'Saving…' : 'Save'),
+              minimum: const EdgeInsets.only(top: 8, bottom: 16),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: FilledButton(
+                  onPressed: _changed && !_saving ? _save : null,
+                  child: Text(_saving ? 'Saving…' : 'Save'),
+                ),
               ),
             ),
     ),

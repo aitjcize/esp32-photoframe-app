@@ -318,6 +318,97 @@ void main() {
     });
   });
 
+  group('on a large screen', () {
+    // An iPhone Duo unfolded, with the time in a strip at its side
+    Future<Rect> openWide(WidgetTester tester) async {
+      await open(tester);
+      tester.view
+        ..physicalSize = const Size(951, 669)
+        ..padding = const FakeViewPadding(right: 72, bottom: 34);
+      await tester.pump();
+      return tester.getRect(dithered());
+    }
+
+    testWidgets('the controls are beside the whole picture', (tester) async {
+      final picture = await openWide(tester);
+      expect(picture.width / picture.height, closeTo(40 / 24, 0.01));
+      final cover = tester.getRect(find.text('Cover'));
+      expect(cover.left, greaterThan(picture.right));
+      expect(cover.top, lessThan(picture.bottom));
+      expect(
+        tester.getRect(find.byTooltip('Mirror')).right,
+        lessThan(951 - 72),
+      );
+      // In line with the buttons below
+      expect(
+        tester.getRect(find.byType(FilledButton)).right,
+        tester.getRect(find.byType(SegmentedButton<ScaleMode>)).right,
+      );
+    });
+
+    testWidgets('a portrait frame\'s picture fits in the height', (
+      tester,
+    ) async {
+      frame.config['display_orientation'] = 'portrait';
+      final picture = await openWide(tester);
+      expect(picture.width / picture.height, closeTo(24 / 40, 0.01));
+      expect(
+        picture.bottom,
+        lessThan(tester.getRect(find.text('Show now')).top),
+      );
+      expect(picture.top, greaterThanOrEqualTo(56));
+    });
+
+    testWidgets('a dragged picture follows the finger', (tester) async {
+      final box = await openWide(tester);
+      await tester.tap(find.text('Custom').first);
+      await tester.pump();
+      Offset at() => tester.getTopLeft(
+        find.descendant(
+          of: find.byType(ClipRRect).first,
+          matching: find.byType(Positioned),
+        ),
+      );
+      final finger = await tester.startGesture(box.center);
+      await finger.moveBy(const Offset(30, 0));
+      await tester.pump();
+      final started = at();
+      await finger.moveBy(const Offset(25, 10));
+      await tester.pump();
+      expect((at() - started).dx, closeTo(25, 0.5));
+      expect((at() - started).dy, closeTo(10, 0.5));
+      await finger.up();
+      await pumpUntil(tester, () => dithered().evaluate().isNotEmpty);
+    });
+
+    for (final (name, from, to) in const [
+      ('folded', Size(951, 669), Size(466, 678)),
+      ('unfolded', Size(466, 678), Size(951, 669)),
+    ]) {
+      testWidgets('a drag goes on when the phone is $name', (tester) async {
+        await openWide(tester);
+        tester.view.physicalSize = from;
+        await tester.pump();
+        await tester.tap(find.text('Custom').first);
+        await tester.pump();
+        final finger = await tester.startGesture(const Offset(200, 250));
+        await finger.moveBy(const Offset(30, 0));
+        await tester.pump();
+        tester.view.physicalSize = to;
+        await tester.pump();
+        await finger.moveBy(const Offset(10, 0));
+        await finger.up();
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        await pumpUntil(tester, () => dithered().evaluate().isNotEmpty);
+        // The page scrolls again
+        for (final list in tester.widgetList<ListView>(find.byType(ListView))) {
+          expect(list.physics, isNot(isA<NeverScrollableScrollPhysics>()));
+        }
+      });
+    }
+  });
+
   group('turning and mirroring', () {
     // Where the red half of the photo is in what the frame gets
     Future<String> red(WidgetTester tester) async {

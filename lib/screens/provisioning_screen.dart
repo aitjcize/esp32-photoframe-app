@@ -16,6 +16,7 @@ import '../services/saved_devices.dart';
 import '../services/wifi_save.dart';
 import '../services/wifi_binding.dart';
 import '../services/wifi_qr.dart';
+import '../widgets/page_scaffold.dart';
 import 'hotspot_join_dialog.dart';
 import 'wifi_qr_scan_screen.dart';
 
@@ -791,7 +792,7 @@ class _ProvisioningScreenState extends State<ProvisioningScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(title: const Text('Set up a frame')),
       body: Padding(padding: const EdgeInsets.all(16), child: _buildBody()),
     );

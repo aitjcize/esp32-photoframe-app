@@ -16,6 +16,7 @@ import '../../services/epaper/panel.dart';
 import '../../services/epaper/processing_settings.dart';
 import '../../services/stored_settings.dart';
 import '../../widgets/dialogs.dart';
+import '../../widgets/page_scaffold.dart';
 import '../../widgets/processing_controls.dart';
 
 /// Changes how the open frame's pictures are made to suit its panel, and shows
@@ -212,7 +213,7 @@ class _ProcessingPageState extends State<ProcessingPage> {
       onPopInvokedWithResult: (popped, _) {
         if (!popped && !_saving) _leave();
       },
-      child: Scaffold(
+      child: PageScaffold(
         appBar: AppBar(
           title: const Text('Image processing'),
           actions: [

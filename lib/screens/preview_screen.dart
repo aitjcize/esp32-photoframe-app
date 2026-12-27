@@ -14,6 +14,7 @@ import '../services/epaper/panel.dart';
 import '../services/epaper/presets.dart';
 import '../services/epaper/processing_settings.dart';
 import '../services/epaper/decode.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/processing_controls.dart';
 import '../services/epaper/palettes.dart';
 import '../services/photo_upload.dart';
@@ -312,15 +313,20 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
   double _lastScale = 1.0;
 
-  /// Build the dithered preview with fixed container matching display aspect ratio.
-  Widget _buildDitheredPreview() {
+  /// The largest size with the frame's shape within [space].
+  Size _pictureSize(Size space) {
     final (fw, fh) = _displayDims;
-    final containerWidth = MediaQuery.of(context).size.width - 32;
-    final containerHeight = containerWidth * fh / fw;
+    return applyBoxFit(
+      BoxFit.contain,
+      Size(fw.toDouble(), fh.toDouble()),
+      space,
+    ).destination;
+  }
 
-    return SizedBox(
-      width: containerWidth,
-      height: containerHeight,
+  /// Build the dithered preview in a box of the display's shape.
+  Widget _buildDitheredPreview(Size box) {
+    return SizedBox.fromSize(
+      size: box,
       child: Image.memory(
         _previewBytes!,
         fit: BoxFit.fill,
@@ -331,16 +337,11 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
   /// Build a live source preview for cover/fit modes while processing.
   /// Shows the original image fitted to the display aspect ratio.
-  Widget _buildLiveSourcePreview() {
-    final (fw, fh) = _displayDims;
-    final containerWidth = MediaQuery.of(context).size.width - 32;
-    final containerHeight = containerWidth * fh / fw;
-
+  Widget _buildLiveSourcePreview(Size box) {
     final bgColor = _bgPreviewColor;
 
-    return SizedBox(
-      width: containerWidth,
-      height: containerHeight,
+    return SizedBox.fromSize(
+      size: box,
       child: ColoredBox(
         color: bgColor,
         child: _source(
@@ -356,13 +357,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
   /// The processor places the image at (panX, panY) with size
   /// (srcW * zoom, srcH * zoom) in a (displayW x displayH) frame.
   /// We map this to screen coordinates proportionally.
-  Widget _buildLiveCustomPreview() {
-    final (fw, fh) = _displayDims;
-    // Container fills available width, height follows aspect ratio
-    final containerWidth = MediaQuery.of(context).size.width - 32;
-    final containerHeight = containerWidth * fh / fw;
+  Widget _buildLiveCustomPreview(Size box) {
     // display-to-screen ratio
-    final s = containerWidth / fw;
+    final s = box.width / _displayDims.$1;
 
     final bgColor = _bgPreviewColor;
 
@@ -372,9 +369,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
     final imgX = _panX * s;
     final imgY = _panY * s;
 
-    return SizedBox(
-      width: containerWidth,
-      height: containerHeight,
+    return SizedBox.fromSize(
+      size: box,
       child: ClipRect(
         child: ColoredBox(
           color: bgColor,
@@ -395,11 +391,10 @@ class _PreviewScreenState extends State<PreviewScreen> {
     );
   }
 
-  void _onCustomScaleUpdate(ScaleUpdateDetails details) {
+  void _onCustomScaleUpdate(ScaleUpdateDetails details, Size box) {
     final (fw, fh) = _displayDims;
-    final screenWidth = MediaQuery.of(context).size.width - 32;
     // Screen-to-display ratio
-    final ratio = fw / screenWidth;
+    final ratio = fw / box.width;
 
     setState(() {
       _isDragging = true;
@@ -686,7 +681,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   @override
   Widget build(BuildContext context) {
     if (_initializing) {
-      return Scaffold(
+      return PageScaffold(
         appBar: AppBar(title: const Text('Edit photo')),
         body: const Center(
           child: Column(
@@ -702,234 +697,275 @@ class _PreviewScreenState extends State<PreviewScreen> {
     }
 
     final ready = _prepared != null && !_uploading && !_processing;
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(title: const Text('Edit photo')),
       bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: ready ? _displayImage : null,
-                child: const Text('Show now'),
-              ),
-            ),
-            // Shown at once is all that a frame without storage can do
-            if (context.watch<DeviceProvider>().systemInfo?.keepsPictures ??
-                true) ...[
-              const SizedBox(width: 12),
+        minimum: const EdgeInsets.only(top: 8, bottom: 12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
               Expanded(
-                child: FilledButton(
-                  onPressed: ready ? _uploadToAlbum : null,
-                  child: Text(
-                    'Save to ${widget.album ?? 'Default'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                child: OutlinedButton(
+                  onPressed: ready ? _displayImage : null,
+                  child: const Text('Show now'),
                 ),
               ),
+              // Shown at once is all that a frame without storage can do
+              if (context.watch<DeviceProvider>().systemInfo?.keepsPictures ??
+                  true) ...[
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: ready ? _uploadToAlbum : null,
+                    child: Text(
+                      'Save to ${widget.album ?? 'Default'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
-      body: ListView(
-        physics: _isTouching ? const NeverScrollableScrollPhysics() : null,
-        padding: const EdgeInsets.all(16),
-        children: [
-          ...[
-            Stack(
-              alignment: Alignment.topRight,
+      body: LayoutBuilder(
+        builder: (context, space) {
+          // Beside each other, or a large screen lying down is all picture
+          if (space.maxWidth >= 720 && space.maxWidth > space.maxHeight) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                GestureDetector(
-                  onScaleStart: _scaleMode == epaper.ScaleMode.custom
-                      ? (_) {
-                          _debounce?.cancel();
-                          setState(() {
-                            _isTouching = true;
-                            _isDragging = true;
-                            _lastScale = 1.0;
-                          });
-                        }
-                      : null,
-                  onScaleUpdate: _scaleMode == epaper.ScaleMode.custom
-                      ? _onCustomScaleUpdate
-                      : null,
-                  onScaleEnd: _scaleMode == epaper.ScaleMode.custom
-                      ? (_) {
-                          _debounce?.cancel();
-                          setState(() => _isTouching = false);
-                          _prepareAndProcess(force: true);
-                        }
-                      : null,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: () {
-                      // Custom mode drag: show live pan/zoom preview
-                      if (_isDragging &&
-                          _scaleMode == epaper.ScaleMode.custom &&
-                          _srcWidth > 0) {
-                        return _buildLiveCustomPreview();
-                      }
-                      // Show previous/current dithered result (spinner overlays during processing)
-                      if (_previewBytes != null) {
-                        return _buildDitheredPreview();
-                      }
-                      // No dithered result yet (initial load): show live source preview
-                      if (_srcWidth > 0) {
-                        if (_scaleMode == epaper.ScaleMode.custom) {
-                          return _buildLiveCustomPreview();
-                        }
-                        return _buildLiveSourcePreview();
-                      }
-                      // Nothing decoded yet: show raw image at display aspect ratio
-                      final (fw, fh) = _displayDims;
-                      final cw = MediaQuery.of(context).size.width - 32;
-                      return SizedBox(
-                        width: cw,
-                        height: cw * fh / fw,
-                        child: Image.memory(
-                          widget.imageBytes,
-                          fit: BoxFit.cover,
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Center(
+                      child: _picture(
+                        _pictureSize(
+                          Size(
+                            space.maxWidth - _controlsWidth - 32,
+                            space.maxHeight - 32,
+                          ),
                         ),
-                      );
-                    }(),
-                  ),
-                ),
-                if (_processing && !_isTouching)
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      padding: const EdgeInsets.all(6),
-                      child: const CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
                       ),
                     ),
                   ),
+                ),
+                SizedBox(
+                  width: _controlsWidth,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(0, 16, 16, 32),
+                    children: _controls(),
+                  ),
+                ),
               ],
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // Scale mode
-          Row(
+            );
+          }
+          return ListView(
+            physics: _isTouching ? const NeverScrollableScrollPhysics() : null,
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
             children: [
-              Expanded(
-                child: Text(
-                  'Layout',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              ),
-              for (final (icon, tooltip, change) in [
-                (Icons.rotate_left, 'Turn left', () => _turn(3)),
-                (Icons.rotate_right, 'Turn right', () => _turn(1)),
-                (Icons.flip, 'Mirror', _mirror),
-              ])
-                IconButton(
-                  icon: Icon(icon),
-                  tooltip: tooltip,
-                  onPressed: _decodedSource == null || _uploading
-                      ? null
-                      : change,
-                ),
-            ],
-          ),
-          SegmentedButton<epaper.ScaleMode>(
-            segments: const [
-              ButtonSegment(
-                value: epaper.ScaleMode.cover,
-                label: Text('Cover'),
-                icon: Icon(Icons.crop),
-              ),
-              ButtonSegment(
-                value: epaper.ScaleMode.fit,
-                label: Text('Fit'),
-                icon: Icon(Icons.fit_screen),
-              ),
-              ButtonSegment(
-                value: epaper.ScaleMode.custom,
-                label: Text('Custom'),
-                icon: Icon(Icons.pan_tool),
-              ),
-            ],
-            selected: {_scaleMode},
-            onSelectionChanged: (v) {
-              _debounce?.cancel();
-              final mode = v.first;
-              _layoutTouched = true;
-              setState(() {
-                _scaleMode = mode;
-                if (mode == epaper.ScaleMode.custom) {
-                  _initCustomZoomPan();
-                  _isDragging = true; // show live preview immediately
-                  _processGeneration++; // invalidate any in-flight processing
-                  _preparing = _processing = false;
-                }
-              });
-              // For cover/fit, prepare + dither immediately. For custom, wait for finger lift.
-              if (mode != epaper.ScaleMode.custom) {
-                _prepareAndProcess();
-              }
-            },
-          ),
-          // Custom mode: drag & pinch instructions
-          if (_scaleMode == epaper.ScaleMode.custom)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'Drag the picture to move it, pinch to zoom',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          // Background color (only for fit/custom)
-          if (_scaleMode != epaper.ScaleMode.cover) ...[
-            const SizedBox(height: 8),
-            Text('Background', style: Theme.of(context).textTheme.bodyMedium),
-            const SizedBox(height: 8),
-            // Compact swatches on their own scrollable line: six labelled
-            // segments overflow typical phone widths inside a Row
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SegmentedButton<String>(
-                // Only white and black letterbox backgrounds are supported
-                segments: [
-                  ButtonSegment(
-                    value: 'white',
-                    label: _bgSwatch('White', Colors.white),
+              Center(
+                child: _picture(
+                  _pictureSize(
+                    // Not all of the screen, to be able to scroll past it
+                    Size(space.maxWidth - 32, space.maxHeight * 0.9),
                   ),
-                  ButtonSegment(
-                    value: 'black',
-                    label: _bgSwatch('Black', Colors.black),
-                  ),
-                ],
-                selected: {_backgroundColor},
-                onSelectionChanged: (v) {
-                  _layoutTouched = true;
-                  setState(() => _backgroundColor = v.first);
-                  _onLayoutChanged();
-                },
+                ),
               ),
-            ),
-          ],
-          const SizedBox(height: 16),
-
-          ProcessingControls(
-            params: _params,
-            grayscale: _isGrayscale,
-            onChanged: _onParamsChanged,
-          ),
-
-          const SizedBox(height: 32),
-        ],
+              const SizedBox(height: 16),
+              ..._controls(),
+            ],
+          );
+        },
       ),
     );
   }
+
+  static const _controlsWidth = 376.0;
+
+  // Keeps a drag going when the phone is folded or turned meanwhile
+  final _pictureKey = GlobalKey();
+
+  /// The picture as the frame will show it, in a [box] of the frame's shape.
+  Widget _picture(Size box) => Stack(
+    alignment: Alignment.topRight,
+    children: [
+      GestureDetector(
+        key: _pictureKey,
+        onScaleStart: _scaleMode == epaper.ScaleMode.custom
+            ? (_) {
+                _debounce?.cancel();
+                setState(() {
+                  _isTouching = true;
+                  _isDragging = true;
+                  _lastScale = 1.0;
+                });
+              }
+            : null,
+        onScaleUpdate: _scaleMode == epaper.ScaleMode.custom
+            ? (details) => _onCustomScaleUpdate(details, box)
+            : null,
+        onScaleEnd: _scaleMode == epaper.ScaleMode.custom
+            ? (_) {
+                _debounce?.cancel();
+                setState(() => _isTouching = false);
+                _prepareAndProcess(force: true);
+              }
+            : null,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: () {
+            // Custom mode drag: show live pan/zoom preview
+            if (_isDragging &&
+                _scaleMode == epaper.ScaleMode.custom &&
+                _srcWidth > 0) {
+              return _buildLiveCustomPreview(box);
+            }
+            // Show previous/current dithered result (spinner overlays during processing)
+            if (_previewBytes != null) {
+              return _buildDitheredPreview(box);
+            }
+            // No dithered result yet (initial load): show live source preview
+            if (_srcWidth > 0) {
+              if (_scaleMode == epaper.ScaleMode.custom) {
+                return _buildLiveCustomPreview(box);
+              }
+              return _buildLiveSourcePreview(box);
+            }
+            // Nothing decoded yet: show raw image at display aspect ratio
+            return SizedBox.fromSize(
+              size: box,
+              child: Image.memory(widget.imageBytes, fit: BoxFit.cover),
+            );
+          }(),
+        ),
+      ),
+      if (_processing && !_isTouching)
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: Colors.black54,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            padding: const EdgeInsets.all(6),
+            child: const CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Colors.white,
+            ),
+          ),
+        ),
+    ],
+  );
+
+  List<Widget> _controls() => [
+    // Scale mode
+    Row(
+      children: [
+        Expanded(
+          child: Text('Layout', style: Theme.of(context).textTheme.titleSmall),
+        ),
+        for (final (icon, tooltip, change) in [
+          (Icons.rotate_left, 'Turn left', () => _turn(3)),
+          (Icons.rotate_right, 'Turn right', () => _turn(1)),
+          (Icons.flip, 'Mirror', _mirror),
+        ])
+          IconButton(
+            icon: Icon(icon),
+            tooltip: tooltip,
+            onPressed: _decodedSource == null || _uploading ? null : change,
+          ),
+      ],
+    ),
+    SegmentedButton<epaper.ScaleMode>(
+      segments: const [
+        ButtonSegment(
+          value: epaper.ScaleMode.cover,
+          label: Text('Cover'),
+          icon: Icon(Icons.crop),
+        ),
+        ButtonSegment(
+          value: epaper.ScaleMode.fit,
+          label: Text('Fit'),
+          icon: Icon(Icons.fit_screen),
+        ),
+        ButtonSegment(
+          value: epaper.ScaleMode.custom,
+          label: Text('Custom'),
+          icon: Icon(Icons.pan_tool),
+        ),
+      ],
+      selected: {_scaleMode},
+      onSelectionChanged: (v) {
+        _debounce?.cancel();
+        final mode = v.first;
+        _layoutTouched = true;
+        setState(() {
+          _scaleMode = mode;
+          if (mode == epaper.ScaleMode.custom) {
+            _initCustomZoomPan();
+            _isDragging = true; // show live preview immediately
+            _processGeneration++; // invalidate any in-flight processing
+            _preparing = _processing = false;
+          }
+        });
+        // For cover/fit, prepare + dither immediately. For custom, wait for finger lift.
+        if (mode != epaper.ScaleMode.custom) {
+          _prepareAndProcess();
+        }
+      },
+    ),
+    // Custom mode: drag & pinch instructions
+    if (_scaleMode == epaper.ScaleMode.custom)
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text(
+          'Drag the picture to move it, pinch to zoom',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    // Background color (only for fit/custom)
+    if (_scaleMode != epaper.ScaleMode.cover) ...[
+      const SizedBox(height: 8),
+      Text('Background', style: Theme.of(context).textTheme.bodyMedium),
+      const SizedBox(height: 8),
+      // Compact swatches on their own scrollable line: six labelled
+      // segments overflow typical phone widths inside a Row
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SegmentedButton<String>(
+          // Only white and black letterbox backgrounds are supported
+          segments: [
+            ButtonSegment(
+              value: 'white',
+              label: _bgSwatch('White', Colors.white),
+            ),
+            ButtonSegment(
+              value: 'black',
+              label: _bgSwatch('Black', Colors.black),
+            ),
+          ],
+          selected: {_backgroundColor},
+          onSelectionChanged: (v) {
+            _layoutTouched = true;
+            setState(() => _backgroundColor = v.first);
+            _onLayoutChanged();
+          },
+        ),
+      ),
+    ],
+    const SizedBox(height: 16),
+
+    ProcessingControls(
+      params: _params,
+      grayscale: _isGrayscale,
+      onChanged: _onParamsChanged,
+    ),
+  ];
 }

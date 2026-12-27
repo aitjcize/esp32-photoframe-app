@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/server.dart';
 import '../services/cron.dart';
 import '../services/server_schedules.dart';
+import '../widgets/page_scaffold.dart';
 import '../widgets/picture_maker_fields.dart';
 import '../widgets/web_addresses.dart';
 
@@ -246,7 +247,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
         ].join(' \u2022 '),
     ];
 
-    return Scaffold(
+    return PageScaffold(
       appBar: AppBar(
         title: const Text('Rotation schedule'),
         actions: [
