@@ -2,7 +2,11 @@
 """Take the app's screenshots on a running iOS simulator or Android emulator:
 into img/, or for Android where the Play Store and F-Droid take them from.
 
-    scripts/screenshots.py <device id>
+    scripts/screenshots.py <device id> [folder [display]]
+
+With a folder, the pictures go there instead, numbered in the stores' order and
+without transparency, as the App Store wants them. The display is for a
+simulator with more than one: 1 is the iPhone Duo's outer one, 3 its inner one.
 
 Runs integration_test/screenshots_test.dart there, which clears the app's data
 on that device. The test gets its photos from here and asks for each picture.
@@ -30,8 +34,10 @@ def run(*args):
 class Phone:
     """What takes the pictures: an iOS simulator, else an Android emulator."""
 
-    def __init__(self, device):
+    def __init__(self, device, folder=None, display=None):
         self.device = device
+        self.folder = folder and pathlib.Path(folder).resolve()
+        self.display = display
         self.android = device.startswith("emulator-")
         # Where the Mac is, seen from there
         self.host = "10.0.2.2" if self.android else "127.0.0.1"
@@ -59,12 +65,32 @@ class Phone:
             )
 
     def shoot(self, name):
+        numbered = f"{ORDER.index(name) + 1}_{name}.png"
+        if self.folder:
+            self.folder.mkdir(parents=True, exist_ok=True)
         if self.android:
-            path = STORE / f"{ORDER.index(name) + 1}_{name}.png"
-            path.write_bytes(run("adb", "-s", self.device, "exec-out", "screencap", "-p"))
+            path = (self.folder or STORE) / numbered
+            path.write_bytes(
+                run("adb", "-s", self.device, "exec-out", "screencap", "-p")
+            )
         else:
-            path = ROOT / "img" / f"{name}.png"
-            run("xcrun", "simctl", "io", self.device, "screenshot", str(path))
+            path = (
+                self.folder / numbered if self.folder else ROOT / "img" / f"{name}.png"
+            )
+            run(
+                *("xcrun", "simctl", "io", self.device, "screenshot"),
+                *(("--mask=ignored",) if self.folder else ()),
+                *((f"--display={self.display}",) if self.display else ()),
+                str(path),
+            )
+        if self.folder:
+            from PIL import Image
+
+            picture = Image.open(path).convert("RGB")
+            # The simulator leaves a black dot in a corner, the right one if turned
+            for x in (0, picture.width - 8):
+                picture.paste(picture.getpixel((x, 8)), (x, 0, x + 8, 8))
+            picture.save(path)
 
 
 def studio(phone):
@@ -97,9 +123,9 @@ def studio(phone):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3, 4):
         sys.exit(__doc__)
-    phone = Phone(sys.argv[1])
+    phone = Phone(*sys.argv[1:])
     phone.tidy()
     return subprocess.call(
         [
