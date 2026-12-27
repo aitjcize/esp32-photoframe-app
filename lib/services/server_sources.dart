@@ -208,6 +208,7 @@ class FrameSchedule {
     this.order = 'random',
     this.own = false,
     this.albums = const {},
+    this.kept = const {},
     this.prompt = noPrompt,
     this.addresses,
   });
@@ -227,6 +228,10 @@ class FrameSchedule {
 
   /// Those picked of the source, of any account. None: all of its photos.
   final Set<int> albums;
+
+  /// Those it has of every source, for when it returns to one. If it goes by
+  /// the frame's usual source, it starts from the albums of that.
+  final Set<int> kept;
 
   /// What the server makes for it with AI
   final FramePrompt prompt;
@@ -294,6 +299,7 @@ class FrameSources {
                     order: s.order,
                     own: !_hasUsual(s),
                     albums: _with(sources, s.key, s.albums, albums),
+                    kept: _with(sources, s.key, s.kept, albums),
                     prompt: s.prompt,
                     addresses: s.addresses,
                   ),
@@ -375,14 +381,13 @@ class FrameSources {
   }
 
   /// Has the schedule [id] show the photos of [key] from now on, of [albums]
-  /// if given, else of those it showed of them last, or what [prompt] says, or
-  /// [addresses].
+  /// or all if none, or what [prompt] says, or [addresses].
   Future<void> use(
     ServerClient client,
     ServerSources sources,
     String key,
     String id, {
-    Set<int>? albums,
+    required Set<int> albums,
     FramePrompt? prompt,
     List<String>? addresses,
   }) async {
@@ -395,7 +400,8 @@ class FrameSources {
       prompt: prompt,
       addresses: addresses,
     );
-    if (albums == null || !sources.hasPhotos(key)) return;
+    if (!sources.hasPhotos(key)) return;
+    // Also as it had them: the server may have others by now
     final source = sources.sourceOf(key);
     final last = {...await client.scheduleAlbums(frame, id, source)};
     await client.setScheduleAlbums(frame, id, source, [
@@ -434,16 +440,11 @@ class FrameSources {
     await Future.wait<Object?>([address, told]);
     final imageUrl = await address, config = await told;
     Future<Set<int>>? usualAlbums;
-    Future<Set<int>> albums(ServerBinding? own) async {
-      final source = own?.source ?? frame.source;
-      if (!sources.hasPhotos(source)) return const {};
-      if (own != null) {
-        return {...await client.scheduleAlbums(frame, own.schedule, source)};
-      }
-      return usualAlbums ??= client
-          .frameAlbums(frame, source)
-          .then((ids) => ids.toSet());
-    }
+    Future<Set<int>> albums() async => !sources.hasPhotos(frame.source)
+        ? const {}
+        : await (usualAlbums ??= client
+              .frameAlbums(frame, frame.source)
+              .then((ids) => ids.toSet()));
 
     Future<FrameSchedule> schedule(
       Object? url, {
@@ -461,6 +462,9 @@ class FrameSources {
       }
       final own = frame.bindings.where((b) => b.schedule == id).firstOrNull;
       final prompt = own?.prompt;
+      final kept = own == null
+          ? await albums()
+          : {...await client.scheduleAlbums(frame, own.schedule)};
       return FrameSchedule(
         id: id,
         when: when,
@@ -470,7 +474,8 @@ class FrameSources {
             : sources.keyOf(own.source, own.connection),
         order: own?.order ?? frame.order,
         own: own != null,
-        albums: await albums(own),
+        albums: own == null ? kept : sources.pickedOf(own.source, kept),
+        kept: kept,
         prompt: prompt == null || prompt.text.isEmpty ? frame.prompt : prompt,
         addresses: own?.addresses?.isNotEmpty == true
             ? own!.addresses

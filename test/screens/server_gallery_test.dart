@@ -326,6 +326,7 @@ void main() {
       await tap(tester, find.text('Use for schedule'));
       expect(server.calls.where((c) => c.startsWith('PUT')), [
         'PUT /api/devices/4/schedules/00000002',
+        'PUT /api/devices/4/schedules/00000002/albums',
       ]);
       expect(
         server.bodies,
@@ -794,6 +795,94 @@ void main() {
         expect((sent(albums).single as Map)['album_ids'], [6, 4]);
         expect(marked(tester, 'Pets'), isTrue);
       });
+
+      Future<void> choose(WidgetTester tester, String source) async {
+        await tap(tester, find.widgetWithIcon(InkWell, Icons.expand_more));
+        await tap(tester, find.widgetWithText(ListTile, source));
+      }
+
+      testWidgets('and the last ones are marked when it returns to a source', (
+        tester,
+      ) async {
+        await openServer(tester);
+        await choose(tester, 'Gallery');
+        expect(marked(tester, 'All photos'), isTrue);
+        await tap(tester, find.text('Use for frame'));
+        await choose(tester, 'Immich · Home');
+        expect(marked(tester, 'Family'), isTrue);
+        expect(marked(tester, 'All photos'), isFalse);
+        // Nor are other photos shown than it would get
+        expect(photo(21), findsOneWidget);
+        expect(photo(22), findsNothing);
+        await tap(tester, find.text('Use for frame'));
+        expect(server.scheduleAlbums['00000001'], unorderedEquals([2, 6]));
+        expect(marked(tester, 'Family'), isTrue);
+      });
+
+      testWidgets('and all photos can be chosen in their place', (
+        tester,
+      ) async {
+        await openServer(tester);
+        await choose(tester, 'Gallery');
+        await tap(tester, find.text('Use for frame'));
+        await choose(tester, 'Immich · Home');
+        await tap(tester, chip('All photos'));
+        expect(photo(22), findsOneWidget);
+        await tap(tester, find.text('Use for frame'));
+        // The one of another account stays
+        expect((sent(albums).last as Map)['album_ids'], [6]);
+        expect(marked(tester, 'All photos'), isTrue);
+      });
+
+      group('and by its usual source, every account of it', () {
+        setUp(() {
+          server
+            ..frames.single.addAll({
+              'source': 'immich',
+              'image_connection_id': null,
+              'schedule_bindings': <Object?>[],
+            })
+            ..scheduleAlbums = {
+              '': [2, 6],
+            };
+        });
+
+        testWidgets('one account starts with its usual albums', (tester) async {
+          await openServer(tester);
+          await choose(tester, 'Immich · Home');
+          expect(marked(tester, 'Family'), isTrue);
+          await tap(tester, find.text('Use for frame'));
+          expect((sent(albums).single as Map)['album_ids'], contains(2));
+          expect(marked(tester, 'Family'), isTrue);
+        });
+
+        testWidgets('or with all photos if that is chosen', (tester) async {
+          await openServer(tester);
+          await choose(tester, 'Immich · Home');
+          await tap(tester, chip('All photos'));
+          await tap(tester, find.text('Use for frame'));
+          expect(server.scheduleAlbums['00000001'], isNot(contains(2)));
+          expect(marked(tester, 'All photos'), isTrue);
+        });
+
+        testWidgets('and one with albums of its own keeps the others', (
+          tester,
+        ) async {
+          server
+            ..frames.single['image_connection_id'] = 3
+            ..frameConfig = {
+              'rotate_schedules': [
+                schedule('00000001', '0 8 *'),
+                schedule('00000002', '0 20 *'),
+              ],
+            };
+          await openServer(tester);
+          await tap(tester, find.textContaining('At 8:00 AM'));
+          await tap(tester, chip('Pets'));
+          await choose(tester, 'Immich · Work');
+          expect(marked(tester, 'All photos'), isFalse);
+        });
+      });
     });
 
     testWidgets('and none is taken for it when it shows other pictures', (
@@ -885,6 +974,7 @@ void main() {
       expect(server.calls.where((c) => !c.startsWith('GET')).skip(1), [
         'POST /api/devices/4/refresh',
         'PUT /api/devices/4/schedules/00000002',
+        'PUT /api/devices/4/schedules/00000002/albums',
       ]);
     });
 

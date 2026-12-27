@@ -69,8 +69,8 @@ class ServerGalleryState extends State<ServerGallery> {
   ServerAlbum? _album;
 
   /// With a frame: the albums marked of a source it doesn't show, to look at
-  /// or to be shown with it
-  Set<int> _marked = const {};
+  /// or to be shown with it. Null while they are those it showed of it last.
+  Set<int>? _marked;
 
   /// The frame's schedule looked at
   String? _schedule;
@@ -131,7 +131,7 @@ class ServerGalleryState extends State<ServerGallery> {
     _sync = null;
     _picking = null;
     _album = null;
-    _marked = const {};
+    _marked = null;
     _schedule = null;
     _photos = const [];
     _selected.clear();
@@ -274,7 +274,10 @@ class ServerGalleryState extends State<ServerGallery> {
       _chosen = false;
       _source = _itsSource;
     }
-    _marked = _source == source ? sources.pickedOf(source, _marked) : const {};
+    _marked = switch (_marked) {
+      final marked? when _source == source => sources.pickedOf(source, marked),
+      _ => null,
+    };
     _album = _source == source
         ? sources.albumsOf(source).where((a) => a.id == album?.id).firstOrNull
         : null;
@@ -355,11 +358,13 @@ class ServerGalleryState extends State<ServerGallery> {
     albums: widget.forFrame ? _shownAlbums : [?_album?.id],
   );
 
-  /// The albums marked: those the schedule shows, if it shows the source. None
-  /// is all of its photos.
+  /// The albums marked: those the schedule shows, or showed last of a source it
+  /// doesn't show now. None is all of its photos.
   Set<int> get _shownAlbums => _used && _sources!.hasPhotos(_source)
       ? _sources!.pickedOf(_source, _current!.albums)
-      : _marked;
+      : _marked ??
+            _sources?.pickedOf(_source, _current?.kept ?? const {}) ??
+            const {};
 
   /// Marks [albums], which the schedule shows from then on if it shows the
   /// source.
@@ -466,7 +471,7 @@ class ServerGalleryState extends State<ServerGallery> {
       _source = source;
       _chosen = source != _none;
       _album = null;
-      _marked = const {};
+      _marked = null;
       _photos = const [];
       _sync = null;
       _load(again: false);
@@ -865,7 +870,7 @@ class ServerGalleryState extends State<ServerGallery> {
       _schedule = schedule.id;
       _chosen = false;
       _source = _itsSource;
-      _marked = const {};
+      _marked = null;
       _photos = const [];
       _load(again: false);
     });
@@ -876,6 +881,7 @@ class ServerGalleryState extends State<ServerGallery> {
   Future<void> _use() async {
     final frame = _frame!, sources = _sources!, source = _source;
     final id = _schedule!, name = sources.nameOf(source), who = _who;
+    final albums = _shownAlbums;
     FramePrompt? prompt;
     List<String>? addresses;
     if (source == ServerSources.web && _current!.addresses != null) {
@@ -886,8 +892,6 @@ class ServerGalleryState extends State<ServerGallery> {
       prompt = await _askPrompt();
       if (prompt == null || !mounted) return;
     }
-    // As they are marked here, else as it had them last
-    final albums = _marked.isEmpty ? null : _marked;
     await _tell(
       (c) => frame.use(
         c,

@@ -324,11 +324,18 @@ class FakeServer {
       final frame = frames.firstWhere(
         (f) => '${f['id']}' == url.pathSegments[2],
       );
-      final id = url.pathSegments[4];
+      final id = url.pathSegments[4], bound = jsonDecode(request.body) as Map;
+      final known = (frame['schedule_bindings'] as List? ?? const []).any(
+        (b) => (b as Map)['schedule_id'] == id,
+      );
+      // One on the frame's source starts with the usual albums of that
+      if (!known && bound['source'] == frame['source']) {
+        scheduleAlbums = {...scheduleAlbums, id: scheduleAlbums[''] ?? []};
+      }
       frame['schedule_bindings'] = [
         for (final b in frame['schedule_bindings'] as List? ?? const [])
           if ((b as Map)['schedule_id'] != id) b,
-        {'schedule_id': id, ...jsonDecode(request.body) as Map},
+        {'schedule_id': id, ...bound},
       ];
       if (schedulePrompts) return json({'ai_prompt': ''});
     }
