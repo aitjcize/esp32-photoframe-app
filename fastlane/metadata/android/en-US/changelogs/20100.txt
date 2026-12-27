@@ -1,0 +1,6 @@
+- Create: example prompts, pictures made to fit the frame you choose, and your last choices remembered.
+- Reach your frames away from home through your PhotoFrame server (v2.1.0).
+- Manage the frames' access tokens.
+- Says when the server is out of reach.
+- A schedule keeps its albums when you switch its source and back.
+- Cover crops better around faces.
