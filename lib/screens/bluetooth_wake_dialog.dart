@@ -27,6 +27,7 @@ class BluetoothWakeDialog extends StatefulWidget {
     this.connect,
     this.wakeByServer,
     this.outOfRange = false,
+    this.onlyByServer = false,
     this.onOpenAsleep,
   });
 
@@ -39,6 +40,9 @@ class BluetoothWakeDialog extends StatefulWidget {
 
   /// This phone has just listened for the radio in vain: the server goes first.
   final bool outOfRange;
+
+  /// The app doesn't know the frame's radio: there is none to pick here.
+  final bool onlyByServer;
 
   /// Called when the owner would rather change the settings on the PhotoFrame
   /// server, before this pops false. Offered only if given.
@@ -209,6 +213,12 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
           'either: ${e.message}',
         );
       }
+    }
+    if (!sent && widget.onlyByServer) {
+      throw const WakeException(
+        'Your PhotoFrame server can no longer wake this frame. Press its wake '
+        'button.',
+      );
     }
     _byServer = sent;
     _pickOnly = !sent && reason == null;
@@ -393,7 +403,7 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            if (_named)
+            if (_named || widget.onlyByServer)
               const SizedBox()
             else if (_id.isEmpty)
               Text(
@@ -409,7 +419,7 @@ class _BluetoothWakeDialogState extends State<BluetoothWakeDialog> {
                 'module wired to this one.',
               ),
             // Also after a failure: another radio may have been picked
-            if (!_named && (!_useMac || _error != null))
+            if (!_named && !widget.onlyByServer && (!_useMac || _error != null))
               TextButton.icon(
                 icon: const Icon(Icons.bluetooth_searching),
                 onPressed: _scan,

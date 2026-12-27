@@ -148,6 +148,37 @@ void main() {
     expect(saved(), isNull);
   });
 
+  test('a radio heard fills in only what the frame has not told', () async {
+    const hall = Device(name: 'Hall', host: 'hall', id: 'aabbccd1a2b3');
+    final prefs = await SharedPreferences.getInstance();
+    WakeTarget? saved() => SavedDevices.wakeTarget(prefs, hall);
+    Future<WakeTarget?> hear() =>
+        SavedDevices.learnWakeRadio(hall, name: 'Frame 1A2B3', localId: _uuid);
+    // Removed while it was heard, it leaves nothing behind
+    expect(await hear(), isNull);
+    expect(saved(), isNull);
+    await SavedDevices.addDevice(hall);
+    expect(await hear(), saved());
+    expect(
+      (saved()!.frameId, saved()!.name, saved()!.localId),
+      (hall.id, 'Frame 1A2B3', _uuid),
+    );
+    // Dropped after a change of its settings, until the frame tells the new one
+    await SavedDevices.invalidateWakeTarget(hall, hall.id);
+    expect(await hear(), isNull);
+    expect(saved(), isNull);
+    // A module wired to it
+    await SavedDevices.checkWakeIdentity(hall, 'other');
+    await SavedDevices.cacheWakeRadio(hall, hall.id, (
+      mac: _mac,
+      name: '',
+      mode: WakeMode.link,
+    ));
+    final told = saved();
+    expect(await hear(), told);
+    expect(saved(), told);
+  });
+
   test('an unknown reported mode drops a previously valid target', () async {
     final frame = FakeFrame(
       config: {

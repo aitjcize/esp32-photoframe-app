@@ -298,6 +298,38 @@ class SavedDevices {
     await Future.wait(writes);
   }
 
+  /// Saves the built-in radio [name] of a frame the app never talked to
+  /// itself, such as one added from the server. What the frame said comes
+  /// first. Returns what is saved now.
+  static Future<WakeTarget?> learnWakeRadio(
+    Device device, {
+    required String name,
+    required String localId,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = wakeTarget(prefs, device);
+    final known = saved == null
+        // Forgotten on purpose, until the frame tells its new one
+        ? prefs.containsKey(_wakeKey(device))
+        : saved.name.isNotEmpty ||
+              saved.mac.isNotEmpty ||
+              saved.localId.isNotEmpty;
+    // Removed meanwhile, it must leave nothing behind
+    final listed = (prefs.getStringList(_key) ?? const []).any(
+      (s) => Device.fromJson(jsonDecode(s) as Map<String, dynamic>) == device,
+    );
+    if (known || !listed || device.id.isEmpty) return saved;
+    final target = (
+      frameId: device.id,
+      mac: '',
+      localId: localId,
+      mode: WakeMode.pulse,
+      name: name,
+    );
+    await prefs.setStringList(_wakeKey(device), _targetValues(target));
+    return target;
+  }
+
   static Future<void> rememberModule(
     Device device,
     WakeTarget target,

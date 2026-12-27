@@ -339,6 +339,7 @@ class DevicesScreenState extends State<DevicesScreen>
           seen[name] = id;
           if (mounted && _radios[name] != id) {
             setState(() => _radios = {..._radios, name: id});
+            _learnFromRadios();
           }
         },
         cancelled: stop.future,
@@ -356,6 +357,52 @@ class DevicesScreenState extends State<DevicesScreen>
         ),
       );
     }
+  }
+
+  /// Saved frames added from the server never told the app how to wake them;
+  /// their radios do.
+  Future<void> _learnFromRadios() async {
+    for (final device in _savedDevices) {
+      final name = _radioOf(device);
+      if (name == null || _targets[device]?.name.isNotEmpty == true) continue;
+      final target = await SavedDevices.learnWakeRadio(
+        device,
+        name: name,
+        localId: _radios[name]!,
+      );
+      if (!mounted) return;
+      if (target == null || !_savedDevices.contains(device)) continue;
+      setState(() => _targets[device] = target);
+    }
+  }
+
+  /// How to wake [device], or null when nothing can.
+  WakeTarget? _targetOf(Device device) =>
+      _targets[device] ?? _serverTarget(device);
+
+  /// For a frame only the server knows how to wake, as it says now. Not saved:
+  /// that is for the frame to tell.
+  WakeTarget? _serverTarget(Device device) {
+    final server = context.read<ServerProvider?>();
+    if (device.isHotspot ||
+        server?.isConnected != true ||
+        server!.address != _told.server) {
+      return null;
+    }
+    // Not by its name, which another may have
+    final frame = matchServerFrame(
+      _told.frames,
+      frameId: device.id,
+      host: device.address,
+    );
+    if (frame == null || !frame.canWake) return null;
+    return (
+      frameId: frame.frameId,
+      mac: '',
+      localId: '',
+      mode: WakeMode.pulse,
+      name: '',
+    );
   }
 
   /// Whether the radio [name] was silent in a search that is still telling.
@@ -527,6 +574,7 @@ class DevicesScreenState extends State<DevicesScreen>
         _pictured.removeWhere((device, _) => !devices.contains(device));
       });
       if (_searching) _discovery.startOnlineCheck(devices);
+      unawaited(_learnFromRadios());
       for (final device in devices) {
         final saved = await FramePictures.load(device);
         if (!mounted) return;
@@ -540,7 +588,8 @@ class DevicesScreenState extends State<DevicesScreen>
   /// there [picture] to be put on it.
   Future<void> open(Device device, {Uint8List? picture}) async {
     await _frameOpen;
-    final target = _targets[device];
+    final known = _targets[device];
+    final target = known ?? _serverTarget(device);
     _Attempt? first;
     if (target != null) {
       if (!await _endLooking() || !mounted) return;
@@ -557,6 +606,7 @@ class DevicesScreenState extends State<DevicesScreen>
           target: target,
           wakeByServer: serverWakeFor(server, device, target),
           outOfRange: _outOfRange(target.name),
+          onlyByServer: known == null,
           onOpenAsleep: picture == null && _mayBeStored(device)
               ? () => asLeft = true
               : null,
@@ -925,7 +975,7 @@ class DevicesScreenState extends State<DevicesScreen>
     final saved = host == kHotspotHost
         ? -1
         : _savedDevices.indexWhere((d) => d.host == host);
-    if (saved >= 0 && _targets.containsKey(_savedDevices[saved])) {
+    if (saved >= 0 && _targetOf(_savedDevices[saved]) != null) {
       open(_savedDevices[saved]);
       return;
     }
@@ -1250,7 +1300,7 @@ class DevicesScreenState extends State<DevicesScreen>
       name: device.name,
       status: _onlineHosts.contains(device.onlineKey)
           ? FrameStatus.online
-          : _targets.containsKey(device)
+          : _targetOf(device) != null
           ? FrameStatus.canWake
           : FrameStatus.away,
       picture: _pictures[device],

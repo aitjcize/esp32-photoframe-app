@@ -1098,6 +1098,78 @@ void main() {
       await search(tester);
     });
 
+    // Added from the server while it slept, it never told how to wake it
+    testWidgets('makes a saved frame one that can be woken', (tester) async {
+      saved([const Device(name: 'Hall', host: 'frame', id: 'aabbccd1a2b3')]);
+      ble.onPress = (_) => discovery.online = {'frame'};
+      await open(tester);
+      expect(find.text(asleep), findsOneWidget);
+      await tester.tap(find.text('Hall'));
+      await search(tester);
+      expect(ble.calls, contains('connect radio-1'));
+    });
+
+    group('out of range, a saved frame', () {
+      late FakeServer fake;
+
+      Future<void> openWith(
+        WidgetTester tester,
+        Map<String, Object?> frame,
+      ) async {
+        saved([const Device(name: 'Hall', host: 'frame', id: 'aabbccd1a2b3')]);
+        ble.named = {};
+        fake = FakeServer()
+          ..frames = [
+            {
+              'id': 4,
+              'name': 'Hall',
+              'host': 'frame',
+              'frame_id': 'aabbccd1a2b3',
+              'bt_wake_ready': true,
+              ...frame,
+            },
+          ]
+          ..onWake = () => discovery.online = {'frame'};
+        final signedIn = server = ServerProvider(client: fake.client);
+        await signedIn.connect('nas.local', 'admin', 'pw');
+        await open(tester);
+      }
+
+      Future<WakeTarget?> kept() async =>
+          SavedDevices.wakeTarget(await SharedPreferences.getInstance(), hall);
+
+      testWidgets('can be woken by the server, while that says so', (
+        tester,
+      ) async {
+        await openWith(tester, {});
+        expect(find.text(asleep), findsOneWidget);
+        // Only the frame itself tells what is saved
+        expect(await kept(), isNull);
+        await tester.tap(find.text('Hall'));
+        await search(tester);
+        expect(fake.calls, contains('POST /api/devices/4/wake'));
+        expect(ble.calls.where((c) => c.startsWith('connect')), isEmpty);
+      });
+
+      testWidgets('has no radio to pick when the server gives up', (
+        tester,
+      ) async {
+        await openWith(tester, {});
+        fake.frames.single['bt_wake_ready'] = false;
+        await tester.tap(find.text('Hall'));
+        await search(tester);
+        expect(find.textContaining('can no longer wake'), findsOneWidget);
+        expect(find.text('Scan nearby'), findsNothing);
+        await tapAndSettle(tester, find.text('Cancel'));
+      });
+
+      testWidgets('is not taken for another of its name', (tester) async {
+        await openWith(tester, {'host': 'other', 'frame_id': 'ffbbccd4d5e6'});
+        expect(find.text(asleep), findsNothing);
+        await search(tester);
+      });
+    });
+
     testWidgets('is not listed when it is saved by its hotspot', (
       tester,
     ) async {
