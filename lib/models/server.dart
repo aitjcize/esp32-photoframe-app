@@ -88,6 +88,7 @@ class ServerFrame {
     this.board = '',
     this.displayType = '',
     this.firmware = '',
+    this.online,
     this.battery,
     this.hasPassword = false,
     this.refused = false,
@@ -146,6 +147,9 @@ class ServerFrame {
   /// The kind of panel, as the frame calls it
   final String displayType;
   final String firmware;
+
+  /// Whether it told the server that it is up. Null if it doesn't report that
+  final bool? online;
 
   /// In percent, as it last said. Null if it never did or has none
   final int? battery;
@@ -206,6 +210,7 @@ class ServerFrame {
     board: json['board_name'] as String? ?? '',
     displayType: json['display_type'] as String? ?? '',
     firmware: json['firmware_version'] as String? ?? '',
+    online: json['online'] as bool?,
     battery: switch (json['battery_level']) {
       final num level when level >= 0 => level.toInt(),
       _ => null,

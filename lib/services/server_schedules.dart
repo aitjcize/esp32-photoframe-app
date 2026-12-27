@@ -252,6 +252,72 @@ class ServerSchedules extends ServerSources {
   }
 }
 
+/// The status update URL next to [imageUrl], on a PhotoFrame server.
+String? statusUrlFor(String imageUrl) {
+  // As written: Uri would change the host's case and drop a default port, and
+  // it is compared with what the server made of the same address
+  final base = RegExp(
+    r'^(https?://[^/?#]+(?:/[^?#]*)?)/image(?:/[^/?#]*)?(?:[?#].*)?$',
+    caseSensitive: false,
+  ).firstMatch(imageUrl.trim())?[1];
+  if (base == null) return null;
+  final status = '$base/api/frame-status';
+  return status.length < 256 ? status : null; // All the frame takes
+}
+
+/// The status update URL of a frame whose schedules change from [before] to
+/// [after], in which it is [current]; null to leave it. As on the server: the
+/// server's is filled in when a schedule starts to use it ([shown] are its
+/// image URLs there) and may manage the frame, and moves with it. It stays
+/// without one, and goes when another server's schedule takes over.
+String? newStatusUrl(
+  String? current,
+  List<Map<String, dynamic>> before,
+  List<Map<String, dynamic>> after, {
+  Set<String> shown = const {},
+}) {
+  if (current == null) return null; // Older firmware
+  // Next to the image URLs, and whether that schedule may manage the frame
+  Iterable<({String url, String status, bool managed, bool login})> urls(
+    List<Map<String, dynamic>> list,
+  ) => [
+    for (final s in list)
+      if (s case {'source': 'url', 'url': final String url})
+        if (statusUrlFor(url) case final status?)
+          (
+            url: url.trim(),
+            status: status,
+            managed: s['manage_config'] == true,
+            login:
+                (s['access_token'] ?? '') != '' ||
+                RegExp(r'[?&]token=[^&#]').hasMatch(url),
+          ),
+  ];
+  final had = urls(before), has = urls(after);
+  final ours = [
+    for (final u in has)
+      if (u.managed && shown.contains(u.url)) u.status,
+  ];
+  if (current.isEmpty) {
+    // Left empty by the owner, if the frame used the server before
+    final offered = {
+      for (final u in had)
+        if (u.managed) u.status,
+    };
+    return ours.where((status) => !offered.contains(status)).firstOrNull;
+  }
+  if (!had.any((u) => u.status == current)) return null;
+  // Still in use, by the server or another one
+  if (has.any(
+    (u) => u.status == current && (u.managed || !shown.contains(u.url)),
+  )) {
+    return null;
+  }
+  if (ours.isNotEmpty) return ours.first;
+  final left = !has.any((u) => shown.contains(u.url) || u.status == current);
+  return left && has.any((u) => u.login) ? '' : null;
+}
+
 /// Edited schedules that show the server's photos, still to be saved.
 class ServerScheduleEdit {
   const ServerScheduleEdit(this.server, this.cards);

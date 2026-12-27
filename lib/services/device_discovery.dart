@@ -244,24 +244,79 @@ class DeviceDiscovery {
   Future<void> _releaseWifi() => _wifiBinding.release(this);
 
   /// Start periodic pinging of saved devices to check online status.
-  void startOnlineCheck(List<Device> savedDevices) {
-    _pingTimer?.cancel();
-    // Ping immediately, then every 15 seconds
-    _pingDevices(savedDevices);
-    _pingTimer = Timer.periodic(
-      const Duration(seconds: 15),
-      (_) => _pingDevices(savedDevices),
-    );
-  }
+  void startOnlineCheck(List<Device> savedDevices) =>
+      updateSavedDevices(savedDevices);
 
   /// Update the list of devices to ping.
   void updateSavedDevices(List<Device> savedDevices) {
     _pingTimer?.cancel();
+    _reportTimer?.cancel();
+    _checked = savedDevices;
+    final keys = {for (final d in savedDevices) d.onlineKey};
+    _reported.removeWhere((key, _) => !keys.contains(key));
+    _firstReport = true;
+    // Now, then again and again
+    _askReported(savedDevices);
     _pingDevices(savedDevices);
+    _firstPing = _pings;
     _pingTimer = Timer.periodic(
       const Duration(seconds: 15),
       (_) => _pingDevices(savedDevices),
     );
+    _reportTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => _askReported(savedDevices),
+    );
+  }
+
+  /// Which of the frames have told the user's server that they are up. One
+  /// request for them all, so asked more often than the frames are pinged. A
+  /// change shows at once, and is then checked: the server believes a frame
+  /// that lost its power for some minutes.
+  Future<Set<Device>> Function(Iterable<Device> devices)? askReported;
+
+  Timer? _reportTimer;
+  List<Device> _checked = const [];
+  // With the latest ping when they turned up: only a later one says better
+  final _reported = <String, int>{};
+  List<Device>? _asking;
+  bool _firstReport = true;
+  int _firstPing = 0;
+
+  Future<void> _askReported(List<Device> devices) async {
+    final ask = askReported;
+    if (_stopped || ask == null || identical(_asking, devices)) return;
+    final networked = devices.where((d) => !d.isHotspot).toList();
+    if (networked.isEmpty) return;
+    _asking = devices;
+    final Set<Device> up;
+    try {
+      up = await ask(networked);
+    } catch (_) {
+      return; // Out of reach, which says nothing about the frames
+    } finally {
+      if (identical(_asking, devices)) _asking = null;
+    }
+    if (_stopped || !identical(devices, _checked)) return;
+    final now = {for (final d in up) d.onlineKey};
+    final came = now.difference(_reported.keys.toSet());
+    final slept = _reported.keys.any((key) => !now.contains(key));
+    _reported.removeWhere((key, _) => !now.contains(key));
+    // Up since before, those of the first answer are for the ping sent with the
+    // question to check. If that has ended, only another can tell whether they
+    // are up again.
+    final first = _firstReport;
+    final late = first && _shownPing >= _firstPing;
+    _firstReport = false;
+    for (final key in came) {
+      _reported[key] = first ? 0 : _pings; // 0: any ping knows better
+    }
+    if (!late && !_onlineDevices.containsAll(came)) {
+      _onlineDevices.addAll(came);
+      _onlineController.add(Set.unmodifiable(_onlineDevices));
+    }
+    if (slept || (came.isNotEmpty && (!first || late)))
+      await _pingDevices(devices);
   }
 
   /// Which of the frames answer through the user's server. For when the phone
@@ -314,6 +369,10 @@ class DeviceDiscovery {
     final seen = await visible ?? const <String>{};
     for (final d in hotspots) {
       if (seen.contains(d.hotspotSsid)) online.add(d.onlineKey);
+    }
+
+    for (final MapEntry(:key, value: since) in _reported.entries) {
+      if (since >= ping) online.add(key);
     }
 
     if (_stopped || ping < _shownPing) return;
@@ -464,9 +523,11 @@ class DeviceDiscovery {
 
   Future<void> stopDiscovery() async {
     _stopped = true;
-    await _releaseWifi();
     _pingTimer?.cancel();
     _pingTimer = null;
+    _reportTimer?.cancel();
+    _reportTimer = null;
+    await _releaseWifi();
     await _stopSearch();
   }
 

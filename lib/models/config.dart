@@ -72,6 +72,10 @@ class DeviceConfig {
   // Home Assistant
   final String haUrl;
 
+  /// Where the frame tells that it is up or goes to sleep, empty for nowhere.
+  /// Null on firmware without the setting
+  final String? statusUrl;
+
   // AI
   final String openaiApiKey;
   final String googleApiKey;
@@ -118,6 +122,7 @@ class DeviceConfig {
     this.debugLog,
     this.bluetoothWake,
     required this.haUrl,
+    this.statusUrl,
     required this.openaiApiKey,
     required this.googleApiKey,
   });
@@ -190,6 +195,7 @@ class DeviceConfig {
       lowBatteryThreshold: (json['low_battery_threshold'] as num?)?.toInt(),
       debugLog: json['debug_log_enabled'] as bool?,
       haUrl: json['ha_url'] as String? ?? '',
+      statusUrl: json['status_url'] as String?,
       openaiApiKey: json['openai_api_key'] as String? ?? '',
       googleApiKey: json['google_api_key'] as String? ?? '',
     );

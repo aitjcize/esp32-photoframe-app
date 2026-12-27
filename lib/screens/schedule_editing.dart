@@ -88,9 +88,20 @@ Future<void> editSchedules(BuildContext context, {String? toServer}) async {
   );
   if (!context.mounted) return;
   if (result is List<Map<String, dynamic>>) {
-    await saveSettings(context, provider, {'rotate_schedules': result});
+    final status = newStatusUrl(provider.config?.statusUrl, schedules, result);
+    await saveSettings(context, provider, {
+      'rotate_schedules': result,
+      'status_url': ?status,
+    });
   } else if (result is ServerScheduleEdit) {
-    await _saveServerSchedules(context, provider, server!, address!, result);
+    await _saveServerSchedules(
+      context,
+      provider,
+      server!,
+      address!,
+      result,
+      before: schedules,
+    );
   }
 }
 
@@ -101,8 +112,9 @@ Future<void> _saveServerSchedules(
   DeviceProvider provider,
   ServerProvider server,
   Uri address,
-  ServerScheduleEdit edit,
-) async {
+  ServerScheduleEdit edit, {
+  required List<Map<String, dynamic>> before,
+}) async {
   final messenger = ScaffoldMessenger.of(context);
   final device = provider.device;
   // The offer outlives this screen, but is never for another frame
@@ -147,8 +159,19 @@ Future<void> _saveServerSchedules(
     if (provider.device != device) return;
     // By now the frame may have been opened itself
     final onServer = provider.stored != null;
+    final schedules = schedulesFromCards(edit.cards);
+    final status = newStatusUrl(
+      provider.config?.statusUrl,
+      before,
+      schedules,
+      shown: {
+        for (final card in edit.cards)
+          if (card.pick != null) card.url.trim(),
+      },
+    );
     final error = await provider.updateConfig({
-      'rotate_schedules': schedulesFromCards(edit.cards),
+      'rotate_schedules': schedules,
+      'status_url': ?status,
     });
     if (onServer) {
       // Which may take the server a while: also once the page is closed

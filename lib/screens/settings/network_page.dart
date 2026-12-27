@@ -144,6 +144,18 @@ class NetworkPage extends StatelessWidget {
                   'ha_url',
                 ),
               ),
+            if (config.statusUrl case final url? when !config.isHotspot)
+              SettingRow(
+                'Status update URL',
+                url.isEmpty ? 'Not set' : url,
+                onTap: () => editText(
+                  context,
+                  provider,
+                  'Status update URL',
+                  url,
+                  'status_url',
+                ),
+              ),
           ],
         ),
       ];

@@ -132,7 +132,10 @@ class StoredSettings {
         final next = {..._config, ..._sending};
         final pushed = await client.saveConfig(frame, {
           for (final MapEntry(:key, :value) in next.entries)
-            if (!_framesOwn(key)) key: value,
+            // Unchanged, the status update URL is the server's to fill in
+            if (!_framesOwn(key) &&
+                (key != 'status_url' || _sending.containsKey(key)))
+              key: value,
         }, processing: processing);
         if (_sending['device_name'] case final String name) {
           await client.updateFrame(frame, {'name': name});

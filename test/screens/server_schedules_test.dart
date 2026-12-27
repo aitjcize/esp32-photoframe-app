@@ -446,6 +446,26 @@ void main() {
     expect(find.textContaining('Work'), findsNothing);
   });
 
+  testWidgets('the status update URL comes with the server', (tester) async {
+    const status = 'http://nas.local:9607/api/frame-status';
+    (frame.config['rotate_schedules'] as List).removeLast();
+    frame.config['status_url'] = '';
+    await open(tester);
+    await tap(tester, find.text('Schedule 1'));
+    await pick(tester, 'Source', 'Server');
+    await tap(tester, find.text('Save'));
+    expect(sent().single['url'], _serverUrl);
+    expect(frame.patches.last['status_url'], status);
+
+    await tap(tester, find.text('Rotation schedule'));
+    await tap(tester, find.text('Schedule 1'));
+    await pick(tester, 'Source', 'Frame storage');
+    await tap(tester, find.text('Save'));
+    // The server still lists the frame
+    expect(frame.patches.last, isNot(contains('status_url')));
+    expect(frame.config['status_url'], status);
+  });
+
   testWidgets('without the server the schedules are edited as before', (
     tester,
   ) async {

@@ -339,6 +339,21 @@ void main() {
     });
   });
 
+  test('knows which frames said they are up, without asking them', () async {
+    const study = Device(name: 'Study', host: '10.0.0.8');
+    const old = Device(name: 'Old', host: '10.0.0.7');
+    server.frames = [
+      {'id': 4, 'name': 'Hall', 'host': _hall.host, 'online': true},
+      {'id': 5, 'name': 'Study', 'host': study.host, 'online': false},
+      {'id': 6, 'name': 'Old', 'host': old.host},
+    ];
+    final provider = await connected();
+    expect(await provider.reported([_hall, study, old]), {_hall});
+    expect(server.calls.where((c) => c.contains('/frame/')), isEmpty);
+    await provider.disconnect();
+    expect(await provider.reported([_hall]), isEmpty);
+  });
+
   test('signing out forgets the server and ends the session there', () async {
     final provider = await connected();
     await provider.disconnect();

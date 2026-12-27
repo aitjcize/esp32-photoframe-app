@@ -496,6 +496,19 @@ void main() {
       expect(find.text('Update firmware automatically'), findsNothing);
     });
 
+    for (final url in [null, 'http://nas/x']) {
+      testWidgets('the status update URL is for firmware that has it: $url', (
+        tester,
+      ) async {
+        if (url != null) frame.config['status_url'] = url;
+        await open(tester, 'Network');
+        expect(find.text('Home Assistant URL'), findsOne);
+        final shown = url == null ? findsNothing : findsOne;
+        expect(find.text('Status update URL'), shown);
+        expect(find.text('http://nas/x'), shown);
+      });
+    }
+
     testWidgets('a hotspot frame joins a network: the saved one by default, '
         'with its saved password', (tester) async {
       await connectWithWake(tester, 'hotspot');

@@ -265,13 +265,24 @@ class ServerProvider extends ChangeNotifier {
   }
 
   /// Which of [devices] answer through the server.
-  Future<Set<Device>> reachable(Iterable<Device> devices) async {
+  Future<Set<Device>> reachable(Iterable<Device> devices) =>
+      _which(devices, (client, frame) => client.answers(frame));
+
+  /// Which of [devices] told the server that they are up. One that lost its
+  /// power still counts for some minutes.
+  Future<Set<Device>> reported(Iterable<Device> devices) =>
+      _which(devices, (_, frame) async => frame.online ?? false);
+
+  Future<Set<Device>> _which(
+    Iterable<Device> devices,
+    Future<bool> Function(ServerClient client, ServerFrame frame) test,
+  ) async {
     await ready;
     if (!isConnected) return {};
     final prefs = await SharedPreferences.getInstance();
     return use((client) async {
       final frames = await client.frames();
-      final up = <Device>{};
+      final found = <Device>{};
       await Future.wait([
         for (final device in devices)
           if (_frameOf(
@@ -281,10 +292,10 @@ class ServerProvider extends ChangeNotifier {
               )
               case final frame?)
             () async {
-              if (await client.answers(frame)) up.add(device);
+              if (await test(client, frame)) found.add(device);
             }(),
       ]);
-      return up;
+      return found;
     });
   }
 
