@@ -12,6 +12,7 @@ import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/settings_screen.dart';
 import 'package:esp32_photoframe_app/services/frame_pictures.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
+import 'package:esp32_photoframe_app/widgets/frame_tile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -74,6 +75,7 @@ void main() {
     WidgetTester tester, {
     bool connect = true,
     Device device = frameDevice,
+    FakeDiscovery Function() discovery = FakeDiscovery.new,
   }) async {
     await SavedDevices.save([device]);
     await pumpScreen(tester, providerFor(frame), const SizedBox());
@@ -89,7 +91,7 @@ void main() {
           ChangeNotifierProvider<ServerProvider>(create: (_) => signedIn),
         ],
         child: MaterialApp.router(
-          routerConfig: buildRouter(createDiscovery: FakeDiscovery.new),
+          routerConfig: buildRouter(createDiscovery: discovery),
         ),
       ),
     );
@@ -125,6 +127,50 @@ void main() {
       if (server.calls[i] == 'PUT /api/devices/4/config')
         (server.bodies[i] as Map)['config'] as Map,
   ];
+
+  testWidgets('comes with the battery level the server was told', (
+    tester,
+  ) async {
+    server.frames.single.addAll({
+      'battery_level': 35,
+      'battery_reported_at': DateTime.now()
+          .subtract(const Duration(hours: 2))
+          .toUtc()
+          .toIso8601String(),
+    });
+    await run(tester);
+    await open(tester);
+    expect(find.byType(FrameTile), findsNothing);
+    expect(find.text('35%'), findsOne);
+  });
+
+  testWidgets('comes without the level of a battery taken out since', (
+    tester,
+  ) async {
+    server.frames.single.addAll({
+      'battery_level': 35,
+      'battery_reported_at': DateTime.now()
+          .subtract(const Duration(hours: 2))
+          .toUtc()
+          .toIso8601String(),
+    });
+    // It said so, then fell asleep
+    await run(
+      tester,
+      discovery: () =>
+          FakeDiscovery(online: {'frame'})
+            ..batteries['frame'] = const BatteryInfo(
+              voltage: 0,
+              level: 0,
+              charging: false,
+              usbConnected: true,
+              batteryConnected: false,
+            ),
+    );
+    await open(tester);
+    expect(find.byType(FrameTile), findsNothing);
+    expect(find.textContaining('%'), findsNothing);
+  });
 
   testWidgets('has them to change, and shows what only the frame can', (
     tester,

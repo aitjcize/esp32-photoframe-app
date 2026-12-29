@@ -711,6 +711,7 @@ void main() {
           'name': 'Study',
           'host': '10.0.0.9',
           'battery_level': 40,
+          'battery_reported_at': '2026-01-01T08:00:00Z',
           'firmware_version': '2.27.0',
         },
       ];
@@ -719,7 +720,7 @@ void main() {
     testWidgets('that the app does not have is looked after', (tester) async {
       await open(tester, const ServerScreen());
       await tap(tester, find.text('Study'));
-      expect(find.textContaining('40%'), findsOneWidget);
+      expect(find.text('40% when last reported'), findsOneWidget);
       expect(find.text('2.27.0'), findsOneWidget);
       await tap(tester, find.text('Frame password'));
       await type(tester, 'Password', 'bad');

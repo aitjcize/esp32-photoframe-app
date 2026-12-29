@@ -219,6 +219,33 @@ class SavedDevices {
     }
   }
 
+  static String _batteryKey(Device device) => 'frame_battery:${_id(device)}';
+
+  /// What [device] last said of its battery, if it has one
+  static FrameBattery? battery(SharedPreferences prefs, Device device) {
+    try {
+      final kept = prefs.getString(_batteryKey(device));
+      return kept == null
+          ? null
+          : FrameBattery.fromJson(jsonDecode(kept) as Map<String, dynamic>);
+    } catch (e) {
+      debugPrint('Battery of a frame: $e');
+      return null;
+    }
+  }
+
+  /// Null: it has none.
+  static Future<void> rememberBattery(
+    Device device,
+    FrameBattery? battery,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = _batteryKey(device);
+    await (battery == null
+        ? prefs.remove(key)
+        : prefs.setString(key, jsonEncode(battery.toJson())));
+  }
+
   // Setup knows the radio before the frame has an address to save it under.
   // The setup SSID is built from the frame's ID, which ties the two.
   static String _setupRadioKey(String ssid) => 'setup_radio:$ssid';
@@ -382,6 +409,7 @@ class SavedDevices {
     final target = wakeTarget(prefs, old);
     final picture = await FramePictures.load(old);
     final hangs = shape(prefs, old), kept = panel(prefs, old);
+    final charge = battery(prefs, old);
     await removeDevice(old);
     await addDevice(next);
     if (picture case (:final picture, :final at)?) {
@@ -389,6 +417,7 @@ class SavedDevices {
     }
     if (hangs != null) await rememberShape(next, hangs);
     if (kept != null) await rememberPanel(next, kept);
+    if (charge != null) await rememberBattery(next, charge);
     if (target != null && frameId.isNotEmpty && target.frameId == frameId) {
       await prefs.setStringList(_wakeKey(next), _targetValues(target));
     } else {
@@ -402,6 +431,7 @@ class SavedDevices {
     await prefs.remove(_wakeKey(device));
     await prefs.remove(_shapeKey(device));
     await prefs.remove(_panelKey(device));
+    await prefs.remove(_batteryKey(device));
     await _secure.delete(key: _passwordKey(device));
     await _secure.delete(key: _hotspotPasswordKey(device));
     await FramePictures.remove(device);

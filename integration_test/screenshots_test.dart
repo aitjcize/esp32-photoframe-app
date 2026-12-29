@@ -50,6 +50,7 @@ typedef _Frame = ({
   int height,
   String photo,
   bool awake,
+  int battery,
 });
 
 const List<_Frame> _frames = [
@@ -61,6 +62,7 @@ const List<_Frame> _frames = [
     height: 1600,
     photo: '82p',
     awake: true,
+    battery: 85,
   ),
   (
     host: 'kitchen',
@@ -70,6 +72,7 @@ const List<_Frame> _frames = [
     height: 480,
     photo: '49',
     awake: true,
+    battery: 62,
   ),
   (
     host: 'study',
@@ -79,6 +82,7 @@ const List<_Frame> _frames = [
     height: 480,
     photo: 'taipei',
     awake: true,
+    battery: 94,
   ),
   (
     host: 'bedroom',
@@ -88,6 +92,7 @@ const List<_Frame> _frames = [
     height: 1600,
     photo: '15p',
     awake: false,
+    battery: 78,
   ),
 ];
 
@@ -172,6 +177,7 @@ void main() {
       );
       frame.systemInfo['board_name'] = f.board;
       frame.systemInfo['device_id'] = f.host;
+      frame.battery!['battery_level'] = f.battery;
       frame.picture = await photo(f.photo);
       shown[f.host] = frame.picture!;
       await serve(f.host, frame.handle);
@@ -243,7 +249,8 @@ void main() {
             'orientation': f.width < f.height ? 'portrait' : 'landscape',
             'board_name': f.board,
             'display_type': 'spectra6',
-            'battery_level': 80,
+            'battery_level': f.battery,
+            'battery_reported_at': now,
             'bt_wake_ready': !f.awake,
             'picture_at': now,
             'photo_at': now,

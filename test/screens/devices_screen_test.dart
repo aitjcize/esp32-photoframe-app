@@ -317,6 +317,157 @@ void main() {
     });
   });
 
+  group('the battery', () {
+    const study = Device(name: 'Study', host: 'study.local', id: 'aabbcc');
+    late FakeServer fake;
+
+    setUp(() {
+      saved([study]);
+      fake = FakeServer()
+        ..frames = [
+          {
+            'id': 4,
+            'name': 'Study',
+            'host': '10.0.0.4',
+            'frame_id': 'aabbcc',
+            'battery_level': 40,
+          },
+        ];
+    });
+
+    DateTime ago(Duration time) => DateTime.now().subtract(time);
+
+    Future<void> openSignedIn(WidgetTester tester, Duration told) async {
+      fake.frames.single['battery_reported_at'] = ago(
+        told,
+      ).toUtc().toIso8601String();
+      server = ServerProvider(client: fake.client);
+      await server!.connect('nas.local', 'admin', 'pw');
+      await open(tester);
+    }
+
+    Future<FrameBattery?> kept() async =>
+        SavedDevices.battery(await SharedPreferences.getInstance(), study);
+
+    void tells(int level, {bool charging = false, bool connected = true}) {
+      discovery.online = {'study.local'};
+      discovery.batteries['study.local'] = BatteryInfo(
+        voltage: 3900,
+        level: level,
+        charging: charging,
+        usbConnected: charging,
+        batteryConnected: connected,
+      );
+    }
+
+    testWidgets('of a frame that is up shows and is kept', (tester) async {
+      tells(85, charging: true);
+      await open(tester);
+      expect(find.text('85%'), findsOne);
+      expect(find.byIcon(Icons.battery_charging_full), findsOne);
+      expect(find.bySemanticsLabel(RegExp('Battery 85%, charging')), findsOne);
+      expect((await kept())?.level, 85);
+    });
+
+    testWidgets('of one asleep is what it said last, no longer charging', (
+      tester,
+    ) async {
+      await SavedDevices.rememberBattery(
+        study,
+        FrameBattery.of(60, true, ago(const Duration(hours: 5))),
+      );
+      await open(tester);
+      expect(find.text('60%'), findsOne);
+      expect(find.byIcon(Icons.battery_charging_full), findsNothing);
+      expect(find.byIcon(Icons.battery_5_bar), findsOne);
+    });
+
+    testWidgets('of one asleep comes from the server', (tester) async {
+      await SavedDevices.rememberBattery(
+        study,
+        FrameBattery.of(60, false, ago(const Duration(hours: 5))),
+      );
+      await openSignedIn(tester, const Duration(hours: 1));
+      expect(find.text('40%'), findsOne);
+      expect((await kept())?.level, 40);
+    });
+
+    testWidgets('that the frame told since beats the server', (tester) async {
+      tells(55);
+      await openSignedIn(tester, const Duration(hours: 1));
+      expect(find.text('55%'), findsOne);
+      expect((await kept())?.level, 55);
+    });
+
+    testWidgets('the server was told before this phone changes nothing', (
+      tester,
+    ) async {
+      await SavedDevices.rememberBattery(
+        study,
+        FrameBattery.of(60, false, ago(const Duration(minutes: 5))),
+      );
+      await openSignedIn(tester, const Duration(hours: 1));
+      expect(find.text('60%'), findsOne);
+      expect((await kept())?.level, 60);
+    });
+
+    testWidgets('fits beside another frame in very large text', (tester) async {
+      tester.view.physicalSize = const Size(320, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      saved([study, const Device(name: 'Hall', host: 'hall.local')]);
+      tells(100);
+      await open(tester);
+      expect(find.text('100%'), findsOne);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('taken out is forgotten', (tester) async {
+      await SavedDevices.rememberBattery(
+        study,
+        FrameBattery.of(60, false, ago(const Duration(hours: 5))),
+      );
+      tells(0, connected: false);
+      await open(tester);
+      expect(find.textContaining('%'), findsNothing);
+      expect(await kept(), isNull);
+    });
+
+    testWidgets('taken out does not come back from the server', (tester) async {
+      final late = Completer<void>();
+      fake.framesGate = late.future;
+      tells(0, connected: false);
+      await openSignedIn(tester, const Duration(hours: 1));
+      late.complete();
+      await tester.pumpAndSettle();
+      expect(fake.calls, contains('GET /api/devices'));
+      expect(find.textContaining('%'), findsNothing);
+      expect(await kept(), isNull);
+    });
+
+    testWidgets('of last week says nothing about now', (tester) async {
+      await openSignedIn(tester, const Duration(days: 8));
+      expect(find.textContaining('%'), findsNothing);
+    });
+
+    testWidgets('is not there on a frame without one', (tester) async {
+      tells(0, connected: false);
+      await open(tester);
+      expect(find.text('Online'), findsOne);
+      expect(find.textContaining('%'), findsNothing);
+    });
+
+    testWidgets('running low stands out', (tester) async {
+      tells(15);
+      await open(tester);
+      final text = tester.widget<Text>(find.text('15%'));
+      final context = tester.element(find.text('15%'));
+      expect(text.style?.color, Theme.of(context).colorScheme.error);
+    });
+  });
+
   testWidgets('upright pictures hang as wide as the others, and taller', (
     tester,
   ) async {

@@ -158,6 +158,7 @@ void main() {
       displayType: 'gc4',
     );
     await SavedDevices.rememberPanel(lan, panel);
+    await SavedDevices.rememberBattery(lan, FrameBattery.of(70, true, at));
     await SavedDevices.moveDevice(lan, moved, '');
     expect(await FramePictures.load(lan), isNull);
     final prefs = await SharedPreferences.getInstance();
@@ -165,6 +166,9 @@ void main() {
     expect(SavedDevices.shape(prefs, moved), 0.6);
     expect(SavedDevices.panel(prefs, lan), isNull);
     expect(SavedDevices.panel(prefs, moved)?.toJson(), panel.toJson());
+    expect(SavedDevices.battery(prefs, lan), isNull);
+    final battery = SavedDevices.battery(prefs, moved)!;
+    expect((battery.level, battery.charging, battery.at), (70, true, at));
     final kept = await FramePictures.load(moved);
     expect(kept?.picture, picture);
     expect(kept?.at.toUtc(), at);
@@ -172,5 +176,6 @@ void main() {
     expect(await FramePictures.load(moved), isNull);
     expect(SavedDevices.shape(prefs, moved), isNull);
     expect(SavedDevices.panel(prefs, moved), isNull);
+    expect(SavedDevices.battery(prefs, moved), isNull);
   });
 }

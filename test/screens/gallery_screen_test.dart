@@ -422,6 +422,7 @@ void main() {
           ..['charging'] = charging;
         await open(tester);
         expect(find.byIcon(icon), findsOneWidget);
+        expect(find.text('$level%'), findsOneWidget);
       });
     }
 
@@ -429,6 +430,7 @@ void main() {
       frame.battery!['battery_connected'] = false;
       await open(tester);
       expect(find.byIcon(Icons.battery_full), findsNothing);
+      expect(find.text('80%'), findsNothing);
     });
   });
 

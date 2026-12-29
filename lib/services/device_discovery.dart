@@ -406,20 +406,35 @@ class DeviceDiscovery {
   /// What [device] shows, if it is up and tells without a password: a saved
   /// one that is wrong by now would count towards the frame's lockout.
   Future<Uint8List?> picture(Device device) async {
+    final response = await _ask(device, '/api/current_image');
+    // Another device may have the frame's old address by now
+    final isPicture =
+        response?.headers['content-type']?.startsWith('image/') ?? false;
+    return isPicture && response!.bodyBytes.isNotEmpty
+        ? response.bodyBytes
+        : null;
+  }
+
+  /// The battery of [device], on the same terms.
+  Future<BatteryInfo?> battery(Device device) async {
+    final response = await _ask(device, '/api/battery');
+    if (response == null) return null;
+    try {
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      return json['battery_level'] is num ? BatteryInfo.fromJson(json) : null;
+    } catch (_) {
+      return null; // Not a frame
+    }
+  }
+
+  Future<http.Response?> _ask(Device device, String path) async {
     if (device.isHotspot || device.password.isNotEmpty) return null;
     final client = http.Client();
     try {
       final response = await client
-          .get(Uri.parse('${device.baseUrl}/api/current_image'))
+          .get(Uri.parse('${device.baseUrl}$path'))
           .timeout(const Duration(seconds: 8));
-      // Another device may have the frame's old address by now
-      final isPicture =
-          response.headers['content-type']?.startsWith('image/') ?? false;
-      return response.statusCode == 200 &&
-              isPicture &&
-              response.bodyBytes.isNotEmpty
-          ? response.bodyBytes
-          : null;
+      return response.statusCode == 200 ? response : null;
     } catch (_) {
       return null;
     } finally {

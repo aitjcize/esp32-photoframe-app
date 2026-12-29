@@ -923,4 +923,26 @@ void main() {
     expect(await answer('text/html'), isNull);
     expect(await answer('image/jpeg', status: 404), isNull);
   });
+
+  test('only a frame tells its battery, and without a password', () async {
+    final asked = <Uri>[];
+    Future<BatteryInfo?> answer(String body, {String password = ''}) =>
+        http.runWithClient(
+          () => discovery.battery(
+            Device(name: 'A', host: 'a.local', password: password),
+          ),
+          () => MockClient((r) async {
+            asked.add(r.url);
+            return http.Response(body, 200);
+          }),
+        );
+    const told = '{"battery_level": 70, "battery_connected": true}';
+    expect((await answer(told))?.level, 70);
+    expect(asked.single.path, '/api/battery');
+    // Another device now has the address
+    expect(await answer('<html>'), isNull);
+    expect(await answer('{"battery_level": null}'), isNull);
+    expect(await answer(told, password: 'pw'), isNull);
+    expect(asked, hasLength(3));
+  });
 }

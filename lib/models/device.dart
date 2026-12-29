@@ -300,6 +300,47 @@ class BatteryInfo {
       batteryConnected: json['battery_connected'] as bool? ?? false,
     );
   }
+
+  /// For the list of frames, as told [at]. Null without a battery
+  FrameBattery? toldAt(DateTime at) =>
+      batteryConnected ? FrameBattery.of(level, charging, at) : null;
+}
+
+/// What a frame last said of its battery, which the app keeps to show while
+/// the frame sleeps.
+class FrameBattery {
+  const FrameBattery._(this.level, this.charging, this.at);
+
+  /// In percent
+  final int level;
+  final bool charging;
+
+  /// When the frame said so
+  final DateTime at;
+
+  /// Null for a [level] that is none, as frames send for one not known
+  static FrameBattery? of(int level, bool charging, DateTime at) =>
+      level < 0 || level > 100 ? null : FrameBattery._(level, charging, at);
+
+  bool get low => level <= 20;
+
+  /// Whether it still says something about the battery now
+  bool get recent => DateTime.now().difference(at) < const Duration(days: 7);
+
+  /// Of a frame that sleeps: it may have been unplugged since
+  FrameBattery get asleep => FrameBattery._(level, false, at);
+
+  Map<String, dynamic> toJson() => {
+    'level': level,
+    'charging': charging,
+    'at': at.toUtc().toIso8601String(),
+  };
+
+  static FrameBattery? fromJson(Map<String, dynamic> json) => of(
+    (json['level'] as num).toInt(),
+    json['charging'] == true,
+    DateTime.parse(json['at'] as String),
+  );
 }
 
 class SensorInfo {

@@ -88,6 +88,12 @@ class FakeDiscovery extends DeviceDiscovery {
   @override
   Future<Uint8List?> picture(Device device) async => pictures[device.host];
 
+  /// What frames say of their battery, by host
+  final Map<String, BatteryInfo> batteries = {};
+
+  @override
+  Future<BatteryInfo?> battery(Device device) async => batteries[device.host];
+
   /// The frames [findAwake] finds, by their setup hotspot.
   final Map<String, Device> awake = {};
 

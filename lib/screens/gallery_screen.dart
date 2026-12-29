@@ -15,6 +15,7 @@ import '../services/saved_devices.dart';
 import '../services/server_sources.dart';
 import '../widgets/add_sheet.dart';
 import '../widgets/now_showing.dart';
+import '../widgets/battery_label.dart';
 import '../widgets/page_scaffold.dart';
 import '../widgets/selectable_photo.dart';
 import 'ai_generation_screen.dart';
@@ -739,31 +740,18 @@ class _GalleryScreenState extends State<GalleryScreen> {
         provider.systemInfo?.deviceName ??
         (_offline ? provider.device?.name : null) ??
         _name;
-    final battery = provider.batteryInfo;
+    final battery = provider.battery;
     return AppBar(
       title: Text(_name.isEmpty ? 'Frame' : _name),
       leading: BackButton(onPressed: () => leaveFrame(context)),
       actions: [
-        if (battery != null && battery.batteryConnected)
+        if (battery != null && battery.recent)
           Padding(
             padding: const EdgeInsets.only(right: 16),
-            child: Tooltip(
-              message:
-                  '${battery.level}%${battery.charging ? ' (charging)' : ''}',
-              child: Icon(
-                battery.charging
-                    ? Icons.battery_charging_full
-                    : battery.level > 75
-                    ? Icons.battery_full
-                    : battery.level > 50
-                    ? Icons.battery_5_bar
-                    : battery.level > 25
-                    ? Icons.battery_3_bar
-                    : Icons.battery_1_bar,
-                color: battery.level <= 20
-                    ? Theme.of(context).colorScheme.error
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+            child: BatteryLabel(
+              battery,
+              iconSize: 20,
+              style: Theme.of(context).textTheme.labelLarge,
             ),
           ),
       ],

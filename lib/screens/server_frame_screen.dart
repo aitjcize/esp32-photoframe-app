@@ -188,7 +188,7 @@ class _ServerFrameScreenState extends State<ServerFrameScreen> {
               if (frame.battery case final battery?)
                 ListTile(
                   title: const Text('Battery'),
-                  subtitle: Text('$battery% when it last fetched a picture'),
+                  subtitle: Text('${battery.level}% when last reported'),
                 ),
               ListTile(
                 title: Text(

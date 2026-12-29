@@ -43,6 +43,9 @@ class FakeServer {
   /// Holds back those pictures while set
   Future<void>? picturesGate;
 
+  /// Holds back the list of frames while set
+  Future<void>? framesGate;
+
   /// The gallery, newest first
   List<Map<String, Object?>> photos = [];
   List<Map<String, Object?>> albums = [];
@@ -208,7 +211,10 @@ class FakeServer {
     if (failing.contains(call) || failingOnce.remove(call)) {
       return json({'error': 'it broke'}, 500);
     }
-    if (call == 'GET /api/devices') return json(frames);
+    if (call == 'GET /api/devices') {
+      await framesGate;
+      return json(frames);
+    }
     if (url.pathSegments.length > 4 && url.pathSegments[3] == 'frame') {
       final id = int.parse(url.pathSegments[2]);
       final path = url.pathSegments.skip(4).join('/');

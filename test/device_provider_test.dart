@@ -748,6 +748,40 @@ void main() {
       expect(provider.device!.name, 'frame');
     });
 
+    test('keeps the battery for the list of frames', () async {
+      Future<FrameBattery?> kept() async => SavedDevices.battery(
+        await SharedPreferences.getInstance(),
+        provider.device!,
+      );
+      provider = await connectedProvider(frame);
+      await provider.refreshAll();
+      expect(provider.battery?.level, 80);
+      expect((await kept())?.level, 80);
+      // Now on USB alone
+      frame.battery!['battery_connected'] = false;
+      await provider.refreshBattery();
+      expect(provider.battery, isNull);
+      expect(await kept(), isNull);
+      // Not known
+      frame.battery!
+        ..['battery_connected'] = true
+        ..['battery_level'] = -1;
+      await provider.refreshBattery();
+      expect(provider.battery, isNull);
+    });
+
+    test('the battery of one frame is not shown for the next', () async {
+      provider = await connectedProvider(frame);
+      await provider.refreshAll();
+      expect(provider.battery?.level, 80);
+      frame.battery = null;
+      await provider.connectToDevice(
+        const Device(name: 'Hall', host: 'frame', port: 8080),
+      );
+      expect(provider.battery, isNull);
+      expect(provider.batteryInfo, isNull);
+    });
+
     test('a board without a battery is not an error', () async {
       frame.battery = null;
       provider = await connectedProvider(frame);

@@ -451,6 +451,22 @@ void main() {
     });
   });
 
+  test('a frame that fell asleep no longer shows as charging', () {
+    fakeAsync((async) {
+      frame.battery!['charging'] = true;
+      late DeviceProvider provider;
+      connect().then((p) => provider = p..refreshAll());
+      async.flushMicrotasks();
+      expect(provider.battery?.charging, isTrue);
+      frame.unreachable = true;
+      async.elapse(const Duration(minutes: 20));
+      expect(provider.asleep, isTrue);
+      expect(provider.battery?.charging, isFalse);
+      expect(provider.battery?.level, 80);
+      provider.disconnect();
+    });
+  });
+
   test('a password change waits for the wake, not for its timeout', () {
     fakeAsync((async) {
       late DeviceProvider provider;

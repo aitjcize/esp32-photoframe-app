@@ -703,6 +703,11 @@ class DeviceProvider extends ChangeNotifier {
   SystemInfo? get systemInfo => _systemInfo;
   BatteryInfo? get batteryInfo => _batteryInfo;
 
+  FrameBattery? _battery;
+
+  /// What the open frame last said of its battery, also of one that sleeps
+  FrameBattery? get battery => _deviceOffline ? _battery?.asleep : _battery;
+
   DeviceConfig? get config => _config;
   List<Album> get albums => _albums;
 
@@ -746,6 +751,8 @@ class DeviceProvider extends ChangeNotifier {
     if (_device != device) {
       _config = null;
       _picture = null;
+      _batteryInfo = null;
+      _battery = null;
     }
     if (_stored != null) _config = null;
     _stored = null;
@@ -1264,6 +1271,7 @@ class DeviceProvider extends ChangeNotifier {
     _stored = null;
     _systemInfo = null;
     _batteryInfo = null;
+    _battery = null;
 
     _config = null;
     _albums = [];
@@ -1670,12 +1678,18 @@ class DeviceProvider extends ChangeNotifier {
 
   /// Shows [device], which doesn't answer, with the settings in [stored], and
   /// the [picture] last seen on it.
-  void openStored(Device device, StoredSettings stored, {Uint8List? picture}) {
+  void openStored(
+    Device device,
+    StoredSettings stored, {
+    Uint8List? picture,
+    FrameBattery? battery,
+  }) {
     disconnect();
     _device = device;
     _stored = stored;
     _config = DeviceConfig.fromJson(stored.config);
     _picture = picture;
+    _battery = battery?.asleep;
     notifyListeners();
     unawaited(_keepPanel());
   }
@@ -1779,11 +1793,18 @@ class DeviceProvider extends ChangeNotifier {
   Future<void> rotateImage() async => _apiClient?.rotate();
 
   Future<void> _refreshBattery() async {
+    final client = _apiClient!, device = _device;
+    final BatteryInfo info;
     try {
-      _batteryInfo = await _apiClient!.getBattery();
+      info = await client.getBattery();
     } catch (_) {
-      // Battery endpoint may not be available on all devices
+      return; // Battery endpoint may not be available on all devices
     }
+    if (!_isCurrent(client)) return;
+    _batteryInfo = info;
+    _battery = info.toldAt(DateTime.now());
+    // For the list of frames
+    if (device != null) await SavedDevices.rememberBattery(device, _battery);
   }
 
   Future<void> _refreshConfig({

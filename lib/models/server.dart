@@ -151,8 +151,8 @@ class ServerFrame {
   /// Whether it told the server that it is up. Null if it doesn't report that
   final bool? online;
 
-  /// In percent, as it last said. Null if it never did or has none
-  final int? battery;
+  /// As it last told the server. Null if it never did or has none
+  final FrameBattery? battery;
 
   /// Whether the server knows a password for it, and whether the frame refused
   /// what it has
@@ -211,8 +211,11 @@ class ServerFrame {
     displayType: json['display_type'] as String? ?? '',
     firmware: json['firmware_version'] as String? ?? '',
     online: json['online'] as bool?,
-    battery: switch (json['battery_level']) {
-      final num level when level >= 0 => level.toInt(),
+    battery: switch ((
+      json['battery_level'],
+      DateTime.tryParse('${json['battery_reported_at']}'),
+    )) {
+      (final num level, final at?) => FrameBattery.of(level.toInt(), false, at),
       _ => null,
     },
     hasPassword: json['http_password_set'] == true,

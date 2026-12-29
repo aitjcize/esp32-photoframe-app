@@ -80,6 +80,10 @@ class DevicesScreenState extends State<DevicesScreen>
 
   /// Of their panels; see [FrameTile.shape]
   final _shapes = <Device, double>{};
+  final _batteries = <Device, FrameBattery>{};
+
+  /// When a frame said it has no battery: the server may still hold a level
+  final _noBattery = <Device, DateTime>{};
   Set<String> _onlineHosts = {};
   final _pictures = <Device, Uint8List>{};
   // From when each of them is
@@ -183,6 +187,16 @@ class DevicesScreenState extends State<DevicesScreen>
       }
       unawaited(() async {
         final discovery = _discovery;
+        unawaited(() async {
+          final told = await discovery.battery(device);
+          if (told == null || discovery != _discovery) return;
+          final battery = told.toldAt(DateTime.now());
+          if (battery != null) {
+            _noteBattery(device, battery);
+          } else if (!told.batteryConnected) {
+            _forgetBattery(device);
+          }
+        }());
         final picture = await discovery.picture(device);
         // An opened frame has shown newer ones, a removed one needs none
         if (picture == null || discovery != _discovery) {
@@ -206,6 +220,27 @@ class DevicesScreenState extends State<DevicesScreen>
       _pictured[device] = at;
     });
     return true;
+  }
+
+  /// It runs without one now.
+  void _forgetBattery(Device device) {
+    if (!mounted || _frameOpen != null || !_savedDevices.contains(device)) {
+      return;
+    }
+    _noBattery[device] = DateTime.now();
+    setState(() => _batteries.remove(device));
+    unawaited(SavedDevices.rememberBattery(device, null));
+  }
+
+  /// Shows and keeps [battery] of [device] unless a later one is known.
+  void _noteBattery(Device device, FrameBattery battery) {
+    if (!mounted || _frameOpen != null || !_savedDevices.contains(device)) {
+      return;
+    }
+    final known = _batteries[device]?.at ?? _noBattery[device];
+    if (known?.isBefore(battery.at) == false) return;
+    setState(() => _batteries[device] = battery);
+    unawaited(SavedDevices.rememberBattery(device, battery));
   }
 
   bool _tryingServer = false;
@@ -234,6 +269,7 @@ class DevicesScreenState extends State<DevicesScreen>
         }
         for (final device in _savedDevices) {
           final frame = _onServer(frames, device);
+          if (frame?.battery case final battery?) _noteBattery(device, battery);
           if (frame == null || frame.width <= 0) continue;
           _shapes[device] = frame.aspectRatio;
           await SavedDevices.rememberShape(device, frame.aspectRatio);
@@ -568,6 +604,12 @@ class DevicesScreenState extends State<DevicesScreen>
           for (final device in devices)
             device: ?SavedDevices.shape(prefs, device),
         });
+      _batteries
+        ..clear()
+        ..addAll({
+          for (final device in devices)
+            device: ?SavedDevices.battery(prefs, device),
+        });
       setState(() {
         _savedDevices = devices;
         _pictures.removeWhere((device, _) => !devices.contains(device));
@@ -670,8 +712,25 @@ class DevicesScreenState extends State<DevicesScreen>
       );
       return;
     }
-    provider.openStored(device, stored, picture: _pictures[device]);
+    _showStored(provider, device, stored);
     return _showFrame(provider, null);
+  }
+
+  void _showStored(
+    DeviceProvider provider,
+    Device device,
+    StoredSettings stored,
+  ) {
+    if (stored.frame.battery case final battery?) _noteBattery(device, battery);
+    provider.openStored(
+      device,
+      stored,
+      picture: _pictures[device],
+      // One that isn't saved has none kept
+      battery: _savedDevices.contains(device)
+          ? _batteries[device]
+          : stored.frame.battery,
+    );
   }
 
   /// Connects to a frame that has just started. It may miss requests while its
@@ -751,7 +810,7 @@ class DevicesScreenState extends State<DevicesScreen>
         if (!mounted) return;
         if (made == null) Navigator.pop(context); // dismiss spinner
         if (stored != null) {
-          provider.openStored(candidate, stored, picture: _pictures[device]);
+          _showStored(provider, candidate, stored);
           return _showFrame(provider, null);
         }
         if (e is ApiException && e.isUnauthorized) {
@@ -1305,6 +1364,7 @@ class DevicesScreenState extends State<DevicesScreen>
           : FrameStatus.away,
       picture: _pictures[device],
       shape: _shapes[device],
+      battery: _batteries[device],
       heroTag: framePictureTag(device),
       onTap: () => open(device),
       onOptions: () => _showOptions(device),

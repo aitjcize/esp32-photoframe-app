@@ -5,6 +5,7 @@ import '../../models/bluetooth_wake.dart';
 import '../../models/device.dart';
 import '../../providers/device_provider.dart';
 import '../../services/api_client.dart';
+import '../../widgets/battery_label.dart';
 import '../../widgets/settings_group.dart';
 import '../bluetooth_wake_dialog.dart';
 import '../frame_screen.dart';
@@ -121,7 +122,7 @@ class _BatteryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListTile(
     leading: Icon(
-      batteryIcon(battery),
+      batteryIcon(battery.level, charging: battery.charging),
       color: battery.level <= 20 ? Theme.of(context).colorScheme.error : null,
     ),
     title: Text('Battery ${battery.level}%'),
@@ -132,16 +133,6 @@ class _BatteryTile extends StatelessWidget {
     ),
   );
 }
-
-IconData batteryIcon(BatteryInfo battery) => battery.charging
-    ? Icons.battery_charging_full
-    : battery.level > 75
-    ? Icons.battery_full
-    : battery.level > 50
-    ? Icons.battery_5_bar
-    : battery.level > 25
-    ? Icons.battery_3_bar
-    : Icons.battery_1_bar;
 
 Future<void> _editBluetoothWake(
   BuildContext context,

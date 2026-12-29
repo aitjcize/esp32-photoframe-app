@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../models/device.dart';
+import 'battery_label.dart';
 import 'frame_picture.dart';
 
 /// How a saved frame can be reached, as its label says
@@ -33,6 +34,7 @@ class FrameTile extends StatelessWidget {
     required this.status,
     this.picture,
     this.shape,
+    this.battery,
     this.heroTag,
     this.onTap,
     this.onOptions,
@@ -44,6 +46,9 @@ class FrameTile extends StatelessWidget {
 
   /// Of its panel; see [FramePicture.shape]
   final double? shape;
+
+  /// As it last said
+  final FrameBattery? battery;
   final String? heroTag;
   final VoidCallback? onTap;
   final VoidCallback? onOptions;
@@ -100,8 +105,12 @@ class FrameTile extends StatelessWidget {
                       const SizedBox(height: 2),
                       Row(
                         children: [
-                          _marker(scheme),
-                          const SizedBox(width: 6),
+                          // As wide as the battery below it
+                          SizedBox(
+                            width: 14,
+                            child: Center(child: _marker(scheme)),
+                          ),
+                          const SizedBox(width: 5),
                           Expanded(
                             child: Text(
                               status.label,
@@ -114,6 +123,18 @@ class FrameTile extends StatelessWidget {
                           ),
                         ],
                       ),
+                      if (battery case final battery? when battery.recent) ...[
+                        const SizedBox(height: 2),
+                        // Only one that is up can tell that it is charging
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: BatteryLabel(
+                            status == FrameStatus.online
+                                ? battery
+                                : battery.asleep,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
