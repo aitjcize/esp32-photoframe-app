@@ -489,19 +489,76 @@ void main() {
       });
     });
 
-    test('a report does not outweigh a frame that does not answer', () {
+    test('a frame that reports is online while it draws a picture', () {
+      fakeAsync((async) {
+        var draws = false;
+        discovery.askReported = (_) async => {gone};
+        http.runWithClient(
+          () => discovery.startOnlineCheck([study, gone]),
+          () => MockClient((r) async {
+            if (r.url.host == gone.host && draws) {
+              return Completer<Never>().future;
+            }
+            return http.Response('{}', 200);
+          }),
+        );
+        async.elapse(const Duration(seconds: 1));
+        online.clear();
+        for (var i = 0; i < 3; i++) {
+          draws = true;
+          async.elapse(const Duration(seconds: 45));
+          draws = false;
+          async.elapse(const Duration(seconds: 30));
+        }
+        expect(online, everyElement({study.host, gone.host}));
+        discovery.stopDiscovery();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('one that drew as the list was opened is online too', () {
+      fakeAsync((async) {
+        discovery.askReported = (_) =>
+            Future.delayed(const Duration(seconds: 4), () => {gone});
+        http.runWithClient(
+          () => discovery.startOnlineCheck([study, gone]),
+          () => frames([]),
+        );
+        async.elapse(const Duration(seconds: 5));
+        online.clear();
+        async.elapse(const Duration(seconds: 45));
+        expect(online, everyElement({study.host, gone.host}));
+        discovery.stopDiscovery();
+      });
+    });
+
+    test('a frame silent for longer than it draws is offline', () {
       fakeAsync((async) {
         discovery.askReported = (_) async => {gone};
         http.runWithClient(
           () => discovery.startOnlineCheck([study, gone]),
           () => frames([]),
         );
-        async.elapse(const Duration(seconds: 1));
-        expect(online, contains(contains(gone.host)));
-        for (var i = 0; i < 5; i++) {
-          expect(online.last, {study.host});
-          async.elapse(const Duration(seconds: 7));
-        }
+        async.elapse(const Duration(seconds: 55));
+        expect(online.last, {study.host, gone.host});
+        async.elapse(const Duration(seconds: 25));
+        online.clear();
+        async.elapse(const Duration(minutes: 5));
+        expect(online, isNotEmpty);
+        expect(online, everyElement({study.host}));
+        discovery.stopDiscovery();
+      });
+    });
+
+    test('a silent frame that does not report is offline', () {
+      fakeAsync((async) {
+        discovery.askReported = (_) async => {study};
+        http.runWithClient(
+          () => discovery.startOnlineCheck([study, gone]),
+          () => frames([]),
+        );
+        async.elapse(const Duration(seconds: 20));
+        expect(online, everyElement({study.host}));
         discovery.stopDiscovery();
       });
     });
@@ -532,7 +589,7 @@ void main() {
       });
     });
 
-    test('frames up all along are checked once, whatever they reported', () {
+    test('frames up all along are checked once', () {
       fakeAsync((async) {
         discovery.askReported = (_) async => {study, gone};
         final asked = <http.Request>[];
@@ -542,56 +599,23 @@ void main() {
         );
         async.elapse(const Duration(seconds: 4));
         expect(asked.where((r) => r.url.host == study.host).length, 1);
-        expect(online.last, {study.host});
         discovery.stopDiscovery();
       });
     });
 
-    test('a slow first answer does not bring back a frame that is gone', () {
+    test('a frame reported once the server is back shows at once', () {
       fakeAsync((async) {
-        discovery.askReported = (_) =>
-            Future.delayed(const Duration(seconds: 4), () => {gone});
+        var tries = 0;
+        discovery.askReported = (_) async =>
+            tries++ == 0 ? throw Exception('away') : {gone};
         http.runWithClient(
           () => discovery.startOnlineCheck([study, gone]),
           () => frames([]),
         );
-        async.elapse(const Duration(seconds: 14));
-        expect(online, everyElement({study.host}));
-        discovery.stopDiscovery();
-      });
-    });
-
-    test('nor one that comes during a later check', () {
-      fakeAsync((async) {
-        discovery.askReported = (_) =>
-            Future.delayed(const Duration(seconds: 16), () => {gone});
-        http.runWithClient(
-          () => discovery.startOnlineCheck([study, gone]),
-          // Without power, it doesn't refuse: the check waits for it
-          () => MockClient(
-            (r) async => r.url.host == study.host
-                ? http.Response('{}', 200)
-                : await Completer<http.Response>().future,
-          ),
-        );
-        async.elapse(const Duration(seconds: 25));
-        expect(online, everyElement({study.host}));
-        discovery.stopDiscovery();
-      });
-    });
-
-    test('a frame reported once the server is back is checked at once', () {
-      fakeAsync((async) {
-        var tries = 0;
-        discovery.askReported = (_) async =>
-            tries++ == 0 ? throw Exception('away') : {study};
-        final asked = <http.Request>[];
-        http.runWithClient(
-          () => discovery.startOnlineCheck([study, gone]),
-          () => frames(asked),
-        );
-        async.elapse(const Duration(seconds: 6));
-        expect(asked.where((r) => r.url.host == study.host).length, 2);
+        async.elapse(const Duration(seconds: 4));
+        expect(online.last, {study.host});
+        async.elapse(const Duration(seconds: 2));
+        expect(online.last, {study.host, gone.host});
         discovery.stopDiscovery();
       });
     });

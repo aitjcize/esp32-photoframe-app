@@ -175,6 +175,10 @@ class DeviceProvider extends ChangeNotifier {
   /// Without one, a frame is only reached on its own network.
   FindServerRoute? findServerRoute;
 
+  /// Whether a frame that doesn't answer told the user's server that it is up:
+  /// it answers nothing while it draws a picture.
+  Future<bool> Function(Device device)? reportsUp;
+
   /// The way to the open frame through the server, once it was needed
   ServerRoute? _route;
 
@@ -1470,10 +1474,30 @@ class DeviceProvider extends ChangeNotifier {
       }
       if (_update != null) return;
       _keepAliveFailures++;
-      if (_keepAliveFailures >= 2 && !_deviceOffline) {
-        _deviceOffline = true;
-        notifyListeners();
+      // The server believes a frame that lost its power for longer than one
+      // takes to draw
+      if (_keepAliveFailures < 2 ||
+          _deviceOffline ||
+          _keepAliveFailures < 3 && await _reportsUp()) {
+        return;
       }
+      // It may have answered since
+      if (!_isCurrent(client) || _keepAliveFailures < 2) return;
+      _deviceOffline = true;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> _reportsUp() async {
+    final device = _device;
+    if (device == null || device.isHotspot) return false;
+    try {
+      return await reportsUp
+              ?.call(device)
+              .timeout(const Duration(seconds: 5)) ??
+          false;
+    } catch (_) {
+      return false; // Signed out, or out of reach itself
     }
   }
 

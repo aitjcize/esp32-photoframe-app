@@ -490,6 +490,71 @@ void main() {
       });
     });
 
+    group('while it draws a picture', () {
+      void silent(
+        Future<bool> Function(Device device) reportsUp,
+        void Function(FakeAsync async) body,
+      ) => fakeAsync((async) {
+        frame.unreachable = false;
+        provider = providerFor(frame)..reportsUp = reportsUp;
+        provider.connectToDevice(frameDevice).ignore();
+        async.flushMicrotasks();
+        frame.unreachable = true;
+        async.elapse(const Duration(seconds: 60));
+        body(async);
+        provider.dispose();
+      });
+
+      test('a frame that reported to be up is not offline', () {
+        silent((_) async => true, (async) {
+          expect(provider.deviceOffline, isFalse);
+          frame.unreachable = false;
+          async.elapse(const Duration(seconds: 30));
+          frame.unreachable = true;
+          async.elapse(const Duration(seconds: 60));
+          expect(provider.deviceOffline, isFalse, reason: 'counted anew');
+        });
+      });
+
+      test('it is offline when it stays silent for longer', () {
+        silent((_) async => true, (async) {
+          async.elapse(const Duration(seconds: 30));
+          expect(provider.deviceOffline, isTrue);
+        });
+      });
+
+      test('one that reported to sleep is offline as before', () {
+        silent(
+          (_) async => false,
+          (_) => expect(provider.deviceOffline, isTrue),
+        );
+      });
+
+      test('a server out of reach changes nothing', () {
+        silent(
+          (_) => throw Exception('signed out'),
+          (_) => expect(provider.deviceOffline, isTrue),
+        );
+        silent((_) => Completer<bool>().future, (async) {
+          expect(provider.deviceOffline, isFalse);
+          async.elapse(const Duration(seconds: 5));
+          expect(provider.deviceOffline, isTrue);
+        });
+      });
+
+      test('one that answers while the server is asked stays online', () {
+        final told = Completer<bool>();
+        silent((_) => told.future, (async) {
+          frame.unreachable = false;
+          provider.refreshAll().ignore();
+          async.flushMicrotasks();
+          told.complete(false);
+          async.flushMicrotasks();
+          expect(provider.deviceOffline, isFalse);
+        });
+      });
+    });
+
     group('during a firmware update', () {
       int asked() => frame.requestsTo('GET', '/api/ota/status').length;
 

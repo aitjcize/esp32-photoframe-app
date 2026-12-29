@@ -253,12 +253,11 @@ class DeviceDiscovery {
     _reportTimer?.cancel();
     _checked = savedDevices;
     final keys = {for (final d in savedDevices) d.onlineKey};
-    _reported.removeWhere((key, _) => !keys.contains(key));
+    _keepReported(_reported.intersection(keys));
     _firstReport = true;
     // Now, then again and again
     _askReported(savedDevices);
     _pingDevices(savedDevices);
-    _firstPing = _pings;
     _pingTimer = Timer.periodic(
       const Duration(seconds: 15),
       (_) => _pingDevices(savedDevices),
@@ -271,17 +270,22 @@ class DeviceDiscovery {
 
   /// Which of the frames have told the user's server that they are up. One
   /// request for them all, so asked more often than the frames are pinged. A
-  /// change shows at once, and is then checked: the server believes a frame
-  /// that lost its power for some minutes.
+  /// change shows at once. A frame that is up answers nothing while it draws a
+  /// picture, so it is believed for [drawing] without an answer. The server
+  /// believes one that lost its power for longer.
   Future<Set<Device>> Function(Iterable<Device> devices)? askReported;
 
   Timer? _reportTimer;
   List<Device> _checked = const [];
-  // With the latest ping when they turned up: only a later one says better
-  final _reported = <String, int>{};
+  final _reported = <String>{};
+  // Those of them that don't answer, until they are no longer believed
+  final _silent = <String, Timer>{};
+
+  /// The longest a frame takes to draw a picture, about 45 s, and some to spare
+  static const drawing = Duration(minutes: 1);
+
   List<Device>? _asking;
   bool _firstReport = true;
-  int _firstPing = 0;
 
   Future<void> _askReported(List<Device> devices) async {
     final ask = askReported;
@@ -299,24 +303,30 @@ class DeviceDiscovery {
     }
     if (_stopped || !identical(devices, _checked)) return;
     final now = {for (final d in up) d.onlineKey};
-    final came = now.difference(_reported.keys.toSet());
-    final slept = _reported.keys.any((key) => !now.contains(key));
-    _reported.removeWhere((key, _) => !now.contains(key));
-    // Up since before, those of the first answer are for the ping sent with the
-    // question to check. If that has ended, only another can tell whether they
-    // are up again.
+    final came = now.difference(_reported);
+    final slept = _reported.difference(now);
+    _keepReported(now);
+    // Those of the first answer were up before, and are being pinged already
     final first = _firstReport;
-    final late = first && _shownPing >= _firstPing;
     _firstReport = false;
-    for (final key in came) {
-      _reported[key] = first ? 0 : _pings; // 0: any ping knows better
-    }
-    if (!late && !_onlineDevices.containsAll(came)) {
+    if (!_onlineDevices.containsAll(came)) {
       _onlineDevices.addAll(came);
       _onlineController.add(Set.unmodifiable(_onlineDevices));
     }
-    if (slept || (came.isNotEmpty && (!first || late)))
+    if (slept.isNotEmpty || (came.isNotEmpty && !first)) {
       await _pingDevices(devices);
+    }
+  }
+
+  void _keepReported(Set<String> keys) {
+    _reported
+      ..clear()
+      ..addAll(keys);
+    _silent.removeWhere((key, wait) {
+      if (keys.contains(key)) return false;
+      wait.cancel();
+      return true;
+    });
   }
 
   /// Which of the frames answer through the user's server. For when the phone
@@ -371,12 +381,17 @@ class DeviceDiscovery {
       if (seen.contains(d.hotspotSsid)) online.add(d.onlineKey);
     }
 
-    for (final MapEntry(:key, value: since) in _reported.entries) {
-      if (since >= ping) online.add(key);
-    }
-
     if (_stopped || ping < _shownPing) return;
     _shownPing = ping;
+    for (final key in _reported) {
+      if (online.contains(key)) {
+        _silent.remove(key)?.cancel();
+      } else if (_silent
+          .putIfAbsent(key, () => Timer(drawing, () {}))
+          .isActive) {
+        online.add(key);
+      }
+    }
     _onlineDevices
       ..clear()
       ..addAll(online);
@@ -560,6 +575,7 @@ class DeviceDiscovery {
     _pingTimer = null;
     _reportTimer?.cancel();
     _reportTimer = null;
+    _keepReported({});
     await _releaseWifi();
     await _stopSearch();
   }

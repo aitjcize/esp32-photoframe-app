@@ -273,6 +273,9 @@ class ServerProvider extends ChangeNotifier {
   Future<Set<Device>> reported(Iterable<Device> devices) =>
       _which(devices, (_, frame) async => frame.online ?? false);
 
+  Future<bool> reportsUp(Device device) async =>
+      (await reported([device])).isNotEmpty;
+
   Future<Set<Device>> _which(
     Iterable<Device> devices,
     Future<bool> Function(ServerClient client, ServerFrame frame) test,
