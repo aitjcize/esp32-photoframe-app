@@ -15,6 +15,7 @@ import '../providers/server_provider.dart';
 import '../services/api_client.dart';
 import '../services/bluetooth_wake.dart';
 import '../services/device_discovery.dart';
+import '../services/frame_details.dart';
 import '../services/frame_pictures.dart';
 import '../services/saved_devices.dart';
 import '../services/server_client.dart';
@@ -84,6 +85,8 @@ class DevicesScreenState extends State<DevicesScreen>
 
   /// When a frame said it has no battery: the server may still hold a level
   final _noBattery = <Device, DateTime>{};
+  final _firmware = <Device, FrameFirmware>{};
+  Set<FrameDetail> _details = const {};
   Set<String> _onlineHosts = {};
   final _pictures = <Device, Uint8List>{};
   // From when each of them is
@@ -105,6 +108,7 @@ class DevicesScreenState extends State<DevicesScreen>
     super.didUpdateWidget(oldWidget);
     if (widget.active == oldWidget.active || _frameOpen != null) return;
     if (!widget.active) return _restUnseen();
+    unawaited(_loadDetails()); // They may have been changed in the settings
     if (_searching) return;
     _asked.clear();
     _startLooking();
@@ -197,6 +201,11 @@ class DevicesScreenState extends State<DevicesScreen>
             _forgetBattery(device);
           }
         }());
+        unawaited(() async {
+          final version = await discovery.firmware(device);
+          if (version == null || discovery != _discovery) return;
+          _noteFirmware(device, FrameFirmware.of(version, DateTime.now()));
+        }());
         final picture = await discovery.picture(device);
         // An opened frame has shown newer ones, a removed one needs none
         if (picture == null || discovery != _discovery) {
@@ -243,6 +252,19 @@ class DevicesScreenState extends State<DevicesScreen>
     unawaited(SavedDevices.rememberBattery(device, battery));
   }
 
+  /// Shows and keeps what [device] runs unless something later is known.
+  void _noteFirmware(Device device, FrameFirmware? firmware) {
+    if (firmware == null ||
+        !mounted ||
+        _frameOpen != null ||
+        !_savedDevices.contains(device) ||
+        _firmware[device]?.at.isBefore(firmware.at) == false) {
+      return;
+    }
+    setState(() => _firmware[device] = firmware);
+    unawaited(SavedDevices.rememberFirmware(device, firmware));
+  }
+
   bool _tryingServer = false;
 
   /// So that its notice goes away once it answers: with a frame online, nothing
@@ -270,6 +292,9 @@ class DevicesScreenState extends State<DevicesScreen>
         for (final device in _savedDevices) {
           final frame = _onServer(frames, device);
           if (frame?.battery case final battery?) _noteBattery(device, battery);
+          if (frame?.seenAt case final at?) {
+            _noteFirmware(device, FrameFirmware.of(frame!.firmware, at));
+          }
           if (frame == null || frame.width <= 0) continue;
           _shapes[device] = frame.aspectRatio;
           await SavedDevices.rememberShape(device, frame.aspectRatio);
@@ -589,8 +614,14 @@ class DevicesScreenState extends State<DevicesScreen>
     if (mounted) await _loadSavedDevices();
   }
 
+  Future<void> _loadDetails() async {
+    final details = await FrameDetail.shown();
+    if (mounted) setState(() => _details = details);
+  }
+
   Future<void> _loadSavedDevices() async {
     final devices = await SavedDevices.load();
+    await _loadDetails();
     final prefs = await SharedPreferences.getInstance();
     if (mounted) {
       _targets.clear();
@@ -609,6 +640,12 @@ class DevicesScreenState extends State<DevicesScreen>
         ..addAll({
           for (final device in devices)
             device: ?SavedDevices.battery(prefs, device),
+        });
+      _firmware
+        ..clear()
+        ..addAll({
+          for (final device in devices)
+            device: ?SavedDevices.firmware(prefs, device),
         });
       setState(() {
         _savedDevices = devices;
@@ -1364,7 +1401,12 @@ class DevicesScreenState extends State<DevicesScreen>
           : FrameStatus.away,
       picture: _pictures[device],
       shape: _shapes[device],
-      battery: _batteries[device],
+      battery: _details.contains(FrameDetail.battery)
+          ? _batteries[device]
+          : null,
+      firmware: _details.contains(FrameDetail.firmware)
+          ? _firmware[device]?.version
+          : null,
       heroTag: framePictureTag(device),
       onTap: () => open(device),
       onOptions: () => _showOptions(device),

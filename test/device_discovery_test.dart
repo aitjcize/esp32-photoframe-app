@@ -945,4 +945,37 @@ void main() {
     expect(await answer(told, password: 'pw'), isNull);
     expect(asked, hasLength(3));
   });
+
+  test('only a frame tells its version, and without a password', () async {
+    final asked = <Uri>[];
+    Future<String?> answer(
+      String body, {
+      String password = '',
+      String id = '',
+    }) => http.runWithClient(
+      () => discovery.firmware(
+        Device(name: 'A', host: 'a.local', id: id, password: password),
+      ),
+      () => MockClient((r) async {
+        asked.add(r.url);
+        return http.Response(body, 200);
+      }),
+    );
+    const told = '{"version": "v2.28.0", "board_name": "xiao_ee02"}';
+    expect(await answer(told), 'v2.28.0');
+    expect(asked.single.path, '/api/system-info');
+    // Another device now has the address
+    expect(await answer('<html>'), isNull);
+    expect(await answer('{"version": "1.0"}'), isNull);
+    expect(await answer('{"version": 3, "board_name": "x"}'), isNull);
+    expect(await answer(told, password: 'pw'), isNull);
+    expect(asked, hasLength(4));
+    // Or another frame does
+    const named =
+        '{"version": "v2.28.0", "board_name": "xiao_ee02", '
+        '"device_id": "aabbcc"}';
+    expect(await answer(named, id: 'aabbcc'), 'v2.28.0');
+    expect(await answer(named, id: 'ddeeff'), isNull);
+    expect(await answer(told, id: 'ddeeff'), 'v2.28.0');
+  });
 }

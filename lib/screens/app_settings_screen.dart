@@ -3,6 +3,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/server_provider.dart';
+import '../services/frame_details.dart';
 import '../services/server_client.dart';
 import '../widgets/keys_dialog.dart';
 import '../widgets/open_in_browser.dart';
@@ -38,6 +39,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
   void initState() {
     super.initState();
     _readVersion();
+    _readDetails();
   }
 
   @override
@@ -71,6 +73,23 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
       debugPrint('App version: $e');
     }
   }
+
+  /// Null until read
+  Set<FrameDetail>? _details;
+
+  Future<void> _readDetails() async {
+    final details = await FrameDetail.shown();
+    if (mounted) setState(() => _details = details);
+  }
+
+  Widget _detail(FrameDetail detail, String title) => SwitchListTile(
+    title: Text(title),
+    value: _details!.contains(detail),
+    onChanged: (shown) async {
+      setState(() => shown ? _details!.add(detail) : _details!.remove(detail));
+      await detail.show(shown);
+    },
+  );
 
   void _open(Widget page) =>
       Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
@@ -151,6 +170,14 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                     const ServerTokensScreen(),
                   ),
                 ],
+              ],
+            ),
+          if (_details != null)
+            SettingsGroup(
+              title: 'List of frames',
+              children: [
+                _detail(FrameDetail.battery, 'Battery level'),
+                _detail(FrameDetail.firmware, 'Firmware version'),
               ],
             ),
           SettingsGroup(

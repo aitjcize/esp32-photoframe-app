@@ -11,6 +11,7 @@ import 'package:esp32_photoframe_app/screens/devices_screen.dart';
 import 'package:esp32_photoframe_app/screens/provisioning_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/screens/wifi_qr_scan_screen.dart';
+import 'package:esp32_photoframe_app/services/frame_details.dart';
 import 'package:esp32_photoframe_app/services/frame_pictures.dart';
 import 'package:esp32_photoframe_app/services/hotspot_wifi.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
@@ -313,6 +314,157 @@ void main() {
       fake.failing.add('GET /api/devices');
       await openSignedIn(tester);
       expect(shown(tester, 'Study'), isNull);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('the firmware version', () {
+    const study = Device(name: 'Study', host: 'study.local', id: 'aabbcc');
+    late FakeServer fake;
+
+    setUp(() {
+      saved([study]);
+      fake = FakeServer();
+    });
+
+    DateTime ago(Duration time) => DateTime.now().subtract(time);
+
+    Future<void> openSignedIn(
+      WidgetTester tester,
+      String version, {
+      String when = 'seen_at',
+    }) async {
+      fake.frames = [
+        {
+          'id': 4,
+          'name': 'Study',
+          'host': '10.0.0.4',
+          'frame_id': 'aabbcc',
+          'firmware_version': version,
+          when: ago(const Duration(hours: 1)).toUtc().toIso8601String(),
+        },
+      ];
+      server = ServerProvider(client: fake.client);
+      await server!.connect('nas.local', 'admin', 'pw');
+      await open(tester);
+    }
+
+    Future<String?> kept() async => SavedDevices.firmware(
+      await SharedPreferences.getInstance(),
+      study,
+    )?.version;
+
+    Future<void> keep(String version, Duration told) =>
+        SavedDevices.rememberFirmware(
+          study,
+          FrameFirmware.of(version, ago(told))!,
+        );
+
+    testWidgets('of a frame that is up shows and is kept', (tester) async {
+      discovery
+        ..online = {'study.local'}
+        ..versions['study.local'] = 'v2.28.0';
+      await open(tester);
+      expect(find.text('v2.28.0'), findsOne);
+      expect(find.bySemanticsLabel(RegExp('Firmware v2.28.0')), findsOne);
+      expect(await kept(), 'v2.28.0');
+    });
+
+    testWidgets('of one asleep is what it said last', (tester) async {
+      await keep('v2.27.0', const Duration(days: 30));
+      await open(tester);
+      expect(find.text('v2.27.0'), findsOne);
+    });
+
+    testWidgets('of one asleep comes from the server', (tester) async {
+      await keep('v2.27.0', const Duration(hours: 5));
+      await openSignedIn(tester, 'v2.28.0');
+      expect(find.text('v2.28.0'), findsOne);
+      expect(await kept(), 'v2.28.0');
+    });
+
+    testWidgets('comes from a server that only dates the battery', (
+      tester,
+    ) async {
+      await openSignedIn(tester, 'v2.28.0', when: 'battery_reported_at');
+      expect(find.text('v2.28.0'), findsOne);
+    });
+
+    testWidgets('seen since beats the server', (tester) async {
+      await keep('v2.28.0', const Duration(minutes: 5));
+      await openSignedIn(tester, 'v2.27.0');
+      expect(find.text('v2.28.0'), findsOne);
+      expect(find.text('v2.27.0'), findsNothing);
+    });
+
+    testWidgets('the server does not know leaves the one kept', (tester) async {
+      await keep('v2.27.0', const Duration(hours: 5));
+      await openSignedIn(tester, '');
+      expect(find.text('v2.27.0'), findsOne);
+    });
+
+    testWidgets('is on the right of the battery', (tester) async {
+      await keep('v2.27.0', const Duration(hours: 5));
+      await SavedDevices.rememberBattery(
+        study,
+        FrameBattery.of(60, false, ago(const Duration(hours: 5))),
+      );
+      await open(tester);
+      final tile = tester.getRect(find.byType(FrameTile));
+      final battery = tester.getRect(find.text('60%'));
+      final version = tester.getRect(find.text('v2.27.0'));
+      expect(version.center.dy, closeTo(battery.center.dy, 1));
+      expect(version.left, greaterThan(battery.right));
+      expect(version.right, closeTo(tile.right - 8, 1));
+    });
+
+    testWidgets('and the battery can each be left out', (tester) async {
+      await keep('v2.27.0', const Duration(hours: 5));
+      await SavedDevices.rememberBattery(
+        study,
+        FrameBattery.of(60, false, ago(const Duration(hours: 5))),
+      );
+      await FrameDetail.battery.show(false);
+      await open(tester);
+      expect(find.text('v2.27.0'), findsOne);
+      expect(find.text('60%'), findsNothing);
+
+      Future<void> comeBack() async {
+        for (final active in [false, true]) {
+          discovery = FakeDiscovery();
+          await pumpScreen(
+            tester,
+            provider,
+            DevicesScreen(active: active, createDiscovery: () => discovery),
+          );
+          await tester.pumpAndSettle();
+        }
+      }
+
+      await FrameDetail.battery.show(true);
+      await FrameDetail.firmware.show(false);
+      await comeBack();
+      expect(find.text('v2.27.0'), findsNothing);
+      expect(find.text('60%'), findsOne);
+    });
+
+    testWidgets('a long one fits beside another in very large text', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      saved([study, const Device(name: 'Hall', host: 'hall.local')]);
+      await keep('v2.28.0-12-gabcdef0-dirty', const Duration(hours: 5));
+      await SavedDevices.rememberBattery(
+        study,
+        FrameBattery.of(100, false, ago(const Duration(hours: 5))),
+      );
+      await open(tester);
+      // Opening sets a size of its own
+      tester.view.physicalSize = const Size(320, 1400);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(FrameTile).first).width, lessThan(160));
+      expect(find.text('v2.28.0-12-gabcdef0-dirty'), findsOne);
       expect(tester.takeException(), isNull);
     });
   });

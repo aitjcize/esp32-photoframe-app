@@ -343,6 +343,28 @@ class FrameBattery {
   );
 }
 
+/// The firmware a frame last said it runs, kept like [FrameBattery].
+class FrameFirmware {
+  const FrameFirmware._(this.version, this.at);
+
+  final String version;
+
+  /// When the frame said so
+  final DateTime at;
+
+  /// Null for a frame that doesn't tell its [version]
+  static FrameFirmware? of(String version, DateTime at) =>
+      version.isEmpty ? null : FrameFirmware._(version, at);
+
+  Map<String, dynamic> toJson() => {
+    'version': version,
+    'at': at.toUtc().toIso8601String(),
+  };
+
+  static FrameFirmware? fromJson(Map<String, dynamic> json) =>
+      of(json['version'] as String, DateTime.parse(json['at'] as String));
+}
+
 class SensorInfo {
   /// In °C
   final double temperature;

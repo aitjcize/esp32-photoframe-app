@@ -35,6 +35,7 @@ class FrameTile extends StatelessWidget {
     this.picture,
     this.shape,
     this.battery,
+    this.firmware,
     this.heroTag,
     this.onTap,
     this.onOptions,
@@ -49,6 +50,9 @@ class FrameTile extends StatelessWidget {
 
   /// As it last said
   final FrameBattery? battery;
+
+  /// The version it last said it runs
+  final String? firmware;
   final String? heroTag;
   final VoidCallback? onTap;
   final VoidCallback? onOptions;
@@ -84,70 +88,110 @@ class FrameTile extends StatelessWidget {
             null => framed,
             final tag => Hero(tag: tag, child: framed),
           },
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Container(
-                  // Room for two lines of name, so that side by side the next
-                  // frames hang level
-                  constraints: BoxConstraints(minHeight: _labelHeight(context)),
-                  padding: const EdgeInsets.only(left: 8, bottom: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 2),
-                      Row(
+          Container(
+            // Room for two lines of name, so that side by side the next
+            // frames hang level
+            constraints: BoxConstraints(minHeight: _labelHeight(context)),
+            padding: const EdgeInsets.only(left: 8, bottom: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // As wide as the battery below it
-                          SizedBox(
-                            width: 14,
-                            child: Center(child: _marker(scheme)),
+                          Text(
+                            name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium,
                           ),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: Text(
-                              status.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              // As wide as the battery below it
+                              SizedBox(
+                                width: 14,
+                                child: Center(child: _marker(scheme)),
                               ),
-                            ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  status.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                      if (battery case final battery? when battery.recent) ...[
-                        const SizedBox(height: 2),
-                        // Only one that is up can tell that it is charging
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: BatteryLabel(
-                            status == FrameStatus.online
-                                ? battery
-                                : battery.asleep,
-                          ),
+                    ),
+                    if (onOptions != null)
+                      IconButton(
+                        onPressed: onOptions,
+                        tooltip: 'Options for $name',
+                        icon: Icon(
+                          Icons.more_vert,
+                          color: scheme.onSurfaceVariant,
                         ),
-                      ],
-                    ],
+                      ),
+                  ],
+                ),
+                ?_details(theme),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The battery on the left, and the version on the right, below the edge of
+  /// the picture.
+  Widget? _details(ThemeData theme) {
+    final battery = this.battery?.recent == true ? this.battery : null;
+    final firmware = this.firmware;
+    if (battery == null && firmware == null) return null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, right: 8),
+      child: LayoutBuilder(
+        builder: (context, box) => Row(
+          children: [
+            if (battery != null)
+              ConstrainedBox(
+                // Smaller only in very large text
+                constraints: BoxConstraints(maxWidth: box.maxWidth * .6),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  // Only one that is up can tell that it is charging
+                  child: BatteryLabel(
+                    status == FrameStatus.online ? battery : battery.asleep,
                   ),
                 ),
               ),
-              if (onOptions != null)
-                IconButton(
-                  onPressed: onOptions,
-                  tooltip: 'Options for $name',
-                  icon: Icon(Icons.more_vert, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 8),
+            if (firmware != null)
+              Expanded(
+                child: Text(
+                  firmware,
+                  semanticsLabel: 'Firmware $firmware',
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
-            ],
-          ),
-        ],
+              ),
+          ],
+        ),
       ),
     );
   }

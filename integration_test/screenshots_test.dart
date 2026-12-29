@@ -177,6 +177,7 @@ void main() {
       );
       frame.systemInfo['board_name'] = f.board;
       frame.systemInfo['device_id'] = f.host;
+      frame.systemInfo['version'] = 'v2.28.0';
       frame.battery!['battery_level'] = f.battery;
       frame.picture = await photo(f.photo);
       shown[f.host] = frame.picture!;
@@ -251,6 +252,8 @@ void main() {
             'display_type': 'spectra6',
             'battery_level': f.battery,
             'battery_reported_at': now,
+            'firmware_version': 'v2.28.0',
+            'seen_at': now,
             'bt_wake_ready': !f.awake,
             'picture_at': now,
             'photo_at': now,

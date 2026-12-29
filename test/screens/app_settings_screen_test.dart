@@ -1,4 +1,5 @@
 import 'package:esp32_photoframe_app/screens/app_settings_screen.dart';
+import 'package:esp32_photoframe_app/services/frame_details.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
@@ -30,6 +31,34 @@ void main() {
     await tapStar(tester);
     expect(browser.opened, [project]);
     expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('sets what the list says of each frame', (tester) async {
+    Future<void> openPage() async {
+      await pumpScreen(
+        tester,
+        providerFor(FakeFrame()),
+        AppSettingsScreen(key: UniqueKey(), bottomBar: const SizedBox()),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    bool isOn(String title) => tester
+        .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, title))
+        .value;
+
+    await openPage();
+    expect(isOn('Battery level'), isTrue);
+    expect(isOn('Firmware version'), isTrue);
+    await scrollToAndTap(tester, find.text('Firmware version'));
+    expect(isOn('Firmware version'), isFalse);
+    expect(await FrameDetail.shown(), {FrameDetail.battery});
+
+    await openPage();
+    expect(isOn('Battery level'), isTrue);
+    expect(isOn('Firmware version'), isFalse);
+    await scrollToAndTap(tester, find.text('Firmware version'));
+    expect(await FrameDetail.shown(), FrameDetail.values.toSet());
   });
 
   testWidgets('says where the project is without a browser', (tester) async {

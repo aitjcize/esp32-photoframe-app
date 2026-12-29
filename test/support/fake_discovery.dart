@@ -94,6 +94,12 @@ class FakeDiscovery extends DeviceDiscovery {
   @override
   Future<BatteryInfo?> battery(Device device) async => batteries[device.host];
 
+  /// The versions frames run, by host
+  final Map<String, String> versions = {};
+
+  @override
+  Future<String?> firmware(Device device) async => versions[device.host];
+
   /// The frames [findAwake] finds, by their setup hotspot.
   final Map<String, Device> awake = {};
 

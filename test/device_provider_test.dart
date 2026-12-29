@@ -770,6 +770,17 @@ void main() {
       expect(provider.battery, isNull);
     });
 
+    test('keeps the firmware version for the list of frames', () async {
+      provider = await connectedProvider(frame);
+      frame.systemInfo['version'] = 'v2.28.0';
+      await provider.refreshAll();
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        SavedDevices.firmware(prefs, provider.device!)?.version,
+        'v2.28.0',
+      );
+    });
+
     test('the battery of one frame is not shown for the next', () async {
       provider = await connectedProvider(frame);
       await provider.refreshAll();

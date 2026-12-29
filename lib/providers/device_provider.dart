@@ -550,6 +550,11 @@ class DeviceProvider extends ChangeNotifier {
     } catch (e) {
       debugPrint('Could not save how to wake the frame: $e');
     }
+    // For the list of frames
+    if (FrameFirmware.of(info.firmwareVersion, DateTime.now())
+        case final runs?) {
+      await SavedDevices.rememberFirmware(device, runs);
+    }
   }
 
   Future<_IdentityRead> _verifyWakeIdentity(

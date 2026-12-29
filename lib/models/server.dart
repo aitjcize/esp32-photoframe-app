@@ -90,6 +90,7 @@ class ServerFrame {
     this.firmware = '',
     this.online,
     this.battery,
+    this.seenAt,
     this.hasPassword = false,
     this.refused = false,
   });
@@ -153,6 +154,9 @@ class ServerFrame {
 
   /// As it last told the server. Null if it never did or has none
   final FrameBattery? battery;
+
+  /// When the frame last sent a request, which tells its [firmware] too
+  final DateTime? seenAt;
 
   /// Whether the server knows a password for it, and whether the frame refused
   /// what it has
@@ -218,6 +222,10 @@ class ServerFrame {
       (final num level, final at?) => FrameBattery.of(level.toInt(), false, at),
       _ => null,
     },
+    // Servers before 2.1 only say when it told its battery
+    seenAt:
+        DateTime.tryParse('${json['seen_at']}') ??
+        DateTime.tryParse('${json['battery_reported_at']}'),
     hasPassword: json['http_password_set'] == true,
     refused: json['auth_failed_at'] != null,
   );

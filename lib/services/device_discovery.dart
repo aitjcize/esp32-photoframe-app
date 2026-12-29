@@ -427,6 +427,24 @@ class DeviceDiscovery {
     }
   }
 
+  /// The version [device] runs, on the same terms.
+  Future<String?> firmware(Device device) async {
+    final response = await _ask(device, '/api/system-info');
+    if (response == null) return null;
+    try {
+      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      // Other devices have a version too, and another frame may have its old
+      // address. Old firmware tells no ID
+      final id = json['device_id'] ?? '';
+      final itself = device.id.isEmpty || id == '' || id == device.id;
+      return itself && json['board_name'] is String
+          ? json['version'] as String?
+          : null;
+    } catch (_) {
+      return null; // Not a frame
+    }
+  }
+
   Future<http.Response?> _ask(Device device, String path) async {
     if (device.isHotspot || device.password.isNotEmpty) return null;
     final client = http.Client();

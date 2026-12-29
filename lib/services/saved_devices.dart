@@ -145,6 +145,10 @@ class SavedDevices {
     });
     await checkWakeIdentity(device, info.deviceId);
     await cacheWakeRadio(device, info.deviceId, info.wakeRadio);
+    if (FrameFirmware.of(info.firmwareVersion, DateTime.now())
+        case final runs?) {
+      await rememberFirmware(device, runs);
+    }
   }
 
   // Separate from the device list so password saves and config refreshes
@@ -244,6 +248,29 @@ class SavedDevices {
     await (battery == null
         ? prefs.remove(key)
         : prefs.setString(key, jsonEncode(battery.toJson())));
+  }
+
+  static String _firmwareKey(Device device) => 'frame_firmware:${_id(device)}';
+
+  /// The firmware [device] last said it runs
+  static FrameFirmware? firmware(SharedPreferences prefs, Device device) {
+    try {
+      final kept = prefs.getString(_firmwareKey(device));
+      return kept == null
+          ? null
+          : FrameFirmware.fromJson(jsonDecode(kept) as Map<String, dynamic>);
+    } catch (e) {
+      debugPrint('Firmware of a frame: $e');
+      return null;
+    }
+  }
+
+  static Future<void> rememberFirmware(
+    Device device,
+    FrameFirmware firmware,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_firmwareKey(device), jsonEncode(firmware.toJson()));
   }
 
   // Setup knows the radio before the frame has an address to save it under.
@@ -409,7 +436,7 @@ class SavedDevices {
     final target = wakeTarget(prefs, old);
     final picture = await FramePictures.load(old);
     final hangs = shape(prefs, old), kept = panel(prefs, old);
-    final charge = battery(prefs, old);
+    final charge = battery(prefs, old), runs = firmware(prefs, old);
     await removeDevice(old);
     await addDevice(next);
     if (picture case (:final picture, :final at)?) {
@@ -418,6 +445,7 @@ class SavedDevices {
     if (hangs != null) await rememberShape(next, hangs);
     if (kept != null) await rememberPanel(next, kept);
     if (charge != null) await rememberBattery(next, charge);
+    if (runs != null) await rememberFirmware(next, runs);
     if (target != null && frameId.isNotEmpty && target.frameId == frameId) {
       await prefs.setStringList(_wakeKey(next), _targetValues(target));
     } else {
@@ -432,6 +460,7 @@ class SavedDevices {
     await prefs.remove(_shapeKey(device));
     await prefs.remove(_panelKey(device));
     await prefs.remove(_batteryKey(device));
+    await prefs.remove(_firmwareKey(device));
     await _secure.delete(key: _passwordKey(device));
     await _secure.delete(key: _hotspotPasswordKey(device));
     await FramePictures.remove(device);

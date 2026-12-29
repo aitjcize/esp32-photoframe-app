@@ -130,6 +130,13 @@ void main() {
     expect({for (final d in saved) d.password}, {'b', 'c'});
   });
 
+  test('a frame just set up is kept with its firmware version', () async {
+    const d = Device(name: 'A', host: 'a.local');
+    await SavedDevices.addSetUp(d, SystemInfo.fromJson({'version': 'v2.28.0'}));
+    final prefs = await SharedPreferences.getInstance();
+    expect(SavedDevices.firmware(prefs, d)?.version, 'v2.28.0');
+  });
+
   test('removing a frame removes its password', () async {
     const d = Device(name: 'A', host: 'a.local', password: 'pw');
     await SavedDevices.addDevice(d);
@@ -159,6 +166,7 @@ void main() {
     );
     await SavedDevices.rememberPanel(lan, panel);
     await SavedDevices.rememberBattery(lan, FrameBattery.of(70, true, at));
+    await SavedDevices.rememberFirmware(lan, FrameFirmware.of('v2.28.0', at)!);
     await SavedDevices.moveDevice(lan, moved, '');
     expect(await FramePictures.load(lan), isNull);
     final prefs = await SharedPreferences.getInstance();
@@ -169,6 +177,9 @@ void main() {
     expect(SavedDevices.battery(prefs, lan), isNull);
     final battery = SavedDevices.battery(prefs, moved)!;
     expect((battery.level, battery.charging, battery.at), (70, true, at));
+    expect(SavedDevices.firmware(prefs, lan), isNull);
+    final runs = SavedDevices.firmware(prefs, moved)!;
+    expect((runs.version, runs.at), ('v2.28.0', at));
     final kept = await FramePictures.load(moved);
     expect(kept?.picture, picture);
     expect(kept?.at.toUtc(), at);
@@ -177,5 +188,6 @@ void main() {
     expect(SavedDevices.shape(prefs, moved), isNull);
     expect(SavedDevices.panel(prefs, moved), isNull);
     expect(SavedDevices.battery(prefs, moved), isNull);
+    expect(SavedDevices.firmware(prefs, moved), isNull);
   });
 }
