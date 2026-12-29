@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../models/server.dart';
 import 'cron.dart';
 import 'picture_services.dart';
@@ -205,11 +207,13 @@ class ServerSchedules extends ServerSources {
 
   /// Tells the server what to show, once the frame has the schedules. It must
   /// read them first, unless it [hasThem]: it drops what is set for a schedule
-  /// at another URL.
+  /// at another URL. It also reads a frame that was just given its status
+  /// update URL ([gotStatusUrl]), to know that later if the owner clears it.
   Future<void> store(
     ServerClient client,
     List<ScheduleCard> cards, {
     bool hasThem = false,
+    bool gotStatusUrl = false,
   }) async {
     final changed = [
       for (final card in cards)
@@ -219,7 +223,15 @@ class ServerSchedules extends ServerSources {
                     _before[card.id] != card.url.trim()))
           (card, pick),
     ];
-    if (changed.isEmpty) return;
+    if (changed.isEmpty) {
+      if (hasThem || !gotStatusUrl) return;
+      try {
+        await client.readFrame(frame);
+      } on ServerException catch (e) {
+        debugPrint('Reading the frame: $e'); // It does with a later picture
+      }
+      return;
+    }
     if (!hasThem) await client.readFrame(frame);
     for (final (card, pick) in changed) {
       final source = sourceOf(pick.source);
@@ -269,12 +281,14 @@ String? statusUrlFor(String imageUrl) {
 /// [after], in which it is [current]; null to leave it. As on the server: the
 /// server's is filled in when a schedule starts to use it ([shown] are its
 /// image URLs there) and may manage the frame, and moves with it. It stays
-/// without one, and goes when another server's schedule takes over.
+/// without one, and goes when another server's schedule takes over. An empty one
+/// was cleared by the owner if the server [filled] it in before.
 String? newStatusUrl(
   String? current,
   List<Map<String, dynamic>> before,
   List<Map<String, dynamic>> after, {
   Set<String> shown = const {},
+  bool? filled,
 }) {
   if (current == null) return null; // Older firmware
   // Next to the image URLs, and whether that schedule may manage the frame
@@ -299,10 +313,13 @@ String? newStatusUrl(
       if (u.managed && shown.contains(u.url)) u.status,
   ];
   if (current.isEmpty) {
-    // Left empty by the owner, if the frame used the server before
+    if (filled == true) return null;
+    // From a server that doesn't tell: left empty by the owner, if the frame
+    // used it before
     final offered = {
-      for (final u in had)
-        if (u.managed) u.status,
+      if (filled == null)
+        for (final u in had)
+          if (u.managed) u.status,
     };
     return ours.where((status) => !offered.contains(status)).firstOrNull;
   }

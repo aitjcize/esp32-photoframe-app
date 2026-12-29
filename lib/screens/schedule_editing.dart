@@ -130,11 +130,17 @@ Future<void> _saveServerSchedules(
     );
   }
 
+  var gotStatusUrl = false;
   Future<void> store({required bool onServer}) async {
     try {
       await server.use(
         at: address,
-        (client) => edit.server.store(client, edit.cards, hasThem: onServer),
+        (client) => edit.server.store(
+          client,
+          edit.cards,
+          hasThem: onServer,
+          gotStatusUrl: gotStatusUrl,
+        ),
       );
     } on ServerException catch (e) {
       offer(
@@ -168,6 +174,7 @@ Future<void> _saveServerSchedules(
         for (final card in edit.cards)
           if (card.pick != null) card.url.trim(),
       },
+      filled: edit.server.frame.statusUrlFilled,
     );
     final error = await provider.updateConfig({
       'rotate_schedules': schedules,
@@ -179,6 +186,7 @@ Future<void> _saveServerSchedules(
           ? store(onServer: true)
           : offer(_notStored(error), send);
     }
+    gotStatusUrl = status != null && status.isNotEmpty;
     if (provider.device != device) return;
     if (error is FrameAsleepException) {
       return offer('Not saved: $error', send);

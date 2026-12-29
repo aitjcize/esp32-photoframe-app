@@ -91,6 +91,7 @@ class ServerFrame {
     this.online,
     this.battery,
     this.seenAt,
+    this.statusUrlFilled,
     this.hasPassword = false,
     this.refused = false,
   });
@@ -157,6 +158,10 @@ class ServerFrame {
 
   /// When the frame last sent a request, which tells its [firmware] too
   final DateTime? seenAt;
+
+  /// Whether the frame was ever given the server's status update URL. Null on
+  /// servers that don't say
+  final bool? statusUrlFilled;
 
   /// Whether the server knows a password for it, and whether the frame refused
   /// what it has
@@ -226,6 +231,7 @@ class ServerFrame {
     seenAt:
         DateTime.tryParse('${json['seen_at']}') ??
         DateTime.tryParse('${json['battery_reported_at']}'),
+    statusUrlFilled: json['status_url_filled'] as bool?,
     hasPassword: json['http_password_set'] == true,
     refused: json['auth_failed_at'] != null,
   );

@@ -68,6 +68,19 @@ void main() {
     expect(next(nasStatus, [unmanaged], [unmanaged, _at(home)]), homeStatus);
     expect(next(nasStatus, [unmanaged], [_at(home)]), homeStatus);
     expect(next(nasStatus, [unmanaged], [other]), '');
+    // A server that tells whether it filled it in before
+    String? told(bool filled, List<Map<String, dynamic>> before) =>
+        newStatusUrl(
+          '',
+          before,
+          [_at(nas), _at(nas)],
+          shown: {nas},
+          filled: filled,
+        );
+    expect(told(false, [_at(nas)]), nasStatus, reason: 'new to the setting');
+    expect(told(false, [storage]), nasStatus);
+    expect(told(true, [_at(nas)]), isNull, reason: 'cleared');
+    expect(told(true, [storage]), isNull, reason: 'cleared');
     // Signed out, no image URL is known as the server's
     final token = {..._at(nas, manage: false), 'access_token': 't'};
     expect(newStatusUrl(nasStatus, [_at(nas)], [other]), '');

@@ -466,6 +466,36 @@ void main() {
     expect(frame.config['status_url'], status);
   });
 
+  for (final filled in [false, true]) {
+    testWidgets('a frame that used the server before gets the status update '
+        'URL unless it had it: $filled', (tester) async {
+      frame.config['status_url'] = '';
+      server.frames.single['status_url_filled'] = filled;
+      await open(tester);
+      await tap(tester, find.text('Schedule 1'));
+      await pick(tester, 'Source', 'Server');
+      await tap(tester, find.text('Save'));
+      expect(
+        frame.patches.last['status_url'],
+        filled ? isNull : 'http://nas.local:9607/api/frame-status',
+      );
+    });
+  }
+
+  for (final failing in [false, true]) {
+    testWidgets('the server learns that the frame got its URL, also with no '
+        'photos chosen anew${failing ? ', if it can' : ''}', (tester) async {
+      frame.config['status_url'] = '';
+      server.frames.single['status_url_filled'] = false;
+      if (failing) server.failing.add('POST /api/devices/4/refresh');
+      await open(tester);
+      await tap(tester, find.text('Save'));
+      expect(frame.patches.last, contains('status_url'));
+      expect(writes(), ['POST /api/devices/4/refresh']);
+      expect(find.textContaining('does not know'), findsNothing);
+    });
+  }
+
   testWidgets('without the server the schedules are edited as before', (
     tester,
   ) async {
