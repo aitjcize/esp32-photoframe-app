@@ -85,6 +85,14 @@ class FrameAsleepException implements Exception {
   String toString() => message;
 }
 
+/// The frame took a request, and has not answered it in all that time.
+class FrameSilentException implements Exception {
+  const FrameSilentException();
+
+  @override
+  String toString() => 'It did not answer.';
+}
+
 /// Requests that act for the user wake a sleeping frame first, see [wake].
 /// Those the app makes by itself (keep-alive, refreshes, polling) must not,
 /// or the frame would never sleep.
@@ -176,8 +184,44 @@ class ApiClient {
   /// pass through the wrapper above.
   Map<String, String> get imageHeaders => _headersFor(Uri.parse('$baseUrl/'));
 
-  void dispose() {
-    _client.close();
+  /// The longest [finish] holds up [dispose]: a frame that lost its power
+  /// never answers.
+  static const _finishing = Duration(minutes: 2);
+  int _unfinished = 0;
+  bool _disposed = false;
+  bool _gaveUp = false;
+  Timer? _giveUp;
+
+  /// Runs [work], and stays open until it is done also when disposed
+  /// meanwhile, as closing would fail its requests.
+  Future<T> finish<T>(Future<T> Function() work) async {
+    _unfinished++;
+    try {
+      return await work();
+    } catch (_) {
+      if (_gaveUp) throw const FrameSilentException();
+      rethrow;
+    } finally {
+      if (--_unfinished == 0 && _disposed) {
+        _giveUp?.cancel();
+        _client.close();
+      }
+    }
+  }
+
+  /// Waits for what must [finish], unless [now].
+  void dispose({bool now = false}) {
+    if (now || _unfinished == 0) {
+      _disposed = true;
+      _giveUp?.cancel();
+      return _client.close();
+    }
+    if (_disposed) return;
+    _disposed = true;
+    _giveUp = Timer(_finishing, () {
+      _gaveUp = true;
+      _client.close();
+    });
   }
 
   Uri _uri(String path, [Map<String, String>? queryParams]) {

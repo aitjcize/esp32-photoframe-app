@@ -12,6 +12,8 @@ import 'package:esp32_photoframe_app/services/api_client.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
@@ -155,6 +157,50 @@ void main() {
       expect(frame.currentImage, 'Default/b.epdgz');
       expect(find.text('The frame shows the new picture'), findsOneWidget);
     });
+  });
+
+  group('leaving while the frame draws', () {
+    Future<void> leave(
+      WidgetTester tester, {
+      bool refused = false,
+      bool gone = false,
+    }) async {
+      final provider = await open(tester);
+      final drawn = Completer<void>();
+      frame.drawn = drawn.future;
+      await tester.tap(find.text('Next picture'));
+      await tester.pump();
+      expect(find.text('Updating…'), findsOneWidget);
+      if (gone) {
+        GoRouter.of(tester.element(find.byType(GalleryScreen))).go('/devices');
+        await tester.pumpAndSettle();
+        expect(find.byType(GalleryScreen), findsNothing);
+      }
+      provider.disconnect();
+      refused
+          ? drawn.completeError(http.ClientException('connection lost'))
+          : drawn.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    for (final gone in [false, true]) {
+      final when = gone ? 'afterwards' : 'on the way out';
+      testWidgets('says nothing if that works, $when', (tester) async {
+        await leave(tester, gone: gone);
+        expect(find.byType(SnackBar), findsNothing);
+        expect(frame.currentImage, 'Default/b.epdgz');
+      });
+
+      testWidgets('names the frame if that fails, $when', (tester) async {
+        await leave(tester, gone: gone, refused: true);
+        expect(
+          find.textContaining('Living room was not updated: '),
+          findsOneWidget,
+        );
+        expect(find.textContaining('connection lost'), findsOneWidget);
+      });
+    }
   });
 
   group('selection', () {

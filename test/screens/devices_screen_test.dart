@@ -22,6 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:universal_ble/universal_ble.dart';
 
@@ -694,6 +695,31 @@ void main() {
     expect(saved.single.name, 'Living room');
     expect(saved.single.host, 'frame');
   });
+
+  testWidgets(
+    'a frame left while it draws shows the picture in the list then',
+    (tester) async {
+      saved([const Device(name: 'Study', host: 'frame')]);
+      discovery.online = {'frame'};
+      await open(tester);
+      await tapAndSettle(tester, find.text('Study'));
+      final drawn = Completer<void>();
+      frame.drawn = drawn.future;
+      unawaited(provider.rotateImage());
+      await tester.pump();
+      discovery = FakeDiscovery()..online = {'frame'};
+      GoRouter.of(tester.element(find.text(routeMarker('/frame')))).pop();
+      await tester.pumpAndSettle();
+      expect(provider.device, isNull);
+      Uint8List? shown() =>
+          tester.widget<FrameTile>(find.byType(FrameTile)).picture;
+      final next = FakeFrame.pictureOf('Default/b.epdgz');
+      expect(shown(), isNot(next));
+      drawn.complete();
+      await tester.pumpAndSettle();
+      expect(shown(), next);
+    },
+  );
 
   testWidgets('a frame with no name keeps the advertised one', (tester) async {
     frame.systemInfo['device_name'] = '';

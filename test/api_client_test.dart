@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:esp32_photoframe_app/services/api_client.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -206,6 +207,83 @@ final _endpoints = <_Endpoint>[
 ];
 
 void main() {
+  group('a client that is disposed', () {
+    late _FrameClient inner;
+    late ApiClient api;
+    setUp(() {
+      inner = _FrameClient();
+      api = ApiClient(baseUrl: 'http://frame', client: inner);
+    });
+
+    test('closes at once when idle', () {
+      api.dispose();
+      expect(inner.closed, isTrue);
+    });
+
+    test('lets work finish first, also its later requests', () async {
+      final first = Completer<void>(), second = Completer<void>();
+      final done = api.finish(() async {
+        await first.future;
+        await api.rotate();
+        await second.future;
+      });
+      api.dispose();
+      first.complete();
+      await pumpEventQueue();
+      expect(inner.requests, ['/api/rotate']);
+      expect(inner.closed, isFalse);
+      second.complete();
+      await done;
+      expect(inner.closed, isTrue);
+    });
+
+    test('closes after work that failed', () async {
+      final work = Completer<void>();
+      final done = expectLater(
+        api.finish(() => work.future),
+        throwsA(isA<StateError>()),
+      );
+      api.dispose();
+      work.completeError(StateError('refused'));
+      await done;
+      expect(inner.closed, isTrue);
+    });
+
+    test('does not wait without end', () {
+      fakeAsync((async) {
+        final asked = Completer<void>();
+        Object? error;
+        api
+            .finish(() => asked.future)
+            .then(
+              (_) {},
+              onError: (Object e) {
+                error = e;
+              },
+            );
+        api.dispose();
+        async.elapse(const Duration(seconds: 90));
+        expect(inner.closed, isFalse);
+        async.elapse(const Duration(minutes: 1));
+        expect(inner.closed, isTrue);
+        // As closing does to its request
+        asked.completeError(http.ClientException('Connection closed'));
+        async.flushMicrotasks();
+        expect('$error', 'It did not answer.');
+      });
+    });
+
+    test('closes at once when the app ends', () {
+      fakeAsync((async) {
+        unawaited(api.finish(() => Completer<void>().future));
+        api.dispose();
+        api.dispose(now: true);
+        expect(inner.closed, isTrue);
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+  });
+
   for (final action in ['channel', 'check', 'install']) {
     testWidgets('a timed out $action request aborts before delayed delivery', (
       tester,
@@ -640,4 +718,20 @@ class _ClosingClient extends http.BaseClient {
 
   @override
   void close() => onClose();
+}
+
+/// Like a real one, it sends nothing once closed.
+class _FrameClient extends http.BaseClient {
+  final requests = <String>[];
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (closed) throw http.ClientException('Client is already closed.');
+    requests.add(request.url.path);
+    return http.StreamedResponse(Stream.value(utf8.encode('{}')), 200);
+  }
+
+  @override
+  void close() => closed = true;
 }

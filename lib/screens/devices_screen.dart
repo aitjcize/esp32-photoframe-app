@@ -95,11 +95,13 @@ class DevicesScreenState extends State<DevicesScreen>
   final _asked = <Device>{};
   StreamSubscription<List<Device>>? _sub;
   StreamSubscription<Set<String>>? _onlineSub;
+  StreamSubscription<Device>? _redrawnSub;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _redrawnSub = context.read<DeviceProvider>().redrawn.listen(_showRedrawn);
     _startLooking();
   }
 
@@ -182,6 +184,13 @@ class DevicesScreenState extends State<DevicesScreen>
       done.complete();
       if (mounted && widget.active) _startLooking();
     }
+  }
+
+  /// Shows the picture [device] was still drawing when it was left. With a
+  /// frame open, the list reads it when that closes.
+  Future<void> _showRedrawn(Device device) async {
+    final saved = await FramePictures.load(device);
+    if (saved != null) _showIfNewer(device, saved.picture, saved.at);
   }
 
   Future<void> _askForPictures() async {
@@ -1135,6 +1144,7 @@ class DevicesScreenState extends State<DevicesScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _redrawnSub?.cancel();
     if (_searching) _quitLooking();
     super.dispose();
   }

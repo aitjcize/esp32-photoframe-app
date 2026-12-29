@@ -752,7 +752,7 @@ class DeviceProvider extends ChangeNotifier {
     }
 
     _stopKeepAlive();
-    _apiClient?.dispose();
+    _releaseClient();
     // A late reply from the previous frame must not be taken for this one's
     _apiClient = null;
     // Settings shown for the previous frame say nothing about this one, and
@@ -1262,6 +1262,11 @@ class DeviceProvider extends ChangeNotifier {
   Future<void> _setWifiBinding(bool wifiOnly) =>
       wifiOnly ? _wifiBinding.hold(this) : _wifiBinding.release(this);
 
+  /// All hotspots share an address: what is still sent to one could reach the
+  /// next.
+  void _releaseClient() =>
+      _apiClient?.dispose(now: _device?.isHotspot ?? false);
+
   void disconnect() {
     _connection++;
     _setWifiBinding(false);
@@ -1271,7 +1276,7 @@ class DeviceProvider extends ChangeNotifier {
     _deviceOffline = false;
     _needsPassword = false;
     _clearLockout();
-    _apiClient?.dispose();
+    _releaseClient();
     _apiClient = null;
     _apiBaseUrl = null;
     _device = null;
@@ -1818,8 +1823,37 @@ class DeviceProvider extends ChangeNotifier {
     }
   }
 
-  /// Has the frame show its next picture; see [refreshPicture].
-  Future<void> rotateImage() async => _apiClient?.rotate();
+  /// Frames whose new picture is saved, after they were left while they drew
+  Stream<Device> get redrawn => _redrawn.stream;
+  final _redrawn = StreamController<Device>.broadcast();
+
+  /// Has the frame redraw its panel by [change], and reads the picture then.
+  /// Goes on when the frame is left meanwhile.
+  Future<void> redraw(Future<void> Function(ApiClient client) change) async {
+    final client = _apiClient, device = _device;
+    if (client == null || device == null) return;
+    await client.finish(() async {
+      await change(client);
+      try {
+        final picture = await client.getCurrentImage();
+        if (picture.isEmpty) return;
+        await FramePictures.save(device, picture, at: DateTime.now());
+        if (_disposed) return;
+        // It may also have been opened again
+        if (_device == device) {
+          _picture = picture;
+        } else {
+          _redrawn.add(device);
+        }
+      } catch (_) {
+        // Nothing to show: the last one stays
+      }
+    });
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Has the frame show its next picture.
+  Future<void> rotateImage() => redraw((client) => client.rotate());
 
   Future<void> _refreshBattery() async {
     final client = _apiClient!, device = _device;
@@ -2021,8 +2055,9 @@ class DeviceProvider extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _redrawn.close();
     _stopKeepAlive();
-    _apiClient?.dispose();
+    _apiClient?.dispose(now: true);
     _leaveHotspot();
     // A shared binding: one left held keeps the app bound for good
     _wifiBinding.release(this);

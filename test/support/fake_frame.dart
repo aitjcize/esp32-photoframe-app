@@ -194,6 +194,9 @@ class FakeFrame {
 
   /// Hold or drop a reply after the frame has already saved the selection.
   Future<void>? channelReply;
+
+  /// Hold the reply to a request for another picture, until it is drawn
+  Future<void>? drawn;
   Future<void>? installReply;
 
   /// Becomes [otaStatus] when the app asks the frame to check for updates.
@@ -410,6 +413,7 @@ class FakeFrame {
           headers: {'content-type': 'image/png'},
         );
       case 'POST /api/rotate':
+        await drawn;
         _rotate();
         return _json({'status': 'success'});
       case 'GET /api/albums':

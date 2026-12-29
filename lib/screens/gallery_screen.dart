@@ -10,7 +10,8 @@ import '../models/album.dart' show Album, PhotoInfo;
 import '../models/device.dart' show FrameStorage;
 import '../providers/device_provider.dart';
 import '../providers/server_provider.dart';
-import '../services/api_client.dart' show ApiException, FrameAsleepException;
+import '../services/api_client.dart'
+    show ApiClient, ApiException, FrameAsleepException;
 import '../services/saved_devices.dart';
 import '../services/server_sources.dart';
 import '../widgets/add_sheet.dart';
@@ -164,22 +165,29 @@ class _GalleryScreenState extends State<GalleryScreen> {
     }
   }
 
-  bool _updating = false;
+  // Several can be asked for: the frame draws one after the other
+  int _updates = 0;
 
   /// Has the frame redraw its panel by [change], and says how that went.
-  Future<void> _update(Future<void> Function(DeviceProvider) change) async {
+  Future<void> _update(Future<void> Function(ApiClient) change) async {
     final provider = context.read<DeviceProvider>();
     final messenger = ScaffoldMessenger.of(context);
-    setState(() => _updating = true);
+    final device = provider.device;
+    setState(() => _updates++);
     String? problem;
     try {
-      await change(provider);
-      await provider.refreshPicture();
+      await provider.redraw(change);
     } catch (e) {
       problem = '$e';
     }
-    if (!mounted) return;
-    setState(() => _updating = false);
+    if (mounted) setState(() => _updates--);
+    // Left meanwhile. The list shows the picture, but not that there is none
+    final left = !mounted || provider.device == null;
+    if (left) {
+      // Leaving one's hotspot cuts it off, which says nothing of the picture
+      if (problem == null || device == null || device.isHotspot) return;
+      if (!messenger.mounted) return;
+    }
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -187,13 +195,14 @@ class _GalleryScreenState extends State<GalleryScreen> {
           content: Text(
             problem == null
                 ? 'The frame shows the new picture'
-                : 'The frame was not updated: $problem',
+                : '${left ? device!.name : 'The frame'} was not updated: '
+                      '$problem',
           ),
         ),
       );
   }
 
-  Future<void> _nextPicture() => _update((provider) => provider.rotateImage());
+  Future<void> _nextPicture() => _update((client) => client.rotate());
 
   Future<void> _openAiGeneration() async {
     final imageBytes = await Navigator.push<Uint8List>(
@@ -334,9 +343,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
     if (!mounted || action == null) return;
     switch (action) {
       case _PhotoAction.show:
-        await _update(
-          (provider) => provider.apiClient!.displayByPath(image.filepath),
-        );
+        await _update((client) => client.displayByPath(image.filepath));
       case _PhotoAction.move:
         await _moveImages({image.filepath});
       case _PhotoAction.delete:
@@ -669,7 +676,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
               SliverToBoxAdapter(
                 child: NowShowing(
                   onNext: _offline ? null : _nextPicture,
-                  busy: _updating,
+                  busy: _updates > 0,
                 ),
               ),
             ],

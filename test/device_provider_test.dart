@@ -12,6 +12,7 @@ import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:esp32_photoframe_app/services/server_client.dart';
 import 'package:esp32_photoframe_app/services/stored_settings.dart';
+import 'package:esp32_photoframe_app/services/wifi_binding.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -959,6 +960,85 @@ void main() {
       expect(provider.config!.timezone, 'CST-8');
     });
 
+    test(
+      'a frame opened again while it draws shows the picture then',
+      () async {
+        provider = await connectedProvider(frame);
+        final drawn = Completer<void>();
+        frame.drawn = drawn.future;
+        final done = provider.rotateImage();
+        provider.disconnect();
+        await provider.connectToDevice(frameDevice);
+        drawn.complete();
+        await done;
+        expect(provider.picture, FakeFrame.pictureOf('Default/b.epdgz'));
+      },
+    );
+
+    test(
+      'two pictures asked for, then left: the list learns of both',
+      () async {
+        provider = await connectedProvider(frame);
+        final told = <Device>[];
+        provider.redrawn.listen(told.add);
+        final first = Completer<void>(), second = Completer<void>();
+        frame.drawn = first.future;
+        final one = provider.rotateImage();
+        await pumpEventQueue();
+        frame.drawn = second.future;
+        final two = provider.rotateImage();
+        await pumpEventQueue();
+        provider.disconnect();
+        // Another frame opened since is told nothing
+        const other = Device(name: 'B', host: 'b.local');
+        await provider.connectToDevice(other);
+        second.complete();
+        await two;
+        first.complete();
+        await one;
+        await pumpEventQueue();
+        expect(told, [frameDevice, frameDevice]);
+        expect(
+          (await FramePictures.load(frameDevice))?.picture,
+          FakeFrame.pictureOf(frame.currentImage),
+        );
+        expect(provider.picture, isNull);
+      },
+    );
+
+    test('leaving a hotspot frame ends what is sent to it', () async {
+      final clients = <_ClosableClient>[];
+      provider = DeviceProvider(
+        wifiBinding: WifiBinding((_) async {}),
+        hotspotWifi: FakeHotspotWifi(),
+        apiClientFactory: ({required baseUrl, required password}) {
+          final client = _ClosableClient(frame.client);
+          clients.add(client);
+          return ApiClient(
+            baseUrl: baseUrl,
+            password: password,
+            client: client,
+          );
+        },
+      );
+      for (final (device, closed) in [
+        (const Device(name: 'A', host: kHotspotHost), true),
+        (frameDevice, false),
+      ]) {
+        await provider.connectToDevice(device);
+        final drawn = Completer<void>();
+        frame.drawn = drawn.future;
+        final done = provider.rotateImage();
+        await pumpEventQueue();
+        final client = clients.last;
+        provider.disconnect();
+        expect(client.closed, closed, reason: device.name);
+        drawn.complete();
+        await done;
+        expect(client.closed, isTrue);
+      }
+    });
+
     test('rotateImage advances the current image', () async {
       provider = await connectedProvider(frame);
       await provider.rotateImage();
@@ -1155,4 +1235,18 @@ class _NeverClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) =>
       Completer<http.StreamedResponse>().future;
+}
+
+class _ClosableClient extends http.BaseClient {
+  _ClosableClient(this._inner);
+
+  final http.Client _inner;
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _inner.send(request);
+
+  @override
+  void close() => closed = true;
 }
