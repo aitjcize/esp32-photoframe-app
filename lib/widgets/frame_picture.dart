@@ -33,6 +33,11 @@ class FramePicture extends StatelessWidget {
        keepFaces = false,
        child = null;
 
+  static const _widestMat = 18.0, _widestMoulding = 6.0;
+
+  /// What the mat and moulding of a large one add to its width and height
+  static const widestBorder = 2 * (_widestMat + _widestMoulding);
+
   final ImageProvider? image;
 
   /// Width over height of the panel as it hangs. A frame shown a photo from
@@ -73,8 +78,8 @@ class FramePicture extends StatelessWidget {
     builder: (context, box) {
       final dark = Theme.of(context).brightness == Brightness.dark;
       final short = box.biggest.shortestSide;
-      final mat = (short * 0.07).clamp(3.0, 18.0);
-      final moulding = (short * 0.025).clamp(1.5, 6.0);
+      final mat = (short * 0.07).clamp(3.0, _widestMat);
+      final moulding = (short * 0.025).clamp(1.5, _widestMoulding);
       Widget blank([String? note]) => AspectRatio(
         aspectRatio: shape ?? 5 / 3,
         child: ColoredBox(

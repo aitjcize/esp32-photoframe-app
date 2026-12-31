@@ -174,12 +174,14 @@ class ServerClient {
             as Map<String, dynamic>,
       );
 
-  /// The picture the server last sent to [frame], if it kept one.
-  Future<Uint8List?> picture(ServerFrame frame) async {
+  /// The picture the server last sent to [frame], if it kept one. [large] is
+  /// as large as the panel; an older server sends the small one.
+  Future<Uint8List?> picture(ServerFrame frame, {bool large = false}) async {
     try {
       final body = await _authed(
         'GET',
         'devices/${frame.id}/picture',
+        query: large ? const {'size': 'large'} : null,
         bytes: true,
       );
       return (body! as Uint8List).isEmpty ? null : body as Uint8List;

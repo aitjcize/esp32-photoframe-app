@@ -40,6 +40,12 @@ class FakeServer {
   /// What it sent to frames last, by its number for them
   Map<int, List<int>> pictures = {};
 
+  /// Called before a large one is answered
+  void Function()? onLargePicture;
+
+  /// The same as large as the panel, where the server has them
+  Map<int, List<int>> largePictures = {};
+
   /// Holds back those pictures while set
   Future<void>? picturesGate;
 
@@ -235,7 +241,10 @@ class FakeServer {
     if (call == 'POST /api/ai/generate' && onMake != null) return onMake!();
     if (url.path.endsWith('/picture')) {
       await picturesGate;
-      return switch (pictures[int.parse(url.pathSegments[2])]) {
+      final id = int.parse(url.pathSegments[2]);
+      final large = url.queryParameters['size'] == 'large';
+      if (large) onLargePicture?.call();
+      return switch ((large ? largePictures[id] : null) ?? pictures[id]) {
         null => json({'error': 'no picture'}, 404),
         final bytes => http.Response.bytes(bytes, 200),
       };

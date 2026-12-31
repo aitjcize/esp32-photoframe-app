@@ -3,10 +3,13 @@ import 'package:provider/provider.dart';
 
 import '../models/firmware_update.dart';
 import '../providers/device_provider.dart';
+import '../providers/server_provider.dart';
+import '../screens/photo_view.dart';
 import 'frame_picture.dart';
 import 'frame_tile.dart';
 
-/// What the open frame shows now, and the button for the next picture.
+/// What the open frame shows now, larger when tapped, and the button for the
+/// next picture.
 class NowShowing extends StatelessWidget {
   const NowShowing({super.key, required this.onNext, required this.busy});
 
@@ -27,6 +30,7 @@ class NowShowing extends StatelessWidget {
         provider.picture,
         shape: provider.shape,
         note: noPictureYet,
+        semanticLabel: 'The picture on the frame',
       ),
     );
     return Padding(
@@ -39,7 +43,12 @@ class NowShowing extends StatelessWidget {
             height: 208,
             child: device == null
                 ? picture
-                : Hero(tag: framePictureTag(device), child: picture),
+                : GestureDetector(
+                    onTap: provider.picture == null
+                        ? null
+                        : () => _enlarge(context, provider),
+                    child: Hero(tag: framePictureTag(device), child: picture),
+                  ),
           ),
           Wrap(
             spacing: 16,
@@ -87,6 +96,31 @@ class NowShowing extends StatelessWidget {
               borderRadius: BorderRadius.circular(2),
             ),
         ],
+      ),
+    );
+  }
+
+  static void _enlarge(BuildContext context, DeviceProvider provider) {
+    final device = provider.device, picture = provider.picture;
+    if (device == null || picture == null) return;
+    final large = context.read<ServerProvider?>()?.largePicture(
+      // One added by its address doesn't have it yet
+      device.id.isEmpty
+          ? device.copyWith(id: provider.systemInfo?.deviceId)
+          : device,
+      picture,
+    );
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PhotoView<void>(
+          heroTag: framePictureTag(device),
+          image: MemoryImage(picture),
+          large: large?.then(
+            (bytes) => bytes == null ? null : MemoryImage(bytes),
+          ),
+          enlarge: false,
+        ),
       ),
     );
   }

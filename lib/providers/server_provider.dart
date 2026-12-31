@@ -264,6 +264,37 @@ class ServerProvider extends ChangeNotifier {
     }();
   }
 
+  /// [shown], the picture on [device], in more detail. Null if the server has
+  /// none, or last sent another one: the frame got this one elsewhere.
+  Future<Uint8List?> largePicture(Device device, Uint8List shown) async {
+    if (device.isHotspot) return null;
+    await ready;
+    if (!isConnected) return null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return await use((client) async {
+        final frame = matchServerFrame(
+          await client.frames(),
+          frameId: device.id.isEmpty
+              ? SavedDevices.wakeTarget(prefs, device)?.frameId ?? ''
+              : device.id,
+          host: device.address,
+        );
+        if (frame?.pictureAt == null) return null;
+        // The frame keeps the small one as it was sent. Compared again after,
+        // as the server may have got to the next picture by then.
+        Future<bool> same() async =>
+            listEquals(await client.picture(frame!), shown);
+        if (!await same()) return null;
+        final large = await client.picture(frame!, large: true);
+        return await same() ? large : null;
+      });
+    } on ServerException catch (e) {
+      debugPrint('Large picture: $e');
+      return null;
+    }
+  }
+
   /// Which of [devices] answer through the server.
   Future<Set<Device>> reachable(Iterable<Device> devices) =>
       _which(devices, (client, frame) => client.answers(frame));

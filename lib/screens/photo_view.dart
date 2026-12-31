@@ -20,6 +20,7 @@ class PhotoView<T> extends StatefulWidget {
     this.caption = '',
     this.onFrame = true,
     this.keepFaces = false,
+    this.enlarge = true,
     this.show,
     this.actions = const [],
   });
@@ -28,7 +29,7 @@ class PhotoView<T> extends StatefulWidget {
   final ImageProvider image;
 
   /// The same photo in more detail, shown in place of [image] once it is there
-  final ImageProvider? large;
+  final FutureOr<ImageProvider?> large;
   final String caption;
 
   /// Whether it is laid out as the open frame would show it, or whole
@@ -37,6 +38,9 @@ class PhotoView<T> extends StatefulWidget {
   /// Whether it is still to be cropped to the frame, with the faces in view.
   /// A frame doesn't look for them in the pictures it has.
   final bool keepFaces;
+
+  /// Whether it may fill the screen, or is shown no larger than it is
+  final bool enlarge;
 
   /// What the button that puts it on the frame pops with. Null: no button.
   final T? show;
@@ -50,18 +54,51 @@ class _PhotoViewState<T> extends State<PhotoView<T>> {
   late ImageProvider _image = widget.image;
   bool _asked = false;
 
+  /// How large [_image] is, once known
+  Size? _size;
+  ImageStream? _measured;
+  late final _measuring = ImageStreamListener((info, atOnce) {
+    final size = Size(info.image.width / 1, info.image.height / 1);
+    info.dispose();
+    if (size == _size) return;
+    _size = size;
+    if (!atOnce) setState(() {});
+  }, onError: (_, _) {});
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_asked) return;
     _asked = true;
-    if (widget.large case final large?) unawaited(_sharpen(large));
+    _measure();
+    if (widget.large != null) unawaited(_sharpen());
   }
 
-  Future<void> _sharpen(ImageProvider large) async {
+  void _measure() {
+    if (widget.enlarge) return;
+    _measured?.removeListener(_measuring);
+    final image = _measured = _image.resolve(
+      createLocalImageConfiguration(context),
+    );
+    image.addListener(_measuring);
+  }
+
+  @override
+  void dispose() {
+    _measured?.removeListener(_measuring);
+    super.dispose();
+  }
+
+  Future<void> _sharpen() async {
+    final large = await widget.large;
+    if (large == null || !mounted) return;
     var failed = false;
     await precacheImage(large, context, onError: (_, _) => failed = true);
-    if (mounted && !failed) setState(() => _image = large);
+    if (!mounted || failed) return;
+    setState(() {
+      _image = large;
+      _measure();
+    });
   }
 
   @override
@@ -101,14 +138,25 @@ class _PhotoViewState<T> extends State<PhotoView<T>> {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-                child: Hero(
-                  tag: widget.heroTag,
-                  // Looks for faces once it is there, not also on the way
-                  flightShuttleBuilder: (_, _, way, _, to) =>
-                      way == HeroFlightDirection.push
-                      ? picture(keepFaces: false)
-                      : (to.widget as Hero).child,
-                  child: picture(keepFaces: widget.keepFaces),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: switch (_size) {
+                      final size? => BoxConstraints(
+                        maxWidth: size.width + FramePicture.widestBorder,
+                        maxHeight: size.height + FramePicture.widestBorder,
+                      ),
+                      null => const BoxConstraints.expand(),
+                    },
+                    child: Hero(
+                      tag: widget.heroTag,
+                      // Looks for faces once it is there, not also on the way
+                      flightShuttleBuilder: (_, _, way, _, to) =>
+                          way == HeroFlightDirection.push
+                          ? picture(keepFaces: false)
+                          : (to.widget as Hero).child,
+                      child: picture(keepFaces: widget.keepFaces),
+                    ),
+                  ),
                 ),
               ),
             ),
