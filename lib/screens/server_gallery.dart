@@ -304,10 +304,14 @@ class ServerGalleryState extends State<ServerGallery> {
       if (widget.forFrame)
         for (final MapEntry(:key, :value) in all.entries)
           if (!sources.hasPhotos(key)) key: value,
-      // Of an account since removed
+      // Of an account since removed, or the page of this schedule: which one
+      // another would show is chosen on the server's web page
       if (widget.forFrame && _frame != null)
         for (final FrameSchedule(:key) in _frame!.schedules)
-          if (key.isNotEmpty && !all.containsKey(key)) key: sources.nameOf(key),
+          if (key.isNotEmpty &&
+              !all.containsKey(key) &&
+              (key != ServerSources.page || key == _current?.key))
+            key: sources.nameOf(key),
     };
   }
 
@@ -1863,8 +1867,10 @@ class ServerGalleryState extends State<ServerGallery> {
             spacing: 16,
             children: [
               Text(
-                'There is nothing to browse here: the server gets or makes a '
-                'picture each time a frame asks for one.',
+                _source == ServerSources.page
+                    ? pageElsewhere
+                    : 'There is nothing to browse here: the server gets or '
+                          'makes a picture each time a frame asks for one.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,

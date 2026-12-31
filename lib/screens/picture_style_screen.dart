@@ -8,6 +8,7 @@ import '../models/server.dart';
 import '../providers/server_provider.dart';
 import '../services/go_date.dart';
 import '../services/server_client.dart';
+import '../services/server_sources.dart';
 import '../widgets/frame_picture.dart';
 import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
@@ -319,8 +320,11 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
                 child: Text(
-                  'For every picture from your server, from the next one on. '
-                  'Weather and events here are examples.',
+                  frame.showsPage
+                      ? 'For photos from your server that are not on a page, '
+                            'from the next one on. $pageElsewhere'
+                      : 'For every picture from your server, from the next one '
+                            'on. Weather and events here are examples.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,

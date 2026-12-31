@@ -168,6 +168,10 @@ class ServerFrame {
   final bool hasPassword;
   final bool refused;
 
+  /// Whether it shows a page of widgets, always or for a schedule
+  bool get showsPage =>
+      source == 'page' || bindings.any((b) => b.source == 'page');
+
   /// Whether it hangs upright
   bool get portrait =>
       orientation.isEmpty ? height > width : orientation == 'portrait';

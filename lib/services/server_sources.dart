@@ -34,6 +34,10 @@ class ServerSources {
   final List<ServerConnection> connections;
   final List<ServerAlbum> albums;
 
+  /// The key of the pages of widgets. They are set up on the server's web
+  /// page, so one is only offered to what shows it already.
+  static const page = 'page';
+
   /// The key of the pictures the server makes with AI
   static const ai = 'ai_generation', web = 'url_proxy';
 
@@ -64,6 +68,7 @@ class ServerSources {
   /// The sources to choose from, by key, for something that has [current].
   Map<String, String> sources(String current) => {
     if (current.isEmpty) '': "The frame's usual photos",
+    if (current == page) page: kindOf(page),
     ..._builtIn,
     for (final MapEntry(key: source, value: label) in _providers.entries) ...{
       for (final c in connections.where((c) => c.source == source))
@@ -80,6 +85,7 @@ class ServerSources {
 
   bool _known(String key) =>
       key.isEmpty ||
+      key == page ||
       _builtIn.containsKey(key) ||
       _providers.containsKey(sourceOf(key));
 
@@ -121,7 +127,11 @@ class ServerSources {
   static String kindOf(String source) =>
       _providers[source] ??
       _builtIn[source] ??
-      (source == _calendar ? 'Google Calendar' : source);
+      switch (source) {
+        page => 'Page',
+        _calendar => 'Google Calendar',
+        _ => source,
+      };
 
   /// Whether it has photos to browse, rather than making or fetching one when
   /// a frame asks.
@@ -152,6 +162,10 @@ class ServerSources {
       if (picked.contains(a.id)) a.id,
   };
 }
+
+/// Said where the app has nothing more on a page
+const pageElsewhere =
+    'Pages are set up on the web page of your PhotoFrame server.';
 
 /// Whether [url] is where a frame fetches from the server that has its
 /// pictures at [imageUrl], and knows [urls] as its own.

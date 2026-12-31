@@ -103,6 +103,17 @@ void main() {
     expect(frame(), containsPair('use_device_parameter', true));
   });
 
+  testWidgets('says that it is not for pages', (tester) async {
+    const page = 'not on a page';
+    await open(tester);
+    expect(find.textContaining(page), findsNothing);
+    frame()['schedule_bindings'] = [
+      {'schedule_id': '00000001', 'source': 'page', 'page_id': 3},
+    ];
+    await open(tester);
+    expect(find.textContaining(page), findsOneWidget);
+  });
+
   testWidgets('is shown on the photo this frame shows, not another', (
     tester,
   ) async {

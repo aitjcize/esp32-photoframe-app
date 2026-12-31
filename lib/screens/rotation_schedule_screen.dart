@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/server.dart';
 import '../services/cron.dart';
 import '../services/server_schedules.dart';
+import '../services/server_sources.dart';
 import '../widgets/page_scaffold.dart';
 import '../widgets/picture_maker_fields.dart';
 import '../widgets/web_addresses.dart';
@@ -665,6 +666,10 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
         width: double.infinity,
         onChanged: (v) => setState(() => pick.source = v),
       ),
+      if (pick.source == ServerSources.page) ...[
+        const SizedBox(height: 12),
+        const Text(pageElsewhere),
+      ],
       if (ServerSchedules.usesAi(pick)) ...[
         const SizedBox(height: 12),
         FramePromptFields(

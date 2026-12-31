@@ -307,6 +307,25 @@ void main() {
     });
   });
 
+  testWidgets('a schedule with a page keeps it, and can leave it', (
+    tester,
+  ) async {
+    server.frames.single['schedule_bindings'] = [
+      {'schedule_id': '00000002', 'source': 'page', 'page_id': 3},
+    ];
+    await open(tester);
+    await tap(tester, find.text('Schedule 2'));
+    expect(find.text('Page'), findsOneWidget);
+    expect(find.textContaining('Pages are set up on the'), findsOneWidget);
+    await pick(tester, 'Source on your server', 'Gallery');
+    expect(find.textContaining('Pages are set up on the'), findsNothing);
+    await tap(tester, find.text('Save'));
+    expect(
+      server.bodies.whereType<Map>().map((b) => b['source']),
+      contains('gallery'),
+    );
+  });
+
   testWidgets('an older server keeps web addresses for itself', (tester) async {
     await open(tester);
     await tap(tester, find.text('Schedule 1'));

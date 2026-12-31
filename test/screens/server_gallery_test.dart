@@ -433,10 +433,46 @@ void main() {
     testWidgets('even one without photos to browse', (tester) async {
       await openServer(tester);
       await tap(tester, find.text('Immich · Home'));
+      // Pages are chosen on the server's web page
+      expect(find.text('Page'), findsNothing);
       await tap(tester, find.text('Fractal'));
       expect(find.textContaining('nothing to browse'), findsOneWidget);
       await tap(tester, find.text('Use for frame'));
       expect(find.text('Shown by this frame'), findsOneWidget);
+    });
+
+    testWidgets('and a page, which has nothing to browse either', (
+      tester,
+    ) async {
+      (server.frames.single['schedule_bindings']! as List).single['source'] =
+          'page';
+      await openServer(tester);
+      expect(find.text('Page'), findsOneWidget);
+      expect(find.textContaining('Pages are set up on the'), findsOneWidget);
+    });
+
+    testWidgets('and not the page of another schedule', (tester) async {
+      server.frameConfig = {
+        'rotate_schedules': [
+          schedule('00000001', '0 8 *'),
+          schedule('00000002', '0 20 *'),
+        ],
+      };
+      server.frames.single['schedule_bindings'] = [
+        {'schedule_id': '00000001', 'source': 'gallery'},
+        {'schedule_id': '00000002', 'source': 'page', 'page_id': 3},
+      ];
+      await openServer(tester);
+      await tap(tester, find.text('At 8:00 AM · Gallery'));
+      await tap(tester, find.widgetWithIcon(InkWell, Icons.expand_more));
+      expect(find.text('Fractal'), findsOneWidget);
+      expect(find.text('Page'), findsNothing);
+      await tap(tester, find.widgetWithText(ListTile, 'Gallery'));
+      await tester.ensureVisible(find.text('At 8:00 PM · Page'));
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('At 8:00 PM · Page'));
+      expect(find.text('Page'), findsOneWidget);
+      expect(find.textContaining('Pages are set up on the'), findsOneWidget);
     });
 
     testWidgets('and web addresses are asked for', (tester) async {
