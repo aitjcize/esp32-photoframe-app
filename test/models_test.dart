@@ -253,6 +253,8 @@ void main() {
     expect(isUpsideDown(0, 'seeedstudio_reterminal_e1002'), isFalse);
     expect(isUpsideDown(180, 'waveshare_photopainter_73'), isFalse);
     expect(isUpsideDown(0, 'waveshare_photopainter_73'), isTrue);
+    expect(isUpsideDown(180, 'paperlesspaper_openpaper7'), isFalse);
+    expect(isUpsideDown(0, 'paperlesspaper_openpaper7'), isTrue);
     // Not said by the frame, or a board its server doesn't know
     final config = DeviceConfig.fromJson(const {});
     expect(

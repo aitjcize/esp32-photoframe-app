@@ -385,8 +385,10 @@ class SensorInfo {
 
 /// How far a board turns its picture when it hangs as it is meant to:
 /// BOARD_HAL_DISPLAY_ROTATION_DEG in the firmware's board_*.h.
-int usualRotationOf(String board) =>
-    board == 'waveshare_photopainter_73' ? 180 : 0;
+int usualRotationOf(String board) => switch (board) {
+  'waveshare_photopainter_73' || 'paperlesspaper_openpaper7' => 180,
+  _ => 0,
+};
 
 /// Whether the picture is flipped from that. Firmware takes no other angle.
 /// A server may not know the board yet, nor then which way is up.
