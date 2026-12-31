@@ -221,6 +221,9 @@ class _OtaSectionState extends State<_OtaSection> {
   /// Versions the frame went back from and won't install by itself again
   List<String> _rolledBack = const [];
 
+  /// Why the last update it tried by itself didn't go through
+  String _autoError = '';
+
   static const _active = {'checking', 'downloading', 'installing'};
   bool get _busy => _pending || _active.contains(_state);
 
@@ -289,6 +292,7 @@ class _OtaSectionState extends State<_OtaSection> {
         _progress = (data['progress_percent'] as num?)?.toInt() ?? 0;
         _notice = refusal;
         _errorMessage = data['error_message'] as String? ?? '';
+        _autoError = data['auto_update_error'] as String? ?? '';
         _rolledBack = [
           for (final key in const [
             'rolled_back_version',
@@ -537,6 +541,15 @@ class _OtaSectionState extends State<_OtaSection> {
               "Firmware $version didn't start properly, so the frame went "
               "back to the one before. It won't install it by itself again, "
               'but you can.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        if (_autoError.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text(
+              "The last automatic update didn't go through: $_autoError. "
+              'The frame will try again.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),

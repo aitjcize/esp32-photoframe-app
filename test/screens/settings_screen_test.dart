@@ -1630,6 +1630,23 @@ void main() {
       expect(find.textContaining("dev-abcdef0 didn't start"), findsOne);
     });
 
+    testWidgets("says why an automatic update didn't go through", (
+      tester,
+    ) async {
+      frame.otaStatus = [
+        {
+          'state': 'idle',
+          'current_version': 'v2.21.0',
+          'auto_update_error': 'Battery too low to update (3510 mV)',
+        },
+      ];
+      await open(tester, 'Firmware');
+      expect(
+        find.textContaining("didn't go through: Battery too low to update"),
+        findsOne,
+      );
+    });
+
     testWidgets('an available update installs after confirmation', (
       tester,
     ) async {
