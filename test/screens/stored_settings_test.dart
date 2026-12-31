@@ -499,11 +499,15 @@ void main() {
     expect(find.text('Sleep schedule'), findsWidgets);
     await tester.tap(find.text('Rotation schedule'));
     await wait(tester);
-    await tester.tap(find.text('Schedule 1'));
+    await tester.tap(
+      find.widgetWithText(DropdownButtonFormField<int>, 'Every'),
+    );
+    await wait(tester);
+    await tester.tap(find.text('2').last);
     await wait(tester);
     await tester.tap(find.text('Save'));
     await wait(tester, 2);
-    expect(saved().single['rotate_interval'], 3600);
+    expect(saved().single['rotate_interval'], 7200);
     expect(saved().single, isNot(contains('rotate_cron')));
     expect(provider.config?.supportsCron, isFalse);
   });

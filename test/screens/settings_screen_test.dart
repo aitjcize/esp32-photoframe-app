@@ -844,11 +844,17 @@ void main() {
       );
       expect(screen.supportsCron, isFalse);
       expect(screen.sleep!.start, 22 * 60 + 30);
+      await tester.tap(
+        find.widgetWithText(DropdownButtonFormField<int>, 'Every'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(frame.patches.last, {
-        'rotate_cron': ['0 * *'],
-        'rotate_interval': 3600,
+        'rotate_cron': ['0 */2 *'],
+        'rotate_interval': 7200,
       });
     });
 
@@ -898,6 +904,10 @@ void main() {
       shrinkText(tester);
       await open(tester, 'Auto rotate');
       await tapTile(tester, 'Rotation schedule');
+      await tester.tap(find.text('Schedule 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Weekends'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(frame.patches.last.keys, ['rotate_schedules']);

@@ -140,10 +140,21 @@ void main() {
     expect(find.text('Newest first'), findsOneWidget);
   });
 
-  testWidgets('saving what is unchanged changes nothing on the server', (
+  /// Changes when a schedule rotates, and nothing about its photos.
+  Future<void> changeDays(WidgetTester tester) async {
+    if (find.text('Weekends').evaluate().isEmpty) {
+      await tap(tester, find.text('Schedule 1'));
+    }
+    await tap(tester, find.text('Weekends').first);
+  }
+
+  testWidgets('photos that are unchanged are not saved to the server', (
     tester,
   ) async {
     await open(tester);
+    final save = find.widgetWithText(TextButton, 'Save');
+    expect(tester.widget<TextButton>(save).onPressed, isNull);
+    await changeDays(tester);
     await tap(tester, find.text('Save'));
     expect(writes(), isEmpty);
     expect(sent()[1], containsPair('url', _serverUrl));
@@ -489,6 +500,7 @@ void main() {
       server.frames.single['status_url_filled'] = false;
       if (failing) server.failing.add('POST /api/devices/4/refresh');
       await open(tester);
+      await changeDays(tester);
       await tap(tester, find.text('Save'));
       expect(frame.patches.last, contains('status_url'));
       expect(writes(), ['POST /api/devices/4/refresh']);
@@ -504,6 +516,7 @@ void main() {
     expect(find.textContaining("can't be chosen now: it broke"), findsOne);
     await tap(tester, find.text('Schedule 2'));
     expect(find.text('Image URL'), findsOneWidget);
+    await changeDays(tester);
     await tap(tester, find.text('Save'));
     expect(sent()[1], containsPair('access_token', 'known-token'));
   });
@@ -515,7 +528,9 @@ void main() {
     await open(tester);
     await tap(tester, find.text('Schedule 2'));
     expect(find.widgetWithText(FilterChip, 'All photos'), findsNothing);
+    await changeDays(tester);
     await tap(tester, find.text('Save'));
+    expect(sent(), hasLength(2));
     expect(writes(), isEmpty);
   });
 
@@ -570,6 +585,12 @@ void main() {
     server.settingsGate = gate.future;
     // The bar never settles
     await open(tester, settle: false);
+    await tester.tap(find.text('Schedule 1'));
+    await tester.pump();
+    await tester.tap(find.text('Weekends'));
+    await tester.pump();
+    await tester.tap(find.text('Schedule 1'));
+    await tester.pump();
     await tester.tap(find.text('Schedule 2'));
     await tester.pump();
     expect(find.text('Image URL'), findsNothing);

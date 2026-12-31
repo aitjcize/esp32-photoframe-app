@@ -69,18 +69,29 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('saving unchanged returns the schedule as it was', (
+  testWidgets('saves only a change, or a schedule the frame lacks', (
     tester,
   ) async {
+    await open(tester, ['0 */12 *']);
+    expect(saveEnabled(tester), isFalse);
+    await tester.tap(find.text('Weekdays'));
+    await tester.pumpAndSettle();
+    expect(saveEnabled(tester), isTrue);
+    await tester.tap(find.text('Every day'));
+    await tester.pumpAndSettle();
+    expect(saveEnabled(tester), isFalse);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await open(tester, []);
+    expect(saveEnabled(tester), isTrue);
+  });
+
+  testWidgets('shows the schedule and when it next runs', (tester) async {
     await open(tester, ['0 */12 *']);
     expect(find.text('Schedule 1'), findsOneWidget);
     expect(find.text('Rotate every 12 hours, every day'), findsOneWidget);
     expect(find.text('Upcoming rotations'), findsOneWidget);
     expect(find.byType(Chip), findsNWidgets(4));
-    await save(tester);
-    expect(results, [
-      ['0 */12 *'],
-    ]);
   });
 
   testWidgets('backing out returns nothing', (tester) async {
@@ -274,8 +285,7 @@ void main() {
       // 12 minutes is not one of the preset steps.
       await open(tester, [intervalToCron(12 * 60)], supportsCron: false);
       expect(find.text('12'), findsOneWidget);
-      await save(tester);
-      expect(cronToInterval(results.single!), 12 * 60);
+      expect(saveEnabled(tester), isFalse);
     });
 
     testWidgets('a schedule that is not an interval starts at hourly', (
@@ -447,6 +457,10 @@ void main() {
       await tester.tap(find.text('Schedule 2'));
       await tester.pumpAndSettle();
       expect(find.text('Image URL'), findsNothing);
+      await tester.tap(find.text('Schedule 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Weekdays'));
+      await tester.pumpAndSettle();
       // Closed is only how it's shown: everything is saved
       await save(tester);
       expect(saved()[1], containsPair('url', 'http://ha.local/dash.png'));

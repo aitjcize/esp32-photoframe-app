@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../models/server.dart';
@@ -52,12 +54,17 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   ServerSchedules? _server;
   bool _loadingServer = false;
 
+  /// The schedules as they were opened, to save only a change. Empty when the
+  /// frame has none, and the one shown is new.
+  List<(ScheduleCard, String, ServerPick?)> _saved = const [];
+
   /// Why the server's photos can't be chosen
   String? _noServer;
 
   @override
   void initState() {
     super.initState();
+    var known = (widget.schedules ?? widget.initial).isNotEmpty;
     if (widget.schedules != null) {
       _cards = cardsFromSchedules(widget.schedules!);
     } else if (widget.supportsCron) {
@@ -66,11 +73,27 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
       // Pre-cron firmware only understands a single every-day interval. Derive
       // it from the current schedule and edit it with the simplified form, so
       // the user never builds something the device can't run.
-      final seconds = cronToInterval(widget.initial) ?? 3600;
-      _cards = [_intervalCard(seconds)];
+      final seconds = cronToInterval(widget.initial);
+      known = known && seconds != null;
+      _cards = [_intervalCard(seconds ?? 3600)];
       _open.add(_cards.single);
     }
+    if (known) _saved = [for (final c in _cards) (c, _textOf(c), null)];
     if (_withSettings && widget.loadServer != null) _loadServer();
+  }
+
+  String _textOf(ScheduleCard card) => jsonEncode(
+    _withSettings ? schedulesFromCards([card]) : compileCard(card),
+  );
+
+  bool get _changed {
+    if (_cards.length != _saved.length) return true;
+    for (final (i, (card, text, pick)) in _saved.indexed) {
+      final now = _cards[i].pick;
+      if (!identical(card, _cards[i]) || text != _textOf(card)) return true;
+      if (now == null ? pick != null : !now.sameAs(pick)) return true;
+    }
+    return false;
   }
 
   Future<void> _loadServer() async {
@@ -85,6 +108,10 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
                 'to it first, under Settings.'
           : null;
       _server?.adopt(_cards);
+      // The times may have been changed meanwhile
+      _saved = [
+        for (final (card, text, _) in _saved) (card, text, card.pick?.copy()),
+      ];
       if (_cards.where((c) => c.id == widget.toServer).firstOrNull
           case final card? when _server != null) {
         if (card.pick == null) _server!.use(card, _cards);
@@ -176,6 +203,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   // over the 7-rule budget, so only allow saving a schedule it will accept.
   bool get _canSave =>
       !_loadingServer &&
+      _changed &&
       _compiled.isNotEmpty &&
       _totalRules <= 7 &&
       _compiled.every(isValidCron) &&
