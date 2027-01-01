@@ -685,59 +685,29 @@ void main() {
 
       // This server is too old for it
       await users();
-      expect(find.text('AI agent, for pages'), findsNothing);
-      expect(find.text('AI agent, for pages and frames'), findsNothing);
+      expect(find.text('AI agent'), findsNothing);
       await tap(tester, find.text('None').last);
       await tap(tester, find.text('Cancel'));
 
       server.frames.first['page_id'] = null;
       await users();
-      await tap(tester, find.text('AI agent, for pages').last);
-      expect(find.textContaining("can't delete pages"), findsOneWidget);
+      await tap(tester, find.text('AI agent').last);
+      expect(find.textContaining('the names of your albums'), findsOneWidget);
       await type(tester, 'Name', 'Agent');
       await tap(tester, button('Create'));
       expect(bodyOf('POST /api/auth/tokens'), {
         'name': 'Agent',
         'device_id': null,
-        'scope': 'pages',
+        'scope': 'agent',
       });
       await tap(tester, find.text('Close'));
-      expect(find.textContaining('AI agent, for pages, since'), findsOneWidget);
+      expect(find.textContaining('AI agent, since'), findsOneWidget);
       // It can't be given to a frame
       await tap(tester, find.text('Agent'));
       expect(find.text('Frame of Agent'), findsNothing);
       await tap(tester, find.widgetWithText(TextButton, 'Revoke').last);
       expect(find.textContaining('no longer use your server'), findsOneWidget);
       await tap(tester, find.text('Cancel').last);
-
-      await tap(tester, find.text('New token'));
-      await tap(tester, find.byType(DropdownButtonFormField<int?>));
-      await tap(tester, find.text('AI agent, for pages and frames').last);
-      expect(find.textContaining('the names of your albums'), findsOneWidget);
-      await type(tester, 'Name', 'Helper');
-      await tap(tester, button('Create'));
-      expect(
-        server.calls.where((c) => c == 'POST /api/auth/tokens'),
-        hasLength(2),
-      );
-      await tap(tester, find.text('Close'));
-      expect(
-        find.textContaining('AI agent, for pages and frames, since'),
-        findsOneWidget,
-      );
-
-      await tap(tester, find.text('New token'));
-      await tap(tester, find.byType(DropdownButtonFormField<int?>));
-      await tap(tester, find.text('AI agent, for widgets').last);
-      expect(find.textContaining('with made-up data'), findsOneWidget);
-      await type(tester, 'Name', 'Maker');
-      await tap(tester, button('Create'));
-      expect(server.bodies[server.calls.lastIndexOf('POST /api/auth/tokens')], {
-        'name': 'Maker',
-        'device_id': null,
-        'scope': 'widgets',
-      });
-      await tap(tester, find.text('Close'));
     });
 
     testWidgets('say what went wrong', (tester) async {

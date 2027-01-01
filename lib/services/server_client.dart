@@ -1146,17 +1146,17 @@ class ServerClient {
   Future<String> frameToken(ServerFrame frame) =>
       createToken(frame.name, frame: frame.id);
 
-  /// A new token called [name], of [frame] or for an [agent]. The server doesn't
+  /// A new token called [name], of [frame] or for an AI [agent]. The server doesn't
   /// show it again.
   Future<String> createToken(
     String name, {
     int? frame,
-    AgentAccess? agent,
+    bool agent = false,
   }) async => _tokenIn(
     await _authed(
       'POST',
       'auth/tokens',
-      body: {'name': name, 'device_id': frame, 'scope': ?agent?.name},
+      body: {'name': name, 'device_id': frame, if (agent) 'scope': 'agent'},
     ),
   );
 
@@ -1169,7 +1169,7 @@ class ServerClient {
           name: t['name'] as String? ?? '',
           frame: (t['device_id'] as num?)?.toInt(),
           since: DateTime.tryParse(t['created_at'] as String? ?? ''),
-          agent: AgentAccess.values.asNameMap()[t['scope']],
+          agent: (t['scope'] as String? ?? '').isNotEmpty,
         ),
     ];
   }

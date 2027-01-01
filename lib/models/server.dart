@@ -640,20 +640,9 @@ typedef ServerToken = ({
   int? frame,
   DateTime? since,
 
-  /// What an AI agent may do with it, null for one of a frame
-  AgentAccess? agent,
+  /// Whether it is an AI agent's and not a frame's
+  bool agent,
 });
-
-/// What the token of an AI agent is for, by the server's name for it.
-enum AgentAccess {
-  pages('AI agent, for pages'),
-  frames('AI agent, for pages and frames'),
-  widgets('AI agent, for widgets');
-
-  const AgentAccess(this.label);
-
-  final String label;
-}
 
 /// Someone signed in to the server.
 typedef ServerSession = ({

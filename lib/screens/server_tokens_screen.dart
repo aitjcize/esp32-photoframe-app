@@ -151,7 +151,7 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
     final sure = await confirm(
       context,
       title: 'Revoke ${token.name}?',
-      text: token.agent != null
+      text: token.agent
           ? 'The AI agent that uses it can no longer use your server.'
           : '${frame ?? 'A frame that uses it'} gets no more pictures until '
                 'it has a new token.',
@@ -189,7 +189,7 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
     final since = token.since;
     return [
       switch (token.frame) {
-        _ when token.agent != null => token.agent!.label,
+        _ when token.agent => 'AI agent',
         null => 'No frame chosen',
         final id => _nameOf(id) ?? 'A frame that was removed',
       },
@@ -225,7 +225,7 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
                       ListTile(
                         title: Text(token.name),
                         subtitle: Text(_about(token)),
-                        onTap: token.agent != null ? null : () => _bind(token),
+                        onTap: token.agent ? null : () => _bind(token),
                         trailing: TextButton(
                           onPressed: () => _revoke(token),
                           child: const Text('Revoke'),
@@ -255,7 +255,7 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
   }
 }
 
-typedef _NewToken = ({String name, int? frame, AgentAccess? agent});
+typedef _NewToken = ({String name, int? frame, bool agent});
 
 class _NewTokenDialog extends StatefulWidget {
   const _NewTokenDialog({required this.frames});
@@ -270,12 +270,8 @@ class _NewTokenDialogState extends State<_NewTokenDialog> {
   final _name = TextEditingController();
   int? _frame;
 
-  // For an agent: below the number of any frame
-  static int _valueOf(AgentAccess agent) => -1 - agent.index;
-  AgentAccess? get _agent => switch (_frame) {
-    final id? when id < 0 => AgentAccess.values[-1 - id],
-    _ => null,
-  };
+  // No frame has this number
+  static const _agent = -1;
 
   @override
   void dispose() {
@@ -311,33 +307,19 @@ class _NewTokenDialogState extends State<_NewTokenDialog> {
               ),
             // An older server would make one for a frame
             if (widget.frames.any((f) => f.hasPages))
-              for (final agent in AgentAccess.values)
-                DropdownMenuItem(
-                  value: _valueOf(agent),
-                  child: Text(agent.label, overflow: TextOverflow.ellipsis),
-                ),
+              const DropdownMenuItem(value: _agent, child: Text('AI agent')),
           ],
           onChanged: (id) => setState(() => _frame = id),
         ),
-        if (_agent case final agent?)
-          Text(switch (agent) {
-            AgentAccess.pages =>
-              'Your agent can add, change and preview pages with it, and '
-                  'nothing else. Its previews have examples in place of your '
-                  'photos, calendars and Home Assistant, and it can\'t delete '
-                  'pages.',
-            AgentAccess.frames =>
-              'Your agent can also choose which page a frame shows, and what '
-                  'is on it. For that it sees the names of your albums, '
-                  'calendars and Home Assistant entities, but no photos, '
-                  'events or values. It can\'t delete pages or change other '
-                  'settings.',
-            AgentAccess.widgets =>
-              'Your agent can make widgets with it, see them with made-up '
-                  'data, and add them to your server or replace your own. It '
-                  'sees the names of the pages that have your widgets, and '
-                  'nothing else of yours.',
-          }, style: Theme.of(context).textTheme.bodySmall),
+        if (_frame == _agent)
+          Text(
+            'Your agent can make pages and widgets with it, and choose which '
+            'page a frame shows and what is on it. It sees the names of your '
+            'albums, calendars and Home Assistant entities for that, but no '
+            'photos, events or values. It can\'t delete anything or change '
+            'other settings.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
       ],
     ),
     actions: [
@@ -350,8 +332,8 @@ class _NewTokenDialogState extends State<_NewTokenDialog> {
             ? null
             : () => Navigator.pop(context, (
                 name: _name.text.trim(),
-                frame: _agent == null ? _frame : null,
-                agent: _agent,
+                frame: _frame == _agent ? null : _frame,
+                agent: _frame == _agent,
               )),
         child: const Text('Create'),
       ),
