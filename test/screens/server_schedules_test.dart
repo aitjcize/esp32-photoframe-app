@@ -223,6 +223,39 @@ void main() {
     });
   });
 
+  for (final own in <bool?>[null, false]) {
+    testWidgets('two photos go together as set for a schedule, or else for '
+        'the frame: $own', (tester) async {
+      server.frames.single.addAll({'page_id': null, 'enable_collage': true});
+      if (own != null) {
+        (server.frames.single['schedule_bindings'] as List).single['collage'] =
+            own;
+      }
+      await open(tester);
+      await tap(tester, find.text('Schedule 2'));
+      final collage = find.widgetWithText(SwitchListTile, 'Collage');
+      final shown = own ?? true;
+      expect(tester.widget<SwitchListTile>(collage).value, shown);
+      await tap(tester, collage);
+      await tap(tester, find.text('Save'));
+      expect(
+        server.bodies.whereType<Map>().firstWhere(
+          (b) => b.containsKey('rotation_order'),
+        ),
+        containsPair('collage', !shown),
+      );
+    });
+  }
+
+  testWidgets('a server with one collage setting per frame has it there', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, find.text('Schedule 2'));
+    expect(find.text('Order'), findsWidgets);
+    expect(find.text('Collage'), findsNothing);
+  });
+
   testWidgets('AI generation needs a server with a key', (tester) async {
     await open(tester);
     await tap(tester, find.text('Schedule 1'));

@@ -1020,6 +1020,7 @@ class ServerGalleryState extends State<ServerGallery> {
                   ServerPick(
                     now.key,
                     order: now.order,
+                    collage: now.collage,
                     albums: [...now.albums],
                     prompt: now.prompt,
                     addresses: now.addresses?.join('\n'),

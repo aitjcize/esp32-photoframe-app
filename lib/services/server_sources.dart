@@ -263,6 +263,7 @@ class FrameSchedule {
     this.from = PicturesFrom.server,
     this.key = '',
     this.order = 'random',
+    this.collage,
     this.own = false,
     this.albums = const {},
     this.kept = const {},
@@ -281,6 +282,9 @@ class FrameSchedule {
   /// The source on the server, and the order of its photos
   final String key;
   final String order;
+
+  /// Whether two of them go together. Null if the server is too old for that.
+  final bool? collage;
 
   /// Whether the source and albums are its own, not the frame's usual ones
   final bool own;
@@ -373,6 +377,7 @@ class FrameSources {
                     cron: s.cron,
                     key: s.key,
                     order: s.order,
+                    collage: s.collage,
                     own: !_hasUsual(s),
                     albums: _with(sources, s.key, s.albums, albums),
                     kept: _with(sources, s.key, s.kept, albums),
@@ -407,6 +412,7 @@ class FrameSources {
       source: sources.sourceOf(key),
       connection: sources.connectionOf(key),
       order: schedule.order,
+      collage: sources.hasPhotos(key) ? schedule.collage : null,
       prompt: prompt,
       addresses: addresses,
       page: page?.page,
@@ -574,6 +580,7 @@ class FrameSources {
             ? sources.keyOf(frame.source, frame.connection)
             : sources.keyOf(own.source, own.connection),
         order: own?.order ?? frame.order,
+        collage: frame.collageOf(own),
         own: own != null,
         albums: own == null ? kept : sources.pickedOf(own.source, kept),
         kept: kept,

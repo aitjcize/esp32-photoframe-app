@@ -77,6 +77,7 @@ class ServerSchedules extends ServerSources {
       picks[b.schedule] = ServerPick(
         sources.keyOf(b.source, b.connection),
         order: b.order,
+        collage: frame.collageOf(b),
         albums: await client.scheduleAlbums(frame, b.schedule),
         prompt: usablePrompt(
           b.prompt == null || b.prompt!.text.isEmpty ? frame.prompt : b.prompt!,
@@ -127,6 +128,7 @@ class ServerSchedules extends ServerSources {
   /// One of [source] for a schedule that had none
   ServerPick _newPick(String source) => ServerPick(
     source,
+    collage: frame.collageOf(null),
     prompt: usablePrompt(frame.prompt, makers),
     addresses: frame.addresses?.join('\n'),
     page: frame.page,
@@ -215,6 +217,7 @@ class ServerSchedules extends ServerSources {
           source: source,
           connection: connectionOf(pick.source),
           order: pick.order,
+          collage: ordered(pick) ? pick.collage : null,
           prompt: ServerSources.usesAi(pick) ? pick.prompt : null,
           addresses: switch (pick.addresses) {
             final text? when ServerSources.usesWeb(pick) => addressesIn(text),

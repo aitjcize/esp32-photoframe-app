@@ -230,6 +230,7 @@ Map<String, dynamic> photosFrom(ServerSources sources, ServerPick pick) => {
     // Without those kept of another source, which the server would refuse
     'album_ids': [...sources.chosen(pick)],
     'rotation_order': pick.order,
+    if (pick.collage == true) 'collage': true,
   },
   if (ServerSources.usesAi(pick)) ...{
     'ai_provider': pick.prompt.maker,
@@ -257,6 +258,7 @@ ServerPick pickFrom(
     final String order when order.isNotEmpty => order,
     _ => 'random',
   },
+  collage: photos?['collage'] == true,
   albums: [
     for (final id in photos?['album_ids'] as List? ?? const [])
       (id as num).toInt(),

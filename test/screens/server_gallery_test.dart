@@ -420,6 +420,24 @@ void main() {
       expect(find.text('This frame shows Immich · Home'), findsOneWidget);
     });
 
+    testWidgets('and keeps its collages with photos from elsewhere', (
+      tester,
+    ) async {
+      final frame = server.frames.firstWhere((f) => f['id'] == 4);
+      frame['page_id'] = null;
+      (frame['schedule_bindings'] as List).cast<Map>().firstWhere(
+        (b) => b['schedule_id'] == '00000001',
+      )['collage'] = true;
+      await openServer(tester);
+      await tap(tester, find.text('Immich · Home'));
+      await tap(tester, find.widgetWithText(ListTile, 'Gallery'));
+      await tap(tester, find.text('Use for frame'));
+      final call = server.calls.lastIndexOf(
+        'PUT /api/devices/4/schedules/00000001',
+      );
+      expect(server.bodies[call], containsPair('collage', true));
+    });
+
     testWidgets('until it goes back to the usual photos of the frame', (
       tester,
     ) async {

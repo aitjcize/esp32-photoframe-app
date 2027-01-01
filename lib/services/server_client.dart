@@ -1119,6 +1119,7 @@ class ServerClient {
         'source': binding.source,
         'image_connection_id': binding.connection,
         'rotation_order': binding.order,
+        'collage': ?binding.collage,
         if (prompt != null) ..._promptJson(prompt),
         'image_urls': ?binding.addresses,
         'page_id': ?binding.page,

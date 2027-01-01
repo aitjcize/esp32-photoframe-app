@@ -107,7 +107,9 @@ class _LookState extends State<_Look> {
       if (_frame case final frame?)
         SettingRow(
           'Picture style',
-          'Collage, date, weather and events',
+          frame.hasPages
+              ? 'Date, weather and events'
+              : 'Collage, date, weather and events',
           onTap: () =>
               openSettingsPage(context, PictureStyleScreen(frame: frame)),
         ),

@@ -102,6 +102,17 @@ class ServerSourceFields extends StatelessWidget {
             ],
             onChanged: (order) => _change(() => pick.order = order!),
           ),
+          if (pick.collage case final collage?)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Collage'),
+              subtitle: const Text(
+                'Two portrait photos share a wide space, and two landscape '
+                'photos a tall one',
+              ),
+              value: collage,
+              onChanged: (on) => _change(() => pick.collage = on),
+            ),
         ],
       ],
     );

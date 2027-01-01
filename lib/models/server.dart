@@ -197,6 +197,24 @@ class ServerFrame {
     return portrait ? short / long : long / short;
   }
 
+  /// Whether two photos go together on a schedule with [binding]. Null on a
+  /// server that only has that for the whole frame: it came with pages.
+  bool? collageOf(ServerBinding? binding) =>
+      hasPages ? binding?.collage ?? style.collage : null;
+
+  /// Whether the setting of the whole frame says so for some photos: of the
+  /// frame's own source, or any on a server that has no other
+  bool get hasCollage =>
+      !hasPages ||
+      !const {
+        '',
+        'page',
+        'url_proxy',
+        'ai_generation',
+        'fractal',
+        'dla',
+      }.contains(source);
+
   /// As the app would save it
   Device get asDevice {
     final at = RegExp(r'^([^:]+):(\d+)$').firstMatch(host);
@@ -276,6 +294,7 @@ class ServerBinding {
     required this.source,
     this.connection,
     this.order = 'random',
+    this.collage,
     this.prompt,
     this.addresses,
     this.page,
@@ -288,6 +307,9 @@ class ServerBinding {
   /// Null: every account of [source]
   final int? connection;
   final String order;
+
+  /// Whether two photos go together. Null: as set for the frame
+  final bool? collage;
 
   /// What the server makes for it with AI. Null or without a text: as set for
   /// the frame.
@@ -305,6 +327,7 @@ class ServerBinding {
     source: json['source'] as String? ?? '',
     connection: (json['image_connection_id'] as num?)?.toInt(),
     order: json['rotation_order'] as String? ?? 'random',
+    collage: json['collage'] as bool?,
     prompt: _promptIn(json),
     addresses: _addressesOf(json),
     page: (json['page_id'] as num?)?.toInt(),

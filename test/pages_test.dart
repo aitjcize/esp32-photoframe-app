@@ -339,6 +339,7 @@ void main() {
         'connection_id': 4,
         'album_ids': [2, 5],
         'rotation_order': 'newest_first',
+        'collage': true,
       },
       {
         'source': 'immich',

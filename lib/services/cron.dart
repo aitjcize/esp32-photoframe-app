@@ -260,6 +260,7 @@ class ServerPick {
   ServerPick(
     this.source, {
     this.order = 'random',
+    this.collage,
     List<int>? albums,
     this.prompt = noPrompt,
     this.addresses,
@@ -272,6 +273,10 @@ class ServerPick {
   /// account of a kind ('any:immich'), or '' for the frame's usual one.
   String source;
   String order; // random | oldest_first | newest_first
+
+  /// Whether two photos go together to fill a space. Null if the server is too
+  /// old to have that here.
+  bool? collage;
 
   /// The albums chosen of every source it had, so that it can return to one.
   /// None of the present source: every photo of it.
@@ -291,6 +296,7 @@ class ServerPick {
   ServerPick copy() => ServerPick(
     source,
     order: order,
+    collage: collage,
     albums: [...albums],
     prompt: prompt,
     addresses: addresses,
@@ -302,6 +308,7 @@ class ServerPick {
       o != null &&
       source == o.source &&
       order == o.order &&
+      collage == o.collage &&
       prompt == o.prompt &&
       addresses == o.addresses &&
       page == o.page &&

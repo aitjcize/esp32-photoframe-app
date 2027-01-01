@@ -126,7 +126,11 @@ class _ServerFrameScreenState extends State<ServerFrameScreen> {
             children: [
               ListTile(
                 title: const Text('Picture style'),
-                subtitle: const Text('Collage, date, weather and events'),
+                subtitle: Text(
+                  frame.hasPages
+                      ? 'Date, weather and events'
+                      : 'Collage, date, weather and events',
+                ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(
                   context,
