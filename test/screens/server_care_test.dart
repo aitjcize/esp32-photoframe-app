@@ -587,7 +587,7 @@ void main() {
 
     testWidgets('are listed, given to a frame and revoked', (tester) async {
       await open(tester, const AppSettingsScreen(bottomBar: SizedBox()));
-      await tap(tester, find.text('Frame access tokens'));
+      await tap(tester, find.text('Access tokens'));
       expect(find.textContaining('No frame chosen, since'), findsOneWidget);
       expect(find.text('A frame that was removed'), findsOneWidget);
 
@@ -644,6 +644,39 @@ void main() {
       expect(find.text('Kitchen'), findsOneWidget);
     });
 
+    testWidgets('can be for an agent that builds pages', (tester) async {
+      Future<void> users() async {
+        await open(tester, const ServerTokensScreen());
+        await tap(tester, find.text('New token'));
+        await tap(tester, find.byType(DropdownButtonFormField<int?>));
+      }
+
+      // This server is too old for it
+      await users();
+      expect(find.text('AI agent, for pages'), findsNothing);
+      await tap(tester, find.text('None').last);
+      await tap(tester, find.text('Cancel'));
+
+      server.frames.first['page_id'] = null;
+      await users();
+      await tap(tester, find.text('AI agent, for pages').last);
+      expect(find.textContaining("can't delete pages"), findsOneWidget);
+      await type(tester, 'Name', 'Agent');
+      await tap(tester, button('Create'));
+      expect(bodyOf('POST /api/auth/tokens'), {
+        'name': 'Agent',
+        'device_id': null,
+        'scope': 'pages',
+      });
+      await tap(tester, find.text('Close'));
+      expect(find.textContaining('AI agent, for pages, since'), findsOneWidget);
+      // It can't be given to a frame
+      await tap(tester, find.text('Agent'));
+      expect(find.text('Frame of Agent'), findsNothing);
+      await tap(tester, find.widgetWithText(TextButton, 'Revoke').last);
+      expect(find.textContaining('no longer build pages'), findsOneWidget);
+    });
+
     testWidgets('say what went wrong', (tester) async {
       server.failing.add('GET /api/auth/tokens');
       await open(tester, const ServerTokensScreen());
@@ -672,13 +705,13 @@ void main() {
     testWidgets('notice a login that ended', (tester) async {
       await open(tester, const AppSettingsScreen(bottomBar: SizedBox()));
       server.tokens.clear();
-      await tap(tester, find.text('Frame access tokens'));
+      await tap(tester, find.text('Access tokens'));
       expect(provider.isConnected, isFalse);
     });
 
     testWidgets('are all revoked with every login', (tester) async {
       await open(tester, const AppSettingsScreen(bottomBar: SizedBox()));
-      await tap(tester, find.text('Frame access tokens'));
+      await tap(tester, find.text('Access tokens'));
       await tap(tester, find.text('Revoke all tokens'));
       await tap(tester, button('Revoke all'));
       expect(server.calls, contains('POST /api/auth/rotate-secret'));

@@ -9,7 +9,8 @@ import '../widgets/dialogs.dart';
 import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 
-/// The tokens with which frames fetch their pictures from the server.
+/// The tokens with which frames fetch their pictures from the server, and
+/// agents build pages on it.
 class ServerTokensScreen extends StatefulWidget {
   const ServerTokensScreen({super.key});
 
@@ -72,13 +73,17 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
       _frames.where((f) => f.id == frame).firstOrNull?.name;
 
   Future<void> _create() async {
-    final wanted = await showDialog<({String name, int? frame})>(
+    final wanted = await showDialog<_NewToken>(
       context: context,
       builder: (_) => _NewTokenDialog(frames: _frames),
     );
     if (wanted == null || !mounted) return;
     await _do('Not created', (c) async {
-      final token = await c.createToken(wanted.name, frame: wanted.frame);
+      final token = await c.createToken(
+        wanted.name,
+        frame: wanted.frame,
+        forPages: wanted.forPages,
+      );
       if (mounted) await _show(token);
     });
   }
@@ -146,9 +151,10 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
     final sure = await confirm(
       context,
       title: 'Revoke ${token.name}?',
-      text:
-          '${frame ?? 'A frame that uses it'} gets no more pictures until it '
-          'has a new token.',
+      text: token.forPages
+          ? 'The AI agent that uses it can no longer build pages.'
+          : '${frame ?? 'A frame that uses it'} gets no more pictures until '
+                'it has a new token.',
       yes: 'Revoke',
     );
     if (!sure || !mounted) return;
@@ -160,7 +166,8 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
       context,
       title: 'Revoke all tokens?',
       text:
-          'No frame gets pictures until it has a new token, and everyone has '
+          'No frame gets pictures and no AI agent builds pages until it has a '
+          'new token, and everyone has '
           'to sign in again, you too.',
       yes: 'Revoke all',
     );
@@ -182,6 +189,7 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
     final since = token.since;
     return [
       switch (token.frame) {
+        _ when token.forPages => 'AI agent, for pages',
         null => 'No frame chosen',
         final id => _nameOf(id) ?? 'A frame that was removed',
       },
@@ -194,7 +202,7 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
   Widget build(BuildContext context) {
     final tokens = _tokens;
     return PageScaffold(
-      appBar: AppBar(title: const Text('Frame access tokens')),
+      appBar: AppBar(title: const Text('Access tokens')),
       body: _error != null
           ? LoadProblem(_error!, onRetry: _load)
           : tokens == null
@@ -207,8 +215,8 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
                   child: Text(
                     'A frame fetches its pictures with a token. The app gives '
                     'it one when you choose the server as its source, so you '
-                    'only need this page to set one up by hand or to take '
-                    'one back.',
+                    'only need this page to set one up by hand, to let an AI '
+                    'agent build pages, or to take one back.',
                   ),
                 ),
                 SettingsGroup(
@@ -217,7 +225,7 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
                       ListTile(
                         title: Text(token.name),
                         subtitle: Text(_about(token)),
-                        onTap: () => _bind(token),
+                        onTap: token.forPages ? null : () => _bind(token),
                         trailing: TextButton(
                           onPressed: () => _revoke(token),
                           child: const Text('Revoke'),
@@ -247,6 +255,8 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
   }
 }
 
+typedef _NewToken = ({String name, int? frame, bool forPages});
+
 class _NewTokenDialog extends StatefulWidget {
   const _NewTokenDialog({required this.frames});
 
@@ -259,6 +269,9 @@ class _NewTokenDialog extends StatefulWidget {
 class _NewTokenDialogState extends State<_NewTokenDialog> {
   final _name = TextEditingController();
   int? _frame;
+
+  // Not the number of a frame
+  static const _pages = 0;
 
   @override
   void dispose() {
@@ -284,7 +297,7 @@ class _NewTokenDialogState extends State<_NewTokenDialog> {
         DropdownButtonFormField<int?>(
           initialValue: _frame,
           isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Frame'),
+          decoration: const InputDecoration(labelText: 'Used by'),
           items: [
             const DropdownMenuItem(child: Text('None')),
             for (final f in widget.frames)
@@ -292,9 +305,22 @@ class _NewTokenDialogState extends State<_NewTokenDialog> {
                 value: f.id,
                 child: Text(f.name, overflow: TextOverflow.ellipsis),
               ),
+            // An older server would make one for a frame
+            if (widget.frames.any((f) => f.hasPages))
+              const DropdownMenuItem(
+                value: _pages,
+                child: Text('AI agent, for pages'),
+              ),
           ],
-          onChanged: (id) => _frame = id,
+          onChanged: (id) => setState(() => _frame = id),
         ),
+        if (_frame == _pages)
+          Text(
+            'Your agent can add, change and preview pages with it, and nothing '
+            'else. Its previews have examples in place of your photos, '
+            "calendars and Home Assistant, and it can't delete pages.",
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
       ],
     ),
     actions: [
@@ -307,7 +333,8 @@ class _NewTokenDialogState extends State<_NewTokenDialog> {
             ? null
             : () => Navigator.pop(context, (
                 name: _name.text.trim(),
-                frame: _frame,
+                frame: _frame == _pages ? null : _frame,
+                forPages: _frame == _pages,
               )),
         child: const Text('Create'),
       ),

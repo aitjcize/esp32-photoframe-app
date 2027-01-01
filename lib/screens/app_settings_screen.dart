@@ -165,7 +165,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                     const ServerAccountScreen(),
                   ),
                   _page(
-                    'Frame access tokens',
+                    'Access tokens',
                     'What frames fetch their pictures with',
                     const ServerTokensScreen(),
                   ),
