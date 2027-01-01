@@ -382,6 +382,8 @@ class FakeServer {
       frameProcessing =
           body['processing_settings'] as Map<String, Object?>? ??
           frameProcessing;
+      framePalette =
+          body['color_palette'] as Map<String, Object?>? ?? framePalette;
       return json({'status': 'updated', 'push_result': pushed});
     }
     if (call == 'POST /api/auth/tokens') {

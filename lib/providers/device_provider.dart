@@ -670,6 +670,10 @@ class DeviceProvider extends ChangeNotifier {
   /// The open frame's board, or ''
   String get board => _systemInfo?.board ?? _stored?.frame.board ?? '';
 
+  /// The kind of panel the open frame has, or '' if it isn't known
+  String get displayType =>
+      _systemInfo?.displayType ?? _stored?.frame.displayType ?? '';
+
   /// The open frame's panel, as it hangs
   Panel get panel {
     final info = _systemInfo, kept = _stored?.frame;
@@ -677,7 +681,7 @@ class DeviceProvider extends ChangeNotifier {
       width: info?.displayWidth ?? kept?.width ?? 0,
       height: info?.displayHeight ?? kept?.height ?? 0,
       portrait: _config?.displayOrientation == 'portrait',
-      grayLevels: grayLevelsOf(info?.displayType ?? kept?.displayType ?? ''),
+      grayLevels: grayLevelsOf(displayType),
       measured: paletteSettings,
     );
   }
@@ -694,6 +698,25 @@ class DeviceProvider extends ChangeNotifier {
       await client.setProcessingSettings(settings);
       if (!_isCurrent(client)) return null;
       _processingSettings = settings;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return e;
+    }
+  }
+
+  /// Tells the frame that its panel was measured to look as in [palette].
+  /// Returns why it failed, or null.
+  Future<Object?> updateCalibration(Map<String, dynamic> palette) async {
+    if (_stored case final stored?) {
+      return _updateStored(stored, const {}, palette: palette);
+    }
+    final client = _apiClient;
+    if (client == null) return 'The frame is not connected.';
+    try {
+      await client.setPaletteSettings(palette);
+      if (!_isCurrent(client)) return null;
+      _paletteSettings = palette;
       notifyListeners();
       return null;
     } catch (e) {
@@ -1739,6 +1762,7 @@ class DeviceProvider extends ChangeNotifier {
     StoredSettings stored,
     Map<String, dynamic> updates, {
     Map<String, dynamic>? processing,
+    Map<String, dynamic>? palette,
   }) async {
     void show() {
       if (_disposed || !identical(stored, _stored)) return;
@@ -1746,7 +1770,11 @@ class DeviceProvider extends ChangeNotifier {
       notifyListeners();
     }
 
-    final saved = stored.save(updates, processing: processing);
+    final saved = stored.save(
+      updates,
+      processing: processing,
+      palette: palette,
+    );
     show();
     try {
       await saved;

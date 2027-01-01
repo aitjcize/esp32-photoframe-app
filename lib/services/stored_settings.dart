@@ -17,7 +17,7 @@ class StoredSettings {
     this._config,
     this._urls,
     this._processing,
-    this.palette,
+    this._palette,
   );
 
   final ServerProvider _server;
@@ -25,14 +25,12 @@ class StoredSettings {
   final ServerFrame frame;
   final Set<String> _urls;
   Map<String, dynamic> _config;
-  Map<String, dynamic>? _processing;
-
-  /// What the panel's colors look like, if the frame told
-  final Map<String, dynamic>? palette;
+  Map<String, dynamic>? _processing, _palette;
 
   /// Changes being sent, and those that go with the next request
   Map<String, dynamic> _sending = {}, _waiting = {};
   Map<String, dynamic>? _sendingProcessing, _waitingProcessing;
+  Map<String, dynamic>? _sendingPalette, _waitingPalette;
   Future<void> _last = Future.value();
   Future<void>? _next;
 
@@ -44,6 +42,10 @@ class StoredSettings {
   /// How the frame makes its pictures, null if it never told
   Map<String, dynamic>? get processing =>
       _waitingProcessing ?? _sendingProcessing ?? _processing;
+
+  /// What the panel's colors look like, if the frame told
+  Map<String, dynamic>? get palette =>
+      _waitingPalette ?? _sendingPalette ?? _palette;
 
   /// Null if the server has none of the frame [find] picks.
   static Future<StoredSettings?> load(
@@ -103,13 +105,16 @@ class StoredSettings {
     (client) => client.channel(frame, known: known, to: to, notTo: notTo),
   );
 
-  /// Saves [updates], and all of [processing] if given, with others made while an earlier save was under way.
+  /// Saves [updates], and all of [processing] and [palette] if given, with
+  /// others made while an earlier save was under way.
   Future<void> save(
     Map<String, dynamic> updates, {
     Map<String, dynamic>? processing,
+    Map<String, dynamic>? palette,
   }) {
     _waiting = {..._waiting, ...updates};
     _waitingProcessing = processing ?? _waitingProcessing;
+    _waitingPalette = palette ?? _waitingPalette;
     state = StoredState.saving;
     return _next ??= _last = _last.then(
       (_) => _send(),
@@ -123,6 +128,8 @@ class StoredSettings {
     _waiting = {};
     final processing = _sendingProcessing = _waitingProcessing;
     _waitingProcessing = null;
+    final palette = _sendingPalette = _waitingPalette;
+    _waitingPalette = null;
     var result = StoredState.untouched;
     try {
       await _server.use(at: _address, (client) async {
@@ -130,26 +137,35 @@ class StoredSettings {
         final latest = (await client.storedConfig(frame)).config;
         if (latest.isNotEmpty) _config = latest;
         final next = {..._config, ..._sending};
-        final pushed = await client.saveConfig(frame, {
-          for (final MapEntry(:key, :value) in next.entries)
-            // Unchanged, the status update URL is the server's to fill in
-            if (!_framesOwn(key) &&
-                (key != 'status_url' || _sending.containsKey(key)))
-              key: value,
-        }, processing: processing);
+        final pushed = await client.saveConfig(
+          frame,
+          {
+            for (final MapEntry(:key, :value) in next.entries)
+              // Unchanged, the status update URL is the server's to fill in
+              if (!_framesOwn(key) &&
+                  (key != 'status_url' || _sending.containsKey(key)))
+                key: value,
+          },
+          processing: processing,
+          palette: palette,
+        );
         if (_sending['device_name'] case final String name) {
           await client.updateFrame(frame, {'name': name});
         }
         _config = next;
         _processing = processing ?? _processing;
+        _palette = palette ?? _palette;
         result = pushed == 'synced'
             ? StoredState.onFrame
             : StoredState.onServer;
       });
     } finally {
       _sending = {};
-      _sendingProcessing = null;
-      state = _waiting.isEmpty && _waitingProcessing == null
+      _sendingProcessing = _sendingPalette = null;
+      state =
+          _waiting.isEmpty &&
+              _waitingProcessing == null &&
+              _waitingPalette == null
           ? result
           : StoredState.saving;
     }

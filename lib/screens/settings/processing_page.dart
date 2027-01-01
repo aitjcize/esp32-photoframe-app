@@ -19,6 +19,20 @@ import '../../widgets/dialogs.dart';
 import '../../widgets/page_scaffold.dart';
 import '../../widgets/processing_controls.dart';
 
+/// Says what became of a change to how the open frame makes its pictures.
+void sayIfSaved(
+  BuildContext context,
+  DeviceProvider provider,
+  Object? problem,
+) => say(
+  context,
+  problem != null
+      ? 'Not saved: ${reasonOf(problem)}'
+      : provider.stored?.state == StoredState.onServer
+      ? 'Saved on your server, for the frame to get later'
+      : 'Saved, for pictures from now on',
+);
+
 /// Changes how the open frame's pictures are made to suit its panel, and shows
 /// what that does to a photo.
 class ProcessingPage extends StatefulWidget {
@@ -184,14 +198,7 @@ class _ProcessingPageState extends State<ProcessingPage> {
       _saving = false;
       if (problem == null) _saved = settings;
     });
-    say(
-      context,
-      problem != null
-          ? 'Not saved: ${reasonOf(problem)}'
-          : _provider.stored?.state == StoredState.onServer
-          ? 'Saved on your server, for the frame to get later'
-          : 'Saved, for pictures from now on',
-    );
+    sayIfSaved(context, _provider, problem);
   }
 
   Future<void> _leave() async {

@@ -580,17 +580,22 @@ class ServerClient {
     );
   }
 
-  /// Replaces them with [config] and, if given, [processing], and says whether the frame has it already:
-  /// 'synced' if so.
+  /// Replaces them with [config] and, if given, [processing] and [palette],
+  /// and says whether the frame has it already: 'synced' if so.
   Future<String> saveConfig(
     ServerFrame frame,
     Map<String, dynamic> config, {
     Map<String, dynamic>? processing,
+    Map<String, dynamic>? palette,
   }) async {
     final json = await _authed(
       'PUT',
       'devices/${frame.id}/config',
-      body: {'config': config, 'processing_settings': ?processing},
+      body: {
+        'config': config,
+        'processing_settings': ?processing,
+        'color_palette': ?palette,
+      },
       // It may wake the frame first
       timeout: const Duration(minutes: 3),
     );

@@ -5,13 +5,16 @@ import '../../models/device.dart';
 import '../../models/server.dart';
 import '../../providers/device_provider.dart';
 import '../../providers/server_provider.dart';
+import '../../services/epaper/calibration.dart';
 import '../../services/epaper/image_processor.dart' show ScaleMode;
+import '../../services/epaper/panel.dart';
 import '../../services/epaper/processing_settings.dart';
 import '../../services/server_client.dart';
 import '../../widgets/processing_controls.dart';
 import '../../widgets/settings_group.dart';
 import '../picture_style_screen.dart';
 import '../schedule_editing.dart';
+import 'calibration_page.dart';
 import 'processing_page.dart';
 import 'settings_page.dart';
 
@@ -23,7 +26,7 @@ class PicturePage extends StatelessWidget {
   Widget build(BuildContext context) => SettingsPage(
     title: 'Picture',
     children: (context, provider, config) => [
-      _Look(provider.processingSettings),
+      _Look(provider.processingSettings, provider.displayType),
       SettingsGroup(
         title: 'Mounting',
         children: [
@@ -61,9 +64,10 @@ class PicturePage extends StatelessWidget {
 /// How pictures are processed, and what the server adds to them if it has the
 /// open frame.
 class _Look extends StatefulWidget {
-  const _Look(this.processing);
+  const _Look(this.processing, this.displayType);
 
   final Map<String, dynamic>? processing;
+  final String displayType;
 
   @override
   State<_Look> createState() => _LookState();
@@ -104,6 +108,14 @@ class _LookState extends State<_Look> {
         _summary,
         onTap: () => openSettingsPage(context, const ProcessingPage()),
       ),
+      if (canCalibrate(widget.displayType))
+        SettingRow(
+          'Calibration',
+          grayLevelsOf(widget.displayType) == null
+              ? 'What the colors look like on the panel'
+              : 'How bright black and white are on the panel',
+          onTap: () => openSettingsPage(context, const CalibrationPage()),
+        ),
       if (_frame case final frame?)
         SettingRow(
           'Picture style',
