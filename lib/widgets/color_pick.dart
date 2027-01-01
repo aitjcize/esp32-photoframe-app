@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/epaper/panel.dart' show grayLevelsOf;
 import '../services/pages.dart';
 import 'sheets.dart';
 
@@ -11,6 +12,7 @@ class ColorPick extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.automatic = false,
+    this.displayType = '',
     this.note,
   });
 
@@ -19,13 +21,19 @@ class ColorPick extends StatelessWidget {
   /// One of [cardColors], any as #rrggbb, or '' where it can be [automatic]
   final String value;
   final bool automatic;
+
+  /// Of the panel it is seen on, which can have only some colors
+  final String displayType;
   final ValueChanged<String> onChanged;
   final String? note;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), colors = theme.colorScheme;
-    final paint = cardPaint(value), own = value.startsWith('#');
+    final offered = colorsFor(displayType);
+    final gray = grayLevelsOf(displayType) != null;
+    final own = value.isNotEmpty && !offered.containsKey(value);
+    final paint = gray ? grayAt(grayOf(cardPaint(value))) : cardPaint(value);
     Widget swatch(
       String name,
       Color paint,
@@ -84,16 +92,20 @@ class ColorPick extends StatelessWidget {
                   const Text('A', textScaler: TextScaler.noScaling),
                 ),
               for (final MapEntry(:key, value: (name, paint))
-                  in cardColors.entries)
+                  in offered.entries)
                 swatch(name, paint, value == key, () => onChanged(key)),
               swatch(
-                'Another color',
+                gray ? 'Another gray' : 'Another color',
                 own ? paint : colors.surface,
                 own,
                 () async {
-                  final picked = await pickColor(context, paint);
+                  final picked = await pickColor(context, paint, gray: gray);
                   if (picked != null && context.mounted) {
-                    onChanged(hexOf(picked));
+                    // The ends of the grays are White and Black themselves
+                    final same = offered.entries
+                        .where((one) => gray && one.value.$2 == picked)
+                        .firstOrNull;
+                    onChanged(same?.key ?? hexOf(picked));
                   }
                 },
                 Icon(

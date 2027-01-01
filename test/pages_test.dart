@@ -175,6 +175,20 @@ void main() {
       expect(cardPaint('blue'), const Color(0xFF2A4DB0));
       expect(cardPaint('#8ecae6'), const Color(0xFF8ECAE6));
       expect(cardPaint('nonsense'), const Color(0xFFFFFFFF));
+      // Those to offer are of the panel a page is seen on
+      expect(colorsFor('spectra6'), cardColors);
+      expect(colorsFor('').keys, cardColors.keys);
+      expect(colorsFor('bwry').keys, ['white', 'black', 'red', 'yellow']);
+      expect(colorsFor('gc16'), hasLength(7));
+      expect(colorsFor('gc4').keys, ['white', '#868686', '#383838', 'black']);
+      expect(colorsFor('bw').keys, ['white', 'black']);
+      expect(isMixed('#868686', 'gc4'), isFalse);
+      expect(isMixed('#b2b2b2', 'gc4'), isTrue);
+      expect(isMixed('#123123', 'gc16'), isFalse);
+      expect(isMixed('blue', 'bwry'), isTrue);
+      expect(isMixed('blue'), isFalse);
+      expect(isMixed('orange'), isTrue);
+      expect(grayOf(cardPaint('orange')), 161);
       expect(hexOf(const Color(0xFF0ECAE6)), '#0ecae6');
     });
   });

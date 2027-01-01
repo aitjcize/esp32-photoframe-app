@@ -305,27 +305,36 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
   List<Widget> _colors(PageItem item, PageWidget widget) {
     final card = [item.color, widget.color, 'white'].firstWhere((c) => c != '');
-    final text = item.textColor;
+    final text = item.textColor, type = _panels[_panel]!.displayType;
     return [
       ColorPick(
         label: 'Card color',
         value: card,
+        displayType: type,
         onChanged: (color) => _change(item.copyWith(color: color)),
-        note: isMixed(card)
-            ? 'A frame mixes this color from dots of its own, or shows it in '
-                  'gray. Choose yours under Seen on to see how it looks.'
-            : 'One of the colors of most color frames, which are the clearest.',
+        note: switch ((colorsFor(type) != cardColors, isMixed(card, type))) {
+          (true, true) =>
+            'This frame mixes it from dots of its own. All frames that show '
+                'the page get what you choose.',
+          (true, false) =>
+            'One of the clearest on this frame. All frames that show the page '
+                'get what you choose.',
+          (false, true) => 'A frame mixes this color from dots of its own.',
+          (false, false) =>
+            'One of the colors of most color frames, which are the clearest.',
+        },
       ),
       ColorPick(
         label: 'Text color',
         value: text,
         automatic: true,
+        displayType: type,
         onChanged: (color) => _change(item.copyWith(textColor: color)),
         note: text.isEmpty
             ? null
             : isFaint(cardPaint(text), cardPaint(card))
             ? 'Hard to read on this card.'
-            : isMixed(text)
+            : isMixed(text, type)
             ? 'The frame mixes this color from dots of its own, which can '
                   'make small text hard to read.'
             : null,
@@ -335,6 +344,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
           label: '${widget.accent} color',
           value: item.accentColor,
           automatic: true,
+          displayType: type,
           onChanged: (color) => _change(item.copyWith(accentColor: color)),
         ),
     ];

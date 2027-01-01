@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/page.dart';
 import '../models/server.dart';
 import 'cron.dart';
+import 'epaper/panel.dart' show grayLevelsOf;
 import 'picture_services.dart';
 import 'server_client.dart';
 import 'server_sources.dart';
@@ -137,8 +138,43 @@ Color? _hex(String color) => RegExp(r'^#[0-9a-f]{6}$').hasMatch(color)
     ? Color(0xFF000000 | int.parse(color.substring(1), radix: 16))
     : null;
 
-/// Whether a panel has no ink of its own for a color.
-bool isMixed(String color) => color == 'orange' || color.startsWith('#');
+Map<String, (String, Color)> _named(List<String> names) => {
+  for (final name in names) name: cardColors[name]!,
+};
+
+Color grayAt(int level) => Color.fromARGB(255, level, level, level);
+
+Map<String, (String, Color)> _grays(List<int> levels) => {
+  ..._named(['white']),
+  for (final level in levels)
+    hexOf(grayAt(level)): ('Gray ${(level / 2.55).round()}%', grayAt(level)),
+  ..._named(['black']),
+};
+
+/// The converter makes each of these of one shade or ink alone there.
+final _gray16 = _grays([219, 173, 134, 99, 56]), _gray4 = _grays([134, 56]);
+final _blackWhite = _grays([]);
+final _inks = _named(['white', 'black', 'red', 'yellow']);
+
+/// The colors to offer for what is seen on a panel.
+Map<String, (String, Color)> colorsFor(String displayType) =>
+    switch (grayLevelsOf(displayType)) {
+      2 => _blackWhite,
+      4 => _gray4,
+      null => displayType == 'bwry' ? _inks : cardColors,
+      _ => _gray16,
+    };
+
+/// How light a color is in gray, as previews show it.
+int grayOf(Color c) =>
+    (255 * (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)).round();
+
+/// Whether a panel makes a color of dots.
+bool isMixed(String color, [String displayType = '']) {
+  final clean = colorsFor(displayType);
+  if (clean == _gray16) return false; // All its grays are as good
+  return color == 'orange' || !clean.containsKey(color);
+}
 
 /// What a card's color looks like: one of [cardColors], or any as #rrggbb.
 Color cardPaint(String color) =>

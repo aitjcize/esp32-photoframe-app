@@ -35,18 +35,24 @@ Future<T?> pickOne<T>(
 );
 
 /// Asks for any color, [initial] at first. Null if none was picked.
-Future<Color?> pickColor(BuildContext context, Color initial) =>
-    showModalBottomSheet<Color>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => _ColorSheet(initial),
-    );
+Future<Color?> pickColor(
+  BuildContext context,
+  Color initial, {
+  bool gray = false,
+}) => showModalBottomSheet<Color>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  builder: (_) => _ColorSheet(initial, gray: gray),
+);
 
 class _ColorSheet extends StatefulWidget {
-  const _ColorSheet(this.initial);
+  const _ColorSheet(this.initial, {required this.gray});
 
   final Color initial;
+
+  /// Only how light it is, of a color without hue
+  final bool gray;
 
   @override
   State<_ColorSheet> createState() => _ColorSheetState();
@@ -144,7 +150,10 @@ class _ColorSheetState extends State<_ColorSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Another color', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            widget.gray ? 'Another gray' : 'Another color',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const SizedBox(height: 16),
           Container(
             height: 56,
@@ -157,33 +166,37 @@ class _ColorSheetState extends State<_ColorSheet> {
             ),
           ),
           const SizedBox(height: 12),
-          _slider('Hue', c.hue, 360, [
-            for (var hue = 0.0; hue <= 360; hue += 60)
-              HSVColor.fromAHSV(1, hue, 1, 1).toColor(),
-          ], (v) => _slide(_tinted.withHue(v))),
-          _slider('Saturation', c.saturation, 1, [
-            c.withSaturation(0).toColor(),
-            c.withSaturation(1).toColor(),
-          ], (v) => _slide(c.withSaturation(v))),
+          if (!widget.gray) ...[
+            _slider('Hue', c.hue, 360, [
+              for (var hue = 0.0; hue <= 360; hue += 60)
+                HSVColor.fromAHSV(1, hue, 1, 1).toColor(),
+            ], (v) => _slide(_tinted.withHue(v))),
+            _slider('Saturation', c.saturation, 1, [
+              c.withSaturation(0).toColor(),
+              c.withSaturation(1).toColor(),
+            ], (v) => _slide(c.withSaturation(v))),
+          ],
           _slider('Brightness', c.value, 1, [
             Colors.black,
             c.withValue(1).toColor(),
           ], (v) => _slide(c.withValue(v))),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _code,
-            autocorrect: false,
-            decoration: const InputDecoration(
-              labelText: 'Color code',
-              prefixText: '#',
-              border: OutlineInputBorder(),
+          if (!widget.gray) ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _code,
+              autocorrect: false,
+              decoration: const InputDecoration(
+                labelText: 'Color code',
+                prefixText: '#',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: _typed,
             ),
-            onChanged: _typed,
-          ),
+          ],
           const SizedBox(height: 16),
           FilledButton(
             onPressed: () => Navigator.pop(context, c.toColor()),
-            child: const Text('Use this color'),
+            child: Text(widget.gray ? 'Use this gray' : 'Use this color'),
           ),
         ],
       ),

@@ -260,6 +260,37 @@ void main() {
     expect(((page['items'] as List).first as Map)['color'], '#8ecae6');
   });
 
+  testWidgets('a card seen on a frame in grays has any gray', (tester) async {
+    server.frames.first['display_type'] = 'gc4';
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.widgetWithText(ListTile, 'Date'));
+    expect(find.byTooltip('Orange'), findsNothing);
+    expect(find.byTooltip('Another color'), findsNothing);
+    expect(find.byTooltip('Gray 53%'), findsNWidgets(3));
+    await tap(tester, find.byTooltip('Another gray').first);
+    expect(find.text('Hue'), findsNothing);
+    // It begins with what the card's red is there
+    final slider = tester.widget<Slider>(find.byType(Slider));
+    expect(slider.value, closeTo(66 / 255, 0.01));
+    slider.onChanged!(200 / 255);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Use this gray'));
+    expect(find.textContaining('from dots of its own'), findsOneWidget);
+    await tap(tester, find.byTooltip('Gray 22%').at(1));
+    await tap(tester, find.byTooltip('Another gray').last);
+    tester.widget<Slider>(find.byType(Slider)).onChanged!(0);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Use this gray'));
+    await tap(tester, find.text('Save'));
+    final page = sent('PUT /api/pages/1')! as Map;
+    final item = (page['items'] as List).first as Map;
+    expect(
+      [item['color'], item['text_color'], item['accent_color']],
+      ['#c8c8c8', '#383838', 'black'],
+    );
+  });
+
   testWidgets('a widget is added and has to be finished', (tester) async {
     await open(tester);
     await tap(tester, find.text('Morning'));
