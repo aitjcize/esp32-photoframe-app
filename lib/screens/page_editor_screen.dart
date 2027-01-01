@@ -203,7 +203,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         : widget.color.isEmpty
         ? 'white'
         : widget.color;
-    final colors = Theme.of(context).colorScheme, mixed = now.startsWith('#');
+    final colors = Theme.of(context).colorScheme, mixed = isMixed(now);
     Widget swatch(
       String label,
       Color paint,

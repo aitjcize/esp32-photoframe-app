@@ -30,6 +30,7 @@ const cardColors = {
   'white': ('White', Color(0xFFFFFFFF)),
   'black': ('Black', Color(0xFF222222)),
   'red': ('Red', Color(0xFFB3261E)),
+  'orange': ('Orange', Color(0xFFE8954A)),
   'yellow': ('Yellow', Color(0xFFF2C318)),
   'blue': ('Blue', Color(0xFF2A5DB0)),
   'green': ('Green', Color(0xFF3D7A4A)),
@@ -113,6 +114,9 @@ String itemAbout(PageItem item) {
 Color? _hex(String color) => RegExp(r'^#[0-9a-f]{6}$').hasMatch(color)
     ? Color(0xFF000000 | int.parse(color.substring(1), radix: 16))
     : null;
+
+/// Whether a panel has no ink of its own for a color.
+bool isMixed(String color) => color == 'orange' || color.startsWith('#');
 
 /// What a card's color looks like: one of [cardColors], or any as #rrggbb.
 Color cardPaint(String color) =>
