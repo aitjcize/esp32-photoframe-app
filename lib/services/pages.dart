@@ -138,6 +138,13 @@ bool isMixed(String color) => color == 'orange' || color.startsWith('#');
 Color cardPaint(String color) =>
     cardColors[color]?.$2 ?? _hex(color) ?? const Color(0xFFFFFFFF);
 
+/// Whether text in [text] can hardly be read on [paint].
+bool isFaint(Color text, Color paint) {
+  final a = text.computeLuminance() + 0.05;
+  final b = paint.computeLuminance() + 0.05;
+  return (a > b ? a / b : b / a) < 2.5;
+}
+
 /// [color] as the server takes it
 String hexOf(Color color) =>
     '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
@@ -410,15 +417,10 @@ class PageKit {
       moved.add(
         copy(
           one,
-          item.copyWith(
+          (card ? item : item.offCard).copyWith(
             zone: zone,
             // The photo of another layout stays the main thing
-            size: !card
-                ? ''
-                : item.zone == 'photo'
-                ? 'large'
-                : item.size,
-            color: card ? item.color : '',
+            size: card && item.zone == 'photo' ? 'large' : null,
           ),
         ),
       );

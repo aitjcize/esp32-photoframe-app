@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/page_editor_screen.dart';
 import 'package:esp32_photoframe_app/screens/pages_screen.dart';
+import 'package:esp32_photoframe_app/widgets/color_pick.dart';
 import 'package:esp32_photoframe_app/widgets/page_preview.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -147,7 +148,8 @@ void main() {
     );
     await tap(tester, find.text('Card size'));
     await tap(tester, find.text('Wide'));
-    await tap(tester, find.byTooltip('Blue'));
+    await tap(tester, find.byTooltip('Blue').first);
+    await tester.ensureVisible(find.text('Unit'));
     await tap(tester, find.text('Unit'));
     await tap(tester, find.text('Fahrenheit'));
     await tap(tester, find.byTooltip('Move forward'));
@@ -169,19 +171,50 @@ void main() {
     );
   });
 
+  testWidgets('a card has colors for its text and what stands out', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.widgetWithText(ListTile, 'Date'));
+    Finder swatch(String group, String name) => find.descendant(
+      of: find.byWidgetPredicate((w) => w is ColorPick && w.label == group),
+      matching: find.byTooltip(name),
+    );
+    Future<void> choose(String group, String name) async {
+      await tester.ensureVisible(swatch(group, name));
+      await tap(tester, swatch(group, name));
+    }
+
+    await choose('Card color', 'White');
+    await choose('Text color', 'Yellow');
+    expect(find.text('Hard to read on this card.'), findsOneWidget);
+    await choose('Text color', 'Blue');
+    expect(find.text('Hard to read on this card.'), findsNothing);
+    await choose('Weekday color', 'Green');
+    await tap(tester, find.text('Save'));
+    final page = sent('PUT /api/pages/1')! as Map;
+    final item = (page['items'] as List).first as Map;
+    expect(
+      [item['color'], item['text_color'], item['accent_color']],
+      ['white', 'blue', 'green'],
+    );
+  });
+
   testWidgets('a card takes any color', (tester) async {
     await open(tester);
     await tap(tester, find.text('Morning'));
     await tap(tester, find.widgetWithText(ListTile, 'Date'));
     bool picked(String name) => tester
         .widgetList<Semantics>(find.byType(Semantics))
-        .firstWhere((s) => s.properties.label == name)
+        .firstWhere((s) => s.properties.label == 'Card color: $name')
         .properties
         .selected!;
-    await tap(tester, find.byTooltip('Orange'));
+    Finder of(String name) => find.byTooltip(name).first;
+    await tap(tester, of('Orange'));
     expect(picked('Orange'), isTrue);
     expect(picked('Another color'), isFalse);
-    await tap(tester, find.byTooltip('Another color'));
+    await tap(tester, of('Another color'));
     // Of white, which has no hue
     final code = find.widgetWithText(TextField, 'Color code');
     await tester.enterText(code, 'ffffff');

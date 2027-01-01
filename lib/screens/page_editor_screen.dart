@@ -5,6 +5,7 @@ import '../models/page.dart';
 import '../providers/server_provider.dart';
 import '../services/pages.dart';
 import '../widgets/arrangeable.dart';
+import '../widgets/color_pick.dart';
 import '../widgets/connect_home.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/open_in_browser.dart';
@@ -326,100 +327,41 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     }
   }
 
-  Widget _color(PageItem item, PageWidget widget) {
-    final now = item.color.isNotEmpty
-        ? item.color
-        : widget.color.isEmpty
-        ? 'white'
-        : widget.color;
-    final colors = Theme.of(context).colorScheme, mixed = isMixed(now);
-    final own = !cardColors.containsKey(now);
-    Widget swatch(
-      String label,
-      Color paint,
-      bool on,
-      VoidCallback onTap, [
-      Widget? child,
-    ]) => Semantics(
-      button: true,
-      selected: on,
-      label: label,
-      excludeSemantics: true,
-      child: Tooltip(
-        message: label,
-        child: InkResponse(
-          onTap: onTap,
-          radius: 28,
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: paint,
-              border: Border.all(
-                color: on ? colors.primary : colors.outline,
-                width: on ? 4 : 1,
-              ),
-            ),
-            child: child,
-          ),
+  List<Widget> _colors(PageItem item, PageWidget widget) {
+    final card = [item.color, widget.color, 'white'].firstWhere((c) => c != '');
+    final text = item.textColor;
+    return [
+      ColorPick(
+        label: 'Card color',
+        value: card,
+        onChanged: (color) => _change(item.copyWith(color: color)),
+        note: isMixed(card)
+            ? 'The frame mixes this color from dots of its own. On a black '
+                  'and white or gray frame the card is white or black.'
+            : 'The frame’s own colors, which are the clearest.',
+      ),
+      ColorPick(
+        label: 'Text color',
+        value: text,
+        automatic: true,
+        onChanged: (color) => _change(item.copyWith(textColor: color)),
+        note: text.isEmpty
+            ? null
+            : isFaint(cardPaint(text), cardPaint(card))
+            ? 'Hard to read on this card.'
+            : isMixed(text)
+            ? 'The frame mixes this color from dots of its own, which can '
+                  'make small text hard to read.'
+            : null,
+      ),
+      if (widget.accent.isNotEmpty)
+        ColorPick(
+          label: '${widget.accent} color',
+          value: item.accentColor,
+          automatic: true,
+          onChanged: (color) => _change(item.copyWith(accentColor: color)),
         ),
-      ),
-    );
-    final paint = cardPaint(now);
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 12,
-        children: [
-          const Text('Card color'),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final MapEntry(:key, :value) in cardColors.entries)
-                swatch(
-                  value.$1,
-                  value.$2,
-                  now == key,
-                  () => _change(item.copyWith(color: key)),
-                ),
-              swatch(
-                'Another color',
-                own ? paint : colors.surface,
-                own,
-                () async {
-                  final picked = await pickColor(context, paint);
-                  if (picked != null && mounted) {
-                    _change(item.copyWith(color: hexOf(picked)));
-                  }
-                },
-                Icon(
-                  Icons.colorize,
-                  size: 18,
-                  color: !own
-                      ? colors.onSurface
-                      : ThemeData.estimateBrightnessForColor(paint) ==
-                            Brightness.dark
-                      ? Colors.white
-                      : Colors.black,
-                ),
-              ),
-            ],
-          ),
-          Text(
-            mixed
-                ? 'The frame mixes this color from dots of its own. On a black '
-                      'and white or gray frame the card is white or black.'
-                : 'The frame’s own colors, which are the clearest.',
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-          ),
-        ],
-      ),
-    );
+    ];
   }
 
   List<Widget> _widgetOptions(_Placed one) {
@@ -464,7 +406,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                   _change(
                     zone == 'cards'
                         ? item.copyWith(zone: zone)
-                        : item.copyWith(zone: zone, size: '', color: ''),
+                        : item.offCard.copyWith(zone: zone),
                   );
                 },
               ),
@@ -485,7 +427,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                   }
                 },
               ),
-              if (!widget.edge) _color(item, widget),
+              if (!widget.edge) ..._colors(item, widget),
             ],
           ],
         ),

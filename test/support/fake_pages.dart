@@ -26,6 +26,7 @@ const fakeWidgets = {
       'description': 'The day it is',
       'sizes': ['strip', 'overlay', 'card'],
       'color': 'red',
+      'accent': 'Weekday',
       'settings': [
         {'key': 'format', 'type': 'date_format', 'label': 'Format'},
       ],

@@ -58,6 +58,8 @@ class PageItem {
     required this.widget,
     this.size = '',
     this.color = '',
+    this.textColor = '',
+    this.accentColor = '',
     this.settings = const {},
     this.open = false,
     this.label = '',
@@ -72,6 +74,10 @@ class PageItem {
   /// widget's own
   final String size;
   final String color;
+
+  /// Of a card's text and what stands out there, '' for what suits its color
+  final String textColor;
+  final String accentColor;
   final WidgetSettings settings;
 
   /// A placeholder in HTML, called [label]: each frame has the widget it likes
@@ -85,6 +91,8 @@ class PageItem {
     widget: json['widget'] as String? ?? '',
     size: json['size'] as String? ?? '',
     color: json['color'] as String? ?? '',
+    textColor: json['text_color'] as String? ?? '',
+    accentColor: json['accent_color'] as String? ?? '',
     settings: _map(json['settings']),
     open: json['open'] == true,
     label: json['label'] as String? ?? '',
@@ -96,6 +104,8 @@ class PageItem {
     'widget': widget,
     'size': size,
     'color': color,
+    if (textColor.isNotEmpty) 'text_color': textColor,
+    if (accentColor.isNotEmpty) 'accent_color': accentColor,
     'settings': settings,
   };
 
@@ -105,6 +115,8 @@ class PageItem {
     String? widget,
     String? size,
     String? color,
+    String? textColor,
+    String? accentColor,
     WidgetSettings? settings,
   }) => PageItem(
     id: id ?? this.id,
@@ -112,10 +124,16 @@ class PageItem {
     widget: widget ?? this.widget,
     size: size ?? this.size,
     color: color ?? this.color,
+    textColor: textColor ?? this.textColor,
+    accentColor: accentColor ?? this.accentColor,
     settings: settings ?? this.settings,
     open: open,
     label: label,
   );
+
+  /// Without what only a card has
+  PageItem get offCard =>
+      copyWith(size: '', color: '', textColor: '', accentColor: '');
 }
 
 /// A frame that shows a page; [unfinished] if it lacks something there.
@@ -263,6 +281,7 @@ class PageWidget {
     this.description = '',
     this.sizes = const [],
     this.color = '',
+    this.accent = '',
     this.edge = false,
     this.settings = const [],
   });
@@ -278,6 +297,9 @@ class PageWidget {
 
   /// Of its card, '' for white
   final String color;
+
+  /// What its accent color is that of, such as Chart, '' without one
+  final String accent;
 
   /// It covers its card, leaving nothing to color
   final bool edge;
@@ -301,6 +323,7 @@ class PageWidget {
     description: json['description'] as String? ?? '',
     sizes: [...?(json['sizes'] as List?)?.whereType<String>()],
     color: json['color'] as String? ?? '',
+    accent: json['accent'] as String? ?? '',
     edge: json['edge'] == true,
     settings: [
       for (final s in json['settings'] as List? ?? const [])
