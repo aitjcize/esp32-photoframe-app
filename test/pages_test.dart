@@ -41,15 +41,6 @@ void main() {
   List<(String, String)> where(Iterable<PageItem> items) => [
     for (final i in items) (i.widget.substring(5), i.zone),
   ];
-  ({List<PageItem> items, List<PageItem> lost}) fit(
-    String layout,
-    List<PageItem> items,
-  ) => kit.fitTo<PageItem>(
-    layout,
-    items,
-    of: (i) => i,
-    copy: (_, changed) => changed,
-  );
 
   group('a page', () {
     test('starts only with widgets there are', () {
@@ -119,27 +110,32 @@ void main() {
       );
     });
 
-    test('keeps what it can in another layout', () {
-      final cards = fit('dashboard', [
-        item('photo', 'photo'),
-        item('date', 'start', color: 'x'),
-        item('calendar', 'body'),
-      ]);
-      expect(where(cards.items), [
-        ('photo', 'cards'),
-        ('date', 'cards'),
-        ('calendar', 'cards'),
-      ]);
-      // The photo stays the main thing
-      expect(cards.items.first.size, 'large');
-
-      final panel = fit('side_panel', [
-        item('date', 'cards', size: 'wide', color: 'blue'),
-        item('ha-values', 'cards'),
-      ]);
-      expect(where(panel.items), [('photo', 'photo'), ('date', 'start')]);
-      expect((panel.items[1].size, panel.items[1].color), ('', ''));
-      expect(where(panel.lost), [('ha-values', 'cards')]);
+    test('has settings as a whole, and each frame can have others', () {
+      const page = ServerPage(
+        layout: 'photo_overlay',
+        settings: {'backdrop': 'Strong'},
+      );
+      Spots own(Object? value) => {
+        wholePage: (widget: null, settings: {'backdrop': value}),
+      };
+      Object? now(Spots spots) => kit.pageSettings(page, spots)['backdrop'];
+      expect(now(const {}), 'Strong');
+      expect(now(own('None')), 'None');
+      // Its HTML has other options since
+      expect(now(own('Gone')), 'Strong');
+      expect(kit.pageSettings(const ServerPage(layout: 'photo_overlay')), {
+        'backdrop': 'Medium',
+      });
+      expect(kit.onPage(page, own('None')).settings, {'backdrop': 'None'});
+      expect(
+        spotsJson(kit.withPageSettings(page, const {}, {'backdrop': 'None'})),
+        spotsJson(own('None')),
+      );
+      expect(
+        kit.withPageSettings(page, own('None'), {'backdrop': 'Strong'}),
+        isEmpty,
+      );
+      expect(kit.pageSettings(const ServerPage(layout: 'dashboard')), isEmpty);
     });
 
     test('moves widgets among those of their zone', () {

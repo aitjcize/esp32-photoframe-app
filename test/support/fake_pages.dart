@@ -125,6 +125,15 @@ const fakeWidgets = {
       'id': 'photo_overlay',
       'zones': ['photo', 'start', 'end'],
       'sizes': {'photo': 'photo', 'start': 'overlay', 'end': 'overlay'},
+      'settings': [
+        {
+          'key': 'backdrop',
+          'type': 'choice',
+          'label': 'Backdrop',
+          'options': ['None', 'Medium', 'Strong'],
+          'default': 'Medium',
+        },
+      ],
     },
     {
       'id': 'html',

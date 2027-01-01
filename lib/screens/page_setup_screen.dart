@@ -232,6 +232,7 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
           setup: setup,
           onChoosePage: _choosePage,
           onTurn: _turn,
+          onSpots: _set,
           onOpen: (item) {
             if (setup.now(item) == null && !item.open) _turn(item, true);
             setState(() => _picked = item.id);

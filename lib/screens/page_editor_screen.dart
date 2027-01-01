@@ -68,9 +68,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   late String _layout = widget.page.layout;
   late List<_Placed> _items = [for (final i in widget.page.items) _place(i)];
 
-  /// What to fit to another layout: the page as it was last edited, so going
-  /// through the layouts loses nothing
-  late (String, List<_Placed>) _edited = (_layout, _items);
+  late WidgetSettings _settings = widget.page.settings;
   late final _html = TextEditingController(text: widget.page.html);
   final _htmlFocus = FocusNode();
 
@@ -87,7 +85,6 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   /// Those that have too little space
   List<PageItem> _cut = const [];
   int? _picked;
-  List<PageItem> _lost = const [];
   bool _tried = false;
   bool _saving = false;
   bool _changed = false;
@@ -124,6 +121,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
       ? ServerPage(layout: _layout, html: _html.text)
       : ServerPage(
           layout: _layout,
+          settings: _settings,
           items: [
             for (final one in _known)
               keyed ? one.item.copyWith(id: '${one.key}') : one.item,
@@ -174,7 +172,6 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         _layout = ServerPage.ownHtml;
         _picked = null;
         _html.text = _turnedInto = html;
-        _lost = const [];
         _changed = true;
       });
     } catch (e) {
@@ -200,12 +197,15 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
       'Insert',
       _kit.widgets,
       now: noWidget,
-      first: {'': 'Placeholder'},
-      firstAbout: {'': 'Each frame with the page chooses what is there'},
-      firstIcons: {'': Icons.add_box_outlined},
+      first: {'': 'Placeholder', settingTag: 'Setting'},
+      firstAbout: {
+        '': 'Each frame with the page chooses what is there',
+        settingTag: 'Each frame chooses it, and your CSS goes by it',
+      },
+      firstIcons: {'': Icons.add_box_outlined, settingTag: Icons.tune_outlined},
     );
     if (id == null || !mounted) return;
-    final tag = tagFor(_kit.widget(id));
+    final tag = id == settingTag ? id : tagFor(_kit.widget(id));
     final start = at.isValid ? at.start : text.length;
     setState(() {
       _html.value = TextEditingValue(
@@ -223,33 +223,12 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
   void _set(List<_Placed> items) => setState(() {
     _items = items;
-    _edited = (_layout, items);
-    _lost = const [];
     _changed = true;
   });
 
   void _change(PageItem item) => _set([
     for (final one in _items) one.key == _picked ? _Placed(one.key, item) : one,
   ]);
-
-  void _setLayout(String layout) {
-    final (was, items) = _edited;
-    final fitted = layout == was
-        ? (items: items, lost: const <_Placed>[])
-        : _kit.fitTo<_Placed>(
-            layout,
-            items,
-            of: (one) => one.item,
-            copy: (one, item) =>
-                one == null ? _place(item) : _Placed(one.key, item),
-          );
-    setState(() {
-      _layout = layout;
-      _items = fitted.items;
-      _lost = [for (final one in fitted.lost) one.item];
-      _changed = true;
-    });
-  }
 
   Future<void> _add() async {
     final choices = _kit.addable(_layout, [for (final i in _items) i.item]);
@@ -298,6 +277,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             name: _name.text.trim(),
             layout: page.layout,
             html: page.html,
+            settings: page.settings,
             items: page.asWritten ? null : page.items,
           ),
         ),
@@ -527,29 +507,6 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
               subtitle: const Text('Without the changes made to the HTML'),
               onTap: _backToLayout,
             ),
-          if (!_inHtml)
-            ListTile(
-              title: const Text('Layout'),
-              subtitle: Text(pageLayouts[_layout] ?? _layout),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () async {
-                final choices = layoutChoices([
-                  for (final l in _kit.layouts) l.id,
-                ], _edited.$1);
-                final layout = await pickOne(
-                  context,
-                  'Layout',
-                  {for (final l in choices) l: pageLayouts[l] ?? l},
-                  choices.contains(_layout)
-                      ? _layout
-                      : choices.firstWhere(
-                          (l) => pageLayouts[l] == pageLayouts[_layout],
-                          orElse: () => _layout,
-                        ),
-                );
-                if (layout != null && mounted) _setLayout(layout);
-              },
-            ),
           ListTile(
             title: const Text('Seen on'),
             subtitle: Text(_names[_panel]!),
@@ -561,13 +518,16 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
           ),
         ],
       ),
-      if (_lost.isNotEmpty)
+      if (_kit.formOf(_draft()) case final form when form.isNotEmpty)
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          child: Text(
-            'This layout has no place for '
-            '${_lost.map((i) => _kit.nameOf(i.widget)).join(', ')}.',
-            style: TextStyle(color: theme.colorScheme.error),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: WidgetSettingsFields(
+            settings: form,
+            values: _kit.pageSettings(_draft()),
+            onChanged: (settings) => setState(() {
+              _settings = settings;
+              _changed = true;
+            }),
           ),
         ),
       if (_inHtml) ..._htmlOptions() else ..._widgetList(),

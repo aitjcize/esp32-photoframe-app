@@ -11,6 +11,9 @@ typedef Spot = ({String? widget, WidgetSettings settings});
 /// By the ID of the item
 typedef Spots = Map<String, Spot>;
 
+/// Where a frame has the settings of the page itself, among its [Spots]
+const wholePage = '*';
+
 /// The widget of a place left empty
 const noWidget = 'none';
 
@@ -148,6 +151,8 @@ class ServerPage {
     required this.layout,
     List<PageItem>? items,
     this.html,
+    this.form = const [],
+    this.settings = const {},
     this.frames = const [],
   }) : items = items ?? const [],
        asWritten = html != null && items == null;
@@ -165,6 +170,11 @@ class ServerPage {
   /// unless the page is to be taken [asWritten].
   final String? html;
   final bool asWritten;
+
+  /// The settings a page of [ownHtml] has as a whole, and what is chosen for
+  /// those of any page
+  final List<WidgetSetting> form;
+  final WidgetSettings settings;
   final List<PageFrame> frames;
 
   /// The page alone, not what a frame has on it
@@ -175,6 +185,7 @@ class ServerPage {
           name: name,
           layout: layout,
           html: html,
+          form: form,
           frames: frames,
         );
 
@@ -187,6 +198,11 @@ class ServerPage {
         PageItem.fromJson(_map(item)),
     ],
     html: json['html'] as String?,
+    form: [
+      for (final s in json['form'] as List? ?? const [])
+        WidgetSetting.fromJson(_map(s)),
+    ],
+    settings: _map(json['settings']),
     frames: [
       for (final f in json['devices'] as List? ?? const [])
         (
@@ -202,12 +218,15 @@ class ServerPage {
     String? layout,
     List<PageItem>? items,
     String? html,
+    WidgetSettings? settings,
   }) => ServerPage(
     id: id,
     name: name ?? this.name,
     layout: layout ?? this.layout,
     items: items ?? (asWritten ? null : this.items),
     html: html ?? this.html,
+    form: form,
+    settings: settings ?? this.settings,
     frames: frames,
   );
 }
@@ -267,6 +286,10 @@ class WidgetSetting {
   final bool multiple;
 
   bool get ofHome => type == 'ha_entity';
+
+  /// Of a choice or a switch: whether it can have this [value]
+  bool takes(Object? value) =>
+      type == 'choice' ? options.contains(value) : value is bool;
 
   /// Whether each frame has its own: a page has only how it looks
   bool get ofFrame =>
@@ -360,17 +383,23 @@ class PageWidget {
   );
 }
 
-/// How a page is divided: its zones, and the kind of space each is.
+/// How a page is divided: its zones, and the kind of space each is. Settings
+/// are those of the page as a whole.
 typedef PageLayout = ({
   String id,
   List<String> zones,
   Map<String, String> sizes,
+  List<WidgetSetting> settings,
 });
 
 PageLayout pageLayoutFrom(Map<String, dynamic> json) => (
   id: json['id'] as String? ?? '',
   zones: [...?(json['zones'] as List?)?.whereType<String>()],
   sizes: _map(json['sizes']).cast<String, String>(),
+  settings: [
+    for (final s in json['settings'] as List? ?? const [])
+      WidgetSetting.fromJson(_map(s)),
+  ],
 );
 
 /// Where an item is on a page, in the frame's pixels, and what it says.

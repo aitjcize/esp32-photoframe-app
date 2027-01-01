@@ -516,6 +516,7 @@ class ServerClient {
     'html': ?page.html,
     if (!page.asWritten)
       'items': [for (final item in page.items) item.toJson()],
+    if (page.settings.isNotEmpty) 'settings': page.settings,
   };
 
   /// [page] as HTML, to change it freely from there.

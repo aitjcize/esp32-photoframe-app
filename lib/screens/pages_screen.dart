@@ -170,6 +170,7 @@ class _PagesScreenState extends State<PagesScreen> {
               layout: page.layout,
               items: page.html == null ? page.items : null,
               html: page.html,
+              settings: page.settings,
             ),
           ),
         );

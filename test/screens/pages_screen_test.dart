@@ -298,20 +298,25 @@ void main() {
     expect(((page['items'] as List).single as Map)['settings'], {'max': 0});
   });
 
-  testWidgets('another layout says what it has no place for', (tester) async {
-    server.pages!.first['items'] = [
-      {'id': 'a', 'zone': 'cards', 'widget': 'core/ha-values'},
-      {'id': 'b', 'zone': 'cards', 'widget': 'core/date'},
-    ];
+  testWidgets('the page as a whole has settings, not another layout', (
+    tester,
+  ) async {
+    server.pages!.first
+      ..['layout'] = 'photo_overlay'
+      ..['settings'] = {'backdrop': 'Strong'}
+      ..['items'] = [
+        {'id': 'a', 'zone': 'start', 'widget': 'core/date'},
+      ];
     await open(tester);
     await tap(tester, find.text('Morning'));
-    await tap(tester, find.text('Layout'));
-    await tap(tester, find.text('Photo and overlay'));
-    expect(find.text('This layout has no place for Values.'), findsOneWidget);
-    // And back again it is there
-    await tap(tester, find.text('Layout'));
-    await tap(tester, find.text('Cards'));
-    expect(find.widgetWithText(ListTile, 'Values'), findsOneWidget);
+    expect(find.text('Layout'), findsNothing);
+    expect(find.text('Strong'), findsOneWidget);
+    await tap(tester, find.text('Backdrop'));
+    await tap(tester, find.text('None'));
+    await tap(tester, find.text('Save'));
+    final saved = sent('PUT /api/pages/1')! as Map;
+    expect(saved['layout'], 'photo_overlay');
+    expect(saved['settings'], {'backdrop': 'None'});
   });
 
   testWidgets('widgets of Home Assistant need it connected', (tester) async {
@@ -461,23 +466,6 @@ void main() {
     await open(tester);
     await tap(tester, find.text('Morning'));
     expect(find.textContaining("Date don't fit here."), findsOneWidget);
-  });
-
-  testWidgets('a panel beside and one below the photo are one layout', (
-    tester,
-  ) async {
-    server.pages!.first
-      ..['layout'] = 'side_panel'
-      ..['items'] = [
-        {'id': 'a', 'zone': 'start', 'widget': 'core/date'},
-      ];
-    await open(tester);
-    await tap(tester, find.text('Morning'));
-    await tap(tester, find.text('Layout'));
-    expect(find.text('Photo and panel'), findsNWidgets(2)); // Row and choice
-    await tap(tester, find.text('Photo and panel').last);
-    await tap(tester, find.text('Save'));
-    expect((sent('PUT /api/pages/1')! as Map)['layout'], 'side_panel');
   });
 
   testWidgets('a widget is removed', (tester) async {
@@ -700,6 +688,13 @@ void main() {
     await tap(tester, find.text('Weather'));
     const written = '<p>A<widget type="core/weather"></widget>B</p>';
     expect(html().text, written);
+    await tap(tester, find.text('Insert'));
+    await tap(tester, find.text('Setting'));
+    expect(
+      html().text,
+      contains('</widget><setting id="heading" type="choice"'),
+    );
+    await tester.enterText(field, written);
     await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Mine');
     await tap(tester, find.text('Save'));
     final saved = server.pages!.last;
@@ -713,9 +708,6 @@ void main() {
   ) async {
     await open(tester);
     await tap(tester, find.text('Morning'));
-    await tap(tester, find.text('Layout'));
-    expect(find.text('Your own HTML'), findsNothing);
-    await tap(tester, find.text('Cards'));
     await tap(tester, find.text('Edit as HTML'));
     final field = find.widgetWithText(TextField, 'HTML');
     expect(field, findsOneWidget);

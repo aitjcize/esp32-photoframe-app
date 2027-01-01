@@ -5,6 +5,7 @@ import '../models/server.dart';
 import '../services/pages.dart';
 import 'page_preview.dart';
 import 'settings_group.dart';
+import 'widget_settings.dart';
 
 /// A page as a frame or one of its schedules has it.
 class PageOnFrame {
@@ -204,6 +205,7 @@ class PageSetupOptions extends StatelessWidget {
     required this.setup,
     this.onChoosePage,
     required this.onTurn,
+    required this.onSpots,
     required this.onOpen,
     required this.onEditPage,
   });
@@ -213,6 +215,9 @@ class PageSetupOptions extends StatelessWidget {
   /// Null where the pages are beside this
   final VoidCallback? onChoosePage;
   final void Function(PageItem item, bool on) onTurn;
+
+  /// For other settings of the page itself
+  final ValueChanged<Spots> onSpots;
   final ValueChanged<PageItem> onOpen;
   final VoidCallback onEditPage;
 
@@ -294,6 +299,18 @@ class PageSetupOptions extends StatelessWidget {
               onTap: onChoosePage,
             ),
           ],
+        ),
+      if (setup.kit.formOf(setup.page) case final form when form.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: WidgetSettingsFields(
+            key: ValueKey(setup.page.id),
+            settings: form,
+            values: setup.kit.pageSettings(setup.page, setup.spots),
+            onChanged: (settings) => onSpots(
+              setup.kit.withPageSettings(setup.page, setup.spots, settings),
+            ),
+          ),
         ),
       SettingsGroup(
         title: 'Widgets on this frame',

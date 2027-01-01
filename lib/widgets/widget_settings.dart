@@ -200,7 +200,7 @@ class _WidgetSettingsFieldsState extends State<WidgetSettingsFields> {
 
   Future<void> _chooseOption(WidgetSetting s) async {
     final picked = await pickOne(context, s.label, {
-      if (!s.required) '': 'None',
+      if (!s.required && s.initial == null) '': 'None',
       for (final option in s.options) option: option,
     }, _valueOf(s) as String? ?? '');
     if (picked != null && mounted) _set(s, picked.isEmpty ? null : picked);

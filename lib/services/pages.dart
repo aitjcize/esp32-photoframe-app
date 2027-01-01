@@ -40,17 +40,6 @@ const cardColors = {
   'green': ('Green', Color(0xFF3D8A4A)),
 };
 
-/// The layouts to choose from, with one of the two that are the same: the
-/// page's own, [now], if it is one of them.
-List<String> layoutChoices(Iterable<String> layouts, String now) {
-  final twin = now == 'side_panel' ? 'photo_info' : 'side_panel';
-  final both = layouts.contains('side_panel') && layouts.contains('photo_info');
-  return [
-    for (final l in layouts)
-      if (l != ServerPage.ownHtml && !(both && l == twin)) l,
-  ];
-}
-
 String zoneTitle(String layout, String zone) => switch ((layout, zone)) {
   (_, 'photo') => 'Photo',
   (_, 'cards') => 'Cards',
@@ -165,6 +154,11 @@ bool isFaint(Color text, Color paint) {
 /// [color] as the server takes it
 String hexOf(Color color) =>
     '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+
+/// Something each frame can choose for a page of HTML, whose CSS goes by it
+const settingTag =
+    '<setting id="heading" type="choice" label="Heading" '
+    'options="Small, Large"></setting>\n';
 
 /// The text that puts [widget], or else a placeholder, on a page of HTML.
 String tagFor([PageWidget? widget]) {
@@ -402,6 +396,38 @@ class PageKit {
   PageLayout layout(String id) =>
       layouts.where((l) => l.id == id).firstOrNull ?? layouts.first;
 
+  /// What there is to set for [page] as a whole.
+  List<WidgetSetting> formOf(ServerPage page) =>
+      page.html != null ? page.form : layout(page.layout).settings;
+
+  /// What is chosen for that: by a frame, or else by the page. Its HTML can have
+  /// changed since.
+  WidgetSettings pageSettings(ServerPage page, [Spots spots = const {}]) => {
+    for (final s in formOf(page))
+      s.key: [
+        spots[wholePage]?.settings[s.key],
+        page.settings[s.key],
+      ].firstWhere(s.takes, orElse: () => s.initial),
+  };
+
+  /// [spots] with other [settings] of the page, as far as they differ from it.
+  Spots withPageSettings(
+    ServerPage page,
+    Spots spots,
+    WidgetSettings settings,
+  ) {
+    final own = pageSettings(page);
+    final changed = {
+      for (final MapEntry(:key, :value) in settings.entries)
+        if (value != own[key]) key: value,
+    };
+    return {
+      for (final MapEntry(:key, :value) in spots.entries)
+        if (key != wholePage) key: value,
+      if (changed.isNotEmpty) wholePage: (widget: null, settings: changed),
+    };
+  }
+
   /// What to set of [item] on a page: how it looks there.
   List<WidgetSetting> lookOf(PageItem item, String layout) =>
       widget(item.widget)?.look(_sizeOf(item, layout)) ?? const [];
@@ -444,58 +470,6 @@ class PageKit {
     ];
   }
 
-  /// [items] moved to another layout: each to its zone there, or else the
-  /// first one it is made for. `lost` are those with no such zone. A layout
-  /// around a photo gets one if there is none. [copy] changes an item.
-  ({List<T> items, List<T> lost}) fitTo<T>(
-    String layout,
-    List<T> items, {
-    required PageItem Function(T) of,
-    required T Function(T? item, PageItem changed) copy,
-  }) {
-    final on = this.layout(layout);
-    final moved = <T>[], lost = <T>[];
-    var photos = on.zones.contains('photo') ? 1 : 0;
-    for (final one in items) {
-      final item = of(one), widget = this.widget(item.widget);
-      final zone = [item.zone, 'photo', 'body', 'cards', ...on.zones]
-          .where(
-            (z) =>
-                widget != null &&
-                _suits(widget, on, z) &&
-                (z != 'photo' || photos > 0),
-          )
-          .firstOrNull;
-      if (zone == null) {
-        lost.add(one);
-        continue;
-      }
-      if (zone == 'photo') photos--;
-      final card = zone == 'cards';
-      moved.add(
-        copy(
-          one,
-          (card ? item : item.offCard).copyWith(
-            zone: zone,
-            // The photo of another layout stays the main thing
-            size: card && item.zone == 'photo' ? 'large' : null,
-          ),
-        ),
-      );
-    }
-    final photo = widget(PageWidget.photo);
-    if (photos > 0 && photo != null) {
-      moved.insert(
-        0,
-        copy(
-          null,
-          PageItem(zone: 'photo', widget: photo.id, settings: photo.defaults),
-        ),
-      );
-    }
-    return (items: moved, lost: lost);
-  }
-
   /// What a placeholder can have on a frame that [shows] these, with no more
   /// photos than there can be.
   List<PageWidget> choicesFor(
@@ -531,6 +505,7 @@ class PageKit {
   /// [page] as a frame with [spots] shows it, with placeholders still empty,
   /// but without the widgets the server no longer has: it would refuse those.
   ServerPage onPage(ServerPage page, Spots spots) => page.copyWith(
+    settings: pageSettings(page, spots),
     items: [
       for (final item in page.items)
         if (onSpot(page, item, spots[item.id]) case final now?

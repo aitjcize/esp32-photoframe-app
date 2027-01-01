@@ -81,6 +81,7 @@ class _PagePreviewState extends State<PagePreview> {
     jsonEncode([
       widget.page.layout,
       widget.page.html,
+      widget.page.settings,
       widget.page.asWritten,
       for (final i in widget.page.items) i.toJson(),
     ]),

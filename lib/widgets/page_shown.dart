@@ -218,7 +218,14 @@ class _PageShownState extends State<PageShown> {
     final todo = setup.kit.unfinished(setup.page, spots);
     if (todo.any((i) => i.id == item.id)) {
       _open(item.id, spots: spots);
-    } else if (todo.isNotEmpty && !_looking) {
+    } else {
+      _put(setup, spots);
+    }
+  }
+
+  void _put(PageOnFrame setup, Spots spots) {
+    final todo = setup.kit.unfinished(setup.page, spots);
+    if (todo.isNotEmpty && !_looking) {
       // The server takes only what can be shown
       _open(todo.first.id, spots: spots);
     } else {
@@ -300,6 +307,7 @@ class _PageShownState extends State<PageShown> {
                 PageSetupOptions(
                   setup: setup,
                   onTurn: (item, on) => _turn(setup, item, on),
+                  onSpots: (spots) => _put(setup, spots),
                   onOpen: (item) => _open(
                     item.id,
                     spots: setup.now(item) == null && !item.open

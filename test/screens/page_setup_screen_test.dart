@@ -493,6 +493,47 @@ void main() {
     );
   });
 
+  testWidgets('has the settings of the page itself', (tester) async {
+    server.pages = [
+      {
+        ...fakePage(7, 'Mine', layout: 'html'),
+        'html': '<p></p>',
+        'items': <Object?>[],
+        'form': [
+          {
+            'key': 'look',
+            'type': 'choice',
+            'label': 'Look',
+            'options': ['Light', 'Dark'],
+            'default': 'Light',
+          },
+          {
+            'key': 'large',
+            'type': 'switch',
+            'label': 'Large',
+            'default': false,
+          },
+        ],
+      },
+    ];
+    await open(tester, page: 7);
+    await tap(tester, row('Look'));
+    expect(find.text('None'), findsNothing);
+    await tap(tester, find.text('Dark'));
+    await tap(tester, find.text('Large'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    final asked = (server.bodies.last! as Map)['page'] as Map;
+    expect(asked['settings'], {'look': 'Dark', 'large': true});
+    await tap(tester, find.text('Large'));
+    await tap(tester, find.text('Done'));
+    expect(spotsJson(chosen!.spots), {
+      '*': {
+        'settings': {'look': 'Dark'},
+      },
+    });
+  });
+
   testWidgets('fills the placeholders of a page', (tester) async {
     const html =
         '<widget id="d" type="core/date"></widget>'
