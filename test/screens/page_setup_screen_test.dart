@@ -252,10 +252,17 @@ void main() {
     await tap(tester, find.text('House'));
     await tap(tester, row('Values'));
     await tap(tester, row('Sensors'));
-    expect(
-      find.text('Connect your server to Home Assistant in its settings first.'),
-      findsOneWidget,
-    );
+    expect(find.text('Connect Home Assistant'), findsOneWidget);
+    // Once it is, there is something to choose from
+    server.entities = [
+      {'id': 'sensor.cellar', 'name': 'Cellar'},
+    ];
+    await tap(tester, find.text('Connect Home Assistant'));
+    expect(find.text('Access token'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Connect Home Assistant'), findsNothing);
+    expect(find.text('Cellar'), findsOneWidget);
   });
 
   testWidgets('has settings back when a widget is turned on again', (

@@ -466,7 +466,7 @@ void main() {
       expect(find.text('token rejected'), findsOneWidget);
       server.homeAssistantError = null;
       await tap(tester, find.text('Check the connection'));
-      expect(find.textContaining('can wake frames'), findsOneWidget);
+      expect(find.textContaining('it can wake frames'), findsOneWidget);
     });
 
     testWidgets('ask for nothing the server has by itself', (tester) async {

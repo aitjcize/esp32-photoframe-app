@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/page.dart';
 import '../providers/server_provider.dart';
 import '../services/pages.dart';
+import '../widgets/connect_home.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/open_in_browser.dart';
 import '../widgets/page_preview.dart';
@@ -47,7 +48,7 @@ class PageEditorScreen extends StatefulWidget {
 class _PageEditorScreenState extends State<PageEditorScreen> {
   late final _server = context.read<ServerProvider>();
   late final _address = _server.address;
-  late final _kit = widget.data.kit;
+  PageKit get _kit => widget.data.kit;
   late final _panels = panelsOf(widget.data.frames);
   late final _names = {
     for (final key in _panels.keys)
@@ -152,19 +153,15 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
   Future<void> _insert() async {
     final at = _html.selection, text = _html.text;
-    final id = await pickOne<String>(
+    final id = await pickWidget(
       context,
+      widget.data,
       'Insert',
-      {'': 'Placeholder', for (final w in _kit.widgets) w.id: w.name},
-      noWidget,
-      about: {
-        '': 'Each frame with the page chooses what is there',
-        for (final w in _kit.widgets) w.id: w.description,
-      },
-      icons: {
-        '': Icons.add_box_outlined,
-        for (final w in _kit.widgets) w.id: widgetIcon(w.id),
-      },
+      _kit.widgets,
+      now: noWidget,
+      first: {'': 'Placeholder'},
+      firstAbout: {'': 'Each frame with the page chooses what is there'},
+      firstIcons: {'': Icons.add_box_outlined},
     );
     if (id == null || !mounted) return;
     final tag = tagFor(_kit.widget(id));
@@ -219,21 +216,16 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
   Future<void> _add() async {
     final choices = _kit.addable(_layout, [for (final i in _items) i.item]);
-    final id = await pickOne<String>(
-      context,
-      'Add widget',
-      {for (final (w, _) in choices) w.id: w.name},
-      '',
-      about: {for (final (w, _) in choices) w.id: w.description},
-      icons: {for (final (w, _) in choices) w.id: widgetIcon(w.id)},
-    );
+    final id = await pickWidget(context, widget.data, 'Add widget', [
+      for (final (w, _) in choices) w,
+    ]);
     if (id == null || !mounted) return;
-    final (widget, zone) = choices.firstWhere((c) => c.$1.id == id);
-    final added = _place(
-      PageItem(zone: zone, widget: id, settings: widget.defaults),
+    final (added, zone) = choices.firstWhere((c) => c.$1.id == id);
+    final placed = _place(
+      PageItem(zone: zone, widget: id, settings: added.defaults),
     );
-    _set([..._items, added]);
-    setState(() => _picked = added.key);
+    _set([..._items, placed]);
+    setState(() => _picked = placed.key);
   }
 
   Future<void> _save() async {

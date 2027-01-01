@@ -146,7 +146,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                   ),
                   _page(
                     'Home Assistant',
-                    'Wakes sleeping frames over Bluetooth',
+                    'Shows it on pages, and wakes sleeping frames',
                     const ServerSettingsScreen.homeAssistant(),
                   ),
                   _page(

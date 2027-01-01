@@ -234,6 +234,8 @@ class WidgetSetting {
   final List<String> domain;
   final bool multiple;
 
+  bool get ofHome => type == 'ha_entity';
+
   /// Whether each frame has its own: a page has only how it looks
   bool get ofFrame =>
       const {'photos', 'place', 'calendar', 'ha_entity'}.contains(type);

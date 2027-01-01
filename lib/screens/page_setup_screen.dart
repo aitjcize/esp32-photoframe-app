@@ -6,6 +6,7 @@ import '../models/server.dart';
 import '../providers/server_provider.dart';
 import '../services/pages.dart';
 import '../services/server_sources.dart';
+import '../widgets/connect_home.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/page_preview.dart';
 import '../widgets/page_scaffold.dart';
@@ -205,16 +206,14 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
       item,
       _kit.onPage(page, _spots).items,
     );
-    final id = await pickOne<String>(
+    final id = await pickWidget(
       context,
+      _data!,
       _title(item),
-      {noWidget: 'Nothing', for (final w in choices) w.id: w.name},
-      now,
-      about: {for (final w in choices) w.id: w.description},
-      icons: {
-        noWidget: Icons.block,
-        for (final w in choices) w.id: widgetIcon(w.id),
-      },
+      choices,
+      now: now,
+      first: {noWidget: 'Nothing'},
+      firstIcons: {noWidget: Icons.block},
     );
     if (id == null || id == now || !mounted) return;
     final widget = _kit.widget(id);

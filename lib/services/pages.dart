@@ -273,14 +273,12 @@ ServerPick pickFrom(
 
 /// All there is to show and change pages with.
 class PagesData {
-  const PagesData({
-    required this.pages,
-    required this.kit,
-    required this.frames,
-  });
+  PagesData({required this.pages, required this.kit, required this.frames});
 
   final List<ServerPage> pages;
-  final PageKit kit;
+
+  /// Another once the server is connected to Home Assistant
+  PageKit kit;
   final List<ServerFrame> frames;
 
   ServerPage? page(int? id) => pages.where((p) => p.id == id).firstOrNull;
@@ -289,20 +287,34 @@ class PagesData {
   static Future<PagesData?> load(ServerClient client) async {
     final pages = await client.pages();
     if (pages == null) return null;
-    final known = client.widgets(), frames = client.frames();
-    await Future.wait<Object?>([known, frames]);
-    final (:widgets, :layouts) = await known;
-    return PagesData(
-      pages: pages,
-      kit: PageKit(widgets: widgets, layouts: layouts),
-      frames: await frames,
-    );
+    final kit = PageKit.load(client), frames = client.frames();
+    await Future.wait<Object?>([kit, frames]);
+    return PagesData(pages: pages, kit: await kit, frames: await frames);
   }
 }
 
 /// The widgets and layouts the server has, and what they make of a page.
 class PageKit {
-  const PageKit({required this.widgets, required this.layouts});
+  const PageKit({
+    required this.widgets,
+    required this.layouts,
+    this.homeAssistant = true,
+  });
+
+  static Future<PageKit> load(ServerClient client) async {
+    final (:widgets, :layouts, :homeAssistant) = await client.widgets();
+    return PageKit(
+      widgets: widgets,
+      layouts: layouts,
+      homeAssistant: homeAssistant,
+    );
+  }
+
+  /// Whether the server has one, for the widgets that need it. Older servers
+  /// don't tell.
+  final bool homeAssistant;
+  bool offers(PageWidget widget) =>
+      homeAssistant || !widget.settings.any((s) => s.ofHome);
 
   /// Whether the server takes pages of one's own HTML: older ones don't.
   bool get ownHtml => layouts.any((l) => l.id == ServerPage.ownHtml);

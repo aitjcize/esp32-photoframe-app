@@ -6,6 +6,7 @@ import '../providers/server_provider.dart';
 import '../services/one_at_a_time.dart';
 import '../services/server_client.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/open_in_browser.dart';
 import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 
@@ -60,8 +61,10 @@ class ServerSettingsScreen extends StatefulWidget {
   const ServerSettingsScreen.homeAssistant({super.key})
     : title = 'Home Assistant',
       text =
-          'Your server can wake sleeping frames through the Bluetooth proxies '
-          'of your Home Assistant.',
+          'Your pages can show charts, values, calendars, to-do lists and '
+          'cameras of Home Assistant. With the ESP32 PhotoFrame integration '
+          'there, you can also control your frames in Home Assistant, and your '
+          'server wakes sleeping ones through its Bluetooth proxies.',
       fields = const [
         ServerField(
           'home_assistant_url',
@@ -80,7 +83,23 @@ class ServerSettingsScreen extends StatefulWidget {
       ],
       check = _checkHomeAssistant,
       builtIn = 'home_assistant_app',
-      more = null;
+      more = _homeAssistantGuide;
+
+  static Widget _homeAssistantGuide(
+    BuildContext context,
+    Map<String, dynamic> settings,
+    void Function(Map<String, String>) save,
+  ) => Center(
+    child: TextButton(
+      onPressed: () => openInBrowser(
+        context,
+        Uri.parse(
+          'https://github.com/aitjcize/esp32-photoframe-server/blob/main/docs/HOME_ASSISTANT.md',
+        ),
+      ),
+      child: const Text('How to set it up'),
+    ),
+  );
 
   const ServerSettingsScreen.address({super.key})
     : title = 'Server URL for frames',
@@ -140,7 +159,7 @@ class ServerSettingsScreen extends StatefulWidget {
 
   static Future<String> _checkHomeAssistant(ServerClient client) async {
     await client.checkHomeAssistant();
-    return 'Your server can wake frames through Home Assistant';
+    return 'Connected: pages can show it, and it can wake frames';
   }
 
   static Widget _telegramMore(

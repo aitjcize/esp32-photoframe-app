@@ -5,6 +5,7 @@ import '../models/page.dart';
 import '../providers/server_provider.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/page_scaffold.dart';
+import 'server_settings_screen.dart';
 
 /// Chooses something of Home Assistant to show, or several. Pops with them.
 class EntityScreen extends StatefulWidget {
@@ -95,12 +96,21 @@ class _EntityScreenState extends State<EntityScreen> {
           : Column(
               children: [
                 if (!_connected)
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(20, 8, 20, 8),
-                    child: Text(
-                      'Connect your server to Home Assistant in its settings '
-                      'first.',
-                    ),
+                  ListTile(
+                    leading: const Icon(Icons.home_outlined),
+                    title: const Text('Connect Home Assistant'),
+                    subtitle: const Text('This is shown from there'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      await Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              const ServerSettingsScreen.homeAssistant(),
+                        ),
+                      );
+                      if (mounted) _load();
+                    },
                   ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),

@@ -370,7 +370,9 @@ class ServerClient {
   }
 
   /// What can be put on them, and how they can be divided.
-  Future<({List<PageWidget> widgets, List<PageLayout> layouts})>
+  Future<
+    ({List<PageWidget> widgets, List<PageLayout> layouts, bool homeAssistant})
+  >
   widgets() async {
     final json = await _authed('GET', 'widgets') as Map<String, dynamic>;
     return (
@@ -382,6 +384,7 @@ class ServerClient {
         for (final l in json['layouts'] as List? ?? const [])
           pageLayoutFrom(l as Map<String, dynamic>),
       ],
+      homeAssistant: json['home_assistant'] != false,
     );
   }
 
@@ -817,7 +820,8 @@ class ServerClient {
     body: {'settings': settings, if (clear.isNotEmpty) 'clear': clear},
   );
 
-  /// Whether it can wake frames through Home Assistant; says why not.
+  /// Whether it reaches Home Assistant, and can wake frames through it; says
+  /// why not.
   Future<void> checkHomeAssistant() =>
       _authed('POST', 'home-assistant/check', timeout: _slow);
 

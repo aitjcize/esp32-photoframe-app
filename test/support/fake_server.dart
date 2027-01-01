@@ -85,6 +85,9 @@ class FakeServer {
   Set<String> secrets = {};
   String? homeAssistantError;
 
+  /// Whether it has one for its widgets, null if it is too old to tell
+  bool? homeAssistant;
+
   /// Whether it is an app of Home Assistant
   bool inHomeAssistant = false;
 
@@ -190,7 +193,7 @@ class FakeServer {
       case 'GET /api/pages':
         return _json(all);
       case 'GET /api/widgets':
-        return _json(widgets);
+        return _json({...widgets, 'home_assistant': ?homeAssistant});
       case 'GET /api/home-assistant/entities':
         return _json({
           'connected': entities != null,
@@ -617,6 +620,9 @@ class FakeServer {
             in (body['settings'] as Map<String, dynamic>).entries) {
           final secret = key.endsWith('_key') || key.endsWith('_token');
           secret ? secrets.add(key) : settings[key] = value as String;
+        }
+        if (settings['home_assistant_url'] case final url? when url != '') {
+          homeAssistant = true;
         }
         return _json({'status': 'ok'});
       case 'POST /api/home-assistant/check':
