@@ -74,14 +74,15 @@ void main() {
       expect(day(having(home: false)), contains('core/date'));
     });
 
-    test('over a photo shows three events', () {
+    test('shows three events where there is less room', () {
       final events = {
         for (final (page, _) in templatesWith(kit))
           for (final i in page.items)
             if (i.widget == 'core/calendar') page.name: i.settings['max'],
       };
       expect(events['Full photo'], 3);
-      expect(events['Day at a glance'], isNull, reason: 'the usual five');
+      expect(events['Day at a glance'], 3);
+      expect(events['Photo with info panel'], isNull, reason: 'the usual five');
     });
 
     test('has a picture for each name a widget can pick from', () {
