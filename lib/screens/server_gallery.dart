@@ -1761,7 +1761,8 @@ class ServerGalleryState extends State<ServerGallery> {
                   : _use,
               child: Text('Use for ${who.toLowerCase().substring(5)}'),
             )
-          else if (_frame case final frame?)
+          // A page has its own look: none of that is for it
+          else if (_frame case final frame? when _source != ServerSources.page)
             OutlinedButton.icon(
               onPressed: () => Navigator.push(
                 context,

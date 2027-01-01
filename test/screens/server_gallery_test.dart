@@ -657,6 +657,12 @@ void main() {
           });
         });
 
+        testWidgets('without the style of other photos', (tester) async {
+          await openServer(tester);
+          expect(find.text('Shown by this frame'), findsOneWidget);
+          expect(find.text('Picture style'), findsNothing);
+        });
+
         testWidgets('the preview is as large however far it is scrolled', (
           tester,
         ) async {
