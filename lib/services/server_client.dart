@@ -462,6 +462,7 @@ class ServerClient {
             width: at(b['width']),
             height: at(b['height']),
             text: b['text'] as String? ?? '',
+            cut: b['cut'] == true,
           ),
       ],
       items: switch (json['items']) {

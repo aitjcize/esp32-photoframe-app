@@ -330,6 +330,9 @@ typedef PageBox = ({
   double width,
   double height,
   String text,
+
+  /// It doesn't fit there
+  bool cut,
 });
 
 /// A page drawn: [old] if that was a while ago.

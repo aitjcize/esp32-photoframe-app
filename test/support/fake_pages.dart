@@ -177,6 +177,7 @@ Map<String, Object?> fakePreview(Map<dynamic, dynamic> asked) {
           'width': 800 / items.length,
           'height': 480,
           'text': '${(item as Map)['widget']}',
+          if (items.length > 4) 'cut': true,
         },
     ],
   };

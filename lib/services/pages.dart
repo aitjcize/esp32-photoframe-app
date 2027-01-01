@@ -14,8 +14,10 @@ const maxPageItems = 12, maxPagePhotos = 4;
 
 const pageLayouts = {
   'dashboard': 'Cards',
-  'side_panel': 'Photo and side panel',
-  'photo_info': 'Photo with a strip below',
+  // The same page either way: the panel is beside the photo on a landscape
+  // frame and below it on a portrait one
+  'side_panel': 'Photo and panel',
+  'photo_info': 'Photo and panel',
   'photo_overlay': 'Full photo',
   ServerPage.ownHtml: 'Your own HTML',
 };
@@ -37,15 +39,28 @@ const cardColors = {
   'green': ('Green', Color(0xFF3D7A4A)),
 };
 
+/// The layouts to choose from, with one of the two that are the same: the
+/// page's own, [now], if it is one of them.
+List<String> layoutChoices(Iterable<String> layouts, String now) {
+  final twin = now == 'side_panel' ? 'photo_info' : 'side_panel';
+  final both = layouts.contains('side_panel') && layouts.contains('photo_info');
+  return [
+    for (final l in layouts)
+      if (l != ServerPage.ownHtml && !(both && l == twin)) l,
+  ];
+}
+
 String zoneTitle(String layout, String zone) => switch ((layout, zone)) {
   (_, 'photo') => 'Photo',
   (_, 'cards') => 'Cards',
-  (_, 'body') => 'Below the heading',
-  ('side_panel', _) => 'Heading',
+  (_, 'body') => 'Panel, below',
+  ('side_panel', _) => 'Panel',
   ('photo_overlay', 'start') => 'Bottom left',
   ('photo_overlay', _) => 'Bottom right',
-  (_, 'start') => 'Heading, left',
-  _ => 'Heading, right',
+  ('dashboard', 'start') => 'Above the cards, left',
+  ('dashboard', _) => 'Above the cards, right',
+  (_, 'start') => 'Panel',
+  _ => 'Panel, right on a portrait frame',
 };
 
 IconData widgetIcon(String id) => switch (id) {
@@ -173,6 +188,11 @@ List<T> moveItem<T>(
   next[to] = items[index];
   return next;
 }
+
+/// Moves the item at [index] to where the one at [to] is, which makes room.
+List<T> moveTo<T>(List<T> items, int index, int to) => [...items]
+  ..removeAt(index)
+  ..insert(to, items[index]);
 
 /// What is known of a frame, for a page it hasn't shown yet: settings as a
 /// widget has them, null where there is none.
@@ -593,7 +613,7 @@ final pageTemplates = <(ServerPage, String)>[
   ),
   (
     ServerPage(
-      name: 'Photo and side panel',
+      name: 'Photo and panel',
       layout: 'side_panel',
       items: [
         _item('photo', 'photo'),

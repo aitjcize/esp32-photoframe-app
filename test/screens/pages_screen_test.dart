@@ -115,7 +115,7 @@ void main() {
     await open(tester);
     await tap(tester, find.text('Add page'));
     expect(find.text('Start from'), findsOneWidget);
-    await tap(tester, find.text('Photo and side panel'));
+    await tap(tester, find.text('Photo and panel'));
     expect(find.text('New page'), findsOneWidget);
     // Not without a name
     await tap(tester, find.text('Save'));
@@ -235,6 +235,172 @@ void main() {
     await tap(tester, find.text('Layout'));
     await tap(tester, find.text('Cards'));
     expect(find.widgetWithText(ListTile, 'Values'), findsOneWidget);
+  });
+
+  testWidgets('widgets of Home Assistant need it connected', (tester) async {
+    server.homeAssistant = false;
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.text('Add widget'));
+    expect(find.text('Values'), findsNothing);
+    await tap(tester, find.text('Connect Home Assistant'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Home Assistant address'),
+      'ha.local:8123',
+    );
+    await tester.enterText(find.widgetWithText(TextField, 'Access token'), 't');
+    await tester.pumpAndSettle();
+    await tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    // Back at the choice, with them
+    expect(find.text('Connect Home Assistant'), findsNothing);
+    await tap(tester, find.text('Values'));
+    expect(find.widgetWithText(AppBar, 'Values'), findsOneWidget);
+  });
+
+  testWidgets('Home Assistant connected elsewhere is noticed', (tester) async {
+    server.homeAssistant = false;
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    server.homeAssistant = true;
+    await tap(tester, find.text('Add widget'));
+    await tap(tester, find.text('Connect Home Assistant'));
+    expect(find.text('Access token'), findsNothing);
+    expect(find.text('Values'), findsOneWidget);
+  });
+
+  testWidgets('a long list goes on where a card is dragged to its edge', (
+    tester,
+  ) async {
+    server.pages!.first['items'] = [
+      for (var i = 0; i < 9; i++)
+        {
+          'id': '$i',
+          'zone': 'cards',
+          'widget': i == 0 ? 'core/weather' : 'core/date',
+        },
+    ];
+    await open(tester, size: const Size(420, 800));
+    await tap(tester, find.text('Morning'));
+    final list = find.byType(ListView);
+    final row = find.widgetWithText(ListTile, 'Weather');
+    await tester.scrollUntilVisible(
+      row,
+      50,
+      scrollable: find
+          .descendant(of: list, matching: find.byType(Scrollable))
+          .first,
+    );
+    await tester.pumpAndSettle();
+    final at = tester.state<ScrollableState>(
+      find.descendant(of: list, matching: find.byType(Scrollable)).first,
+    );
+    final before = at.position.pixels;
+    final hold = await tester.startGesture(tester.getCenter(row));
+    await tester.pump(const Duration(milliseconds: 400));
+    await hold.moveTo(tester.getRect(list).bottomCenter - const Offset(0, 8));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(at.position.pixels, greaterThan(before));
+    // Also once the list that it came from is gone
+    tester.widget<PagePreview>(find.byType(PagePreview)).onPick!('1');
+    await tester.pump();
+    await hold.moveBy(const Offset(0, -20));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await hold.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('nothing is added when Home Assistant stays away', (
+    tester,
+  ) async {
+    server.homeAssistant = false;
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.text('Edit as HTML'));
+    await tap(tester, find.text('Insert'));
+    await tap(tester, find.text('Connect Home Assistant'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Back to the widgets'), findsOneWidget);
+  });
+
+  testWidgets('cards are dragged to another place', (tester) async {
+    server.pages!.first['items'] = [
+      for (final id in ['date', 'weather', 'ha-values'])
+        {
+          'id': id,
+          'zone': 'cards',
+          'widget': 'core/$id',
+          'settings': {'title': 'Rooms'},
+        },
+    ];
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    Future<void> drag(Offset from, Offset to) async {
+      final hold = await tester.startGesture(from);
+      await tester.pump(const Duration(milliseconds: 400));
+      await hold.moveTo(Offset.lerp(from, to, 0.5)!);
+      await tester.pump();
+      await hold.moveTo(to);
+      await tester.pump();
+      await hold.up();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+    }
+
+    // On the picture, from the left to the right
+    final picture = tester.getRect(find.byType(PagePreview));
+    await drag(
+      picture.centerLeft + const Offset(20, 0),
+      picture.centerRight - const Offset(20, 0),
+    );
+    // And in the list
+    Finder row(String name) => find.widgetWithText(ListTile, name);
+    await tester.ensureVisible(row('Values'));
+    await tester.pumpAndSettle();
+    await drag(
+      tester.getCenter(row('Values')),
+      tester.getCenter(row('Weather')),
+    );
+    await tap(tester, find.text('Save'));
+    expect(
+      [
+        for (final i in (sent('PUT /api/pages/1')! as Map)['items'] as List)
+          (i as Map)['widget'],
+      ],
+      ['core/ha-values', 'core/weather', 'core/date'],
+    );
+  });
+
+  testWidgets('says what does not fit', (tester) async {
+    server.pages!.first['items'] = [
+      for (var i = 0; i < 5; i++)
+        {'id': '$i', 'zone': 'cards', 'widget': 'core/date'},
+    ];
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    expect(find.textContaining("Date don't fit here."), findsOneWidget);
+  });
+
+  testWidgets('a panel beside and one below the photo are one layout', (
+    tester,
+  ) async {
+    server.pages!.first
+      ..['layout'] = 'side_panel'
+      ..['items'] = [
+        {'id': 'a', 'zone': 'start', 'widget': 'core/date'},
+      ];
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.text('Layout'));
+    expect(find.text('Photo and panel'), findsNWidgets(2)); // Row and choice
+    await tap(tester, find.text('Photo and panel').last);
+    await tap(tester, find.text('Save'));
+    expect((sent('PUT /api/pages/1')! as Map)['layout'], 'side_panel');
   });
 
   testWidgets('a widget is removed', (tester) async {
@@ -488,6 +654,14 @@ void main() {
     expect(field, findsNothing);
     expect(find.widgetWithText(ListTile, 'Weather'), findsOneWidget);
     await tap(tester, find.text('Edit as HTML'));
+    // What was written in it goes only when asked
+    final made = tester.widget<TextField>(field).controller!.text;
+    await tester.enterText(field, '<p>Mine</p>');
+    await tap(tester, find.text('Back to the widgets'));
+    expect(find.textContaining('will be lost'), findsOneWidget);
+    await tap(tester, find.text('Cancel'));
+    expect(tester.widget<TextField>(field).controller!.text, '<p>Mine</p>');
+    await tester.enterText(field, made);
     await tap(tester, find.text('Save'));
     expect(server.pages!.first['html'], contains('core/date'));
 

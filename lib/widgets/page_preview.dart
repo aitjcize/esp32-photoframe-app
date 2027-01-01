@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../models/page.dart';
 import '../providers/server_provider.dart';
 import '../services/pages.dart';
+import 'arrangeable.dart';
 import 'dialogs.dart';
 
 /// A page as the server draws it for [panel], in that shape. With [onPick] its
@@ -22,6 +23,8 @@ class PagePreview extends StatefulWidget {
     this.canPick,
     this.onProblem,
     this.onDrawn,
+    this.canMove,
+    this.onMove,
   });
 
   final PagePanel panel;
@@ -41,8 +44,17 @@ class PagePreview extends StatefulWidget {
   final ValueChanged<String?>? onProblem;
 
   /// Told what is on the page each time it was drawn, and what of it can't be
-  /// seen for want of a size
-  final void Function(List<PageItem> items, List<PageItem> unseen)? onDrawn;
+  /// seen for want of a size, or has too little of it
+  final void Function(
+    List<PageItem> items,
+    List<PageItem> unseen,
+    List<PageItem> cut,
+  )?
+  onDrawn;
+
+  /// Whether the one with an ID can be dragged to where another is
+  final bool Function(String from, String to)? canMove;
+  final void Function(String from, String to)? onMove;
 
   @override
   State<PagePreview> createState() => _PagePreviewState();
@@ -111,10 +123,17 @@ class _PagePreviewState extends State<PagePreview> {
           _drawn = drawn;
           _items = drawn.items ?? page.items;
         });
-        widget.onDrawn?.call(_items, [
-          for (final i in _items)
-            if (drawn.unseen.contains(i.id)) i,
-        ]);
+        widget.onDrawn?.call(
+          _items,
+          [
+            for (final i in _items)
+              if (drawn.unseen.contains(i.id)) i,
+          ],
+          [
+            for (final b in drawn.boxes)
+              if (b.cut) ?_items.elementAtOrNull(b.item),
+          ],
+        );
         if (!drawn.old || fresh) break;
       }
     } catch (e) {
@@ -132,28 +151,40 @@ class _PagePreviewState extends State<PagePreview> {
     final scaleX = size.width / drawn.width,
         scaleY = size.height / drawn.height;
     final picked = widget.picked == item.id;
+    Widget arrangeable(Widget child) => switch (widget.onMove) {
+      final onMove? => Arrangeable(
+        id: item.id,
+        label: widget.nameOf?.call(item) ?? '',
+        canMove: widget.canMove!,
+        onMove: onMove,
+        child: child,
+      ),
+      _ => child,
+    };
     return Positioned(
       left: box.x * scaleX,
       top: box.y * scaleY,
       width: box.width * scaleX,
       height: box.height * scaleY,
-      child: Semantics(
-        button: true,
-        selected: picked,
-        label: 'Edit ${widget.nameOf?.call(item) ?? ''}',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => widget.onPick!(item.id),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(4),
-              border: picked
-                  ? Border.all(
-                      color: Theme.of(context).colorScheme.primary,
-                      width: 3,
-                    )
-                  : null,
+      child: arrangeable(
+        Semantics(
+          button: true,
+          selected: picked,
+          label: 'Edit ${widget.nameOf?.call(item) ?? ''}',
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => widget.onPick!(item.id),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(4),
+                border: picked
+                    ? Border.all(
+                        color: Theme.of(context).colorScheme.primary,
+                        width: 3,
+                      )
+                    : null,
+              ),
             ),
           ),
         ),

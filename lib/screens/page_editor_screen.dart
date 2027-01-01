@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/page.dart';
 import '../providers/server_provider.dart';
 import '../services/pages.dart';
+import '../widgets/arrangeable.dart';
 import '../widgets/connect_home.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/open_in_browser.dart';
@@ -76,8 +77,14 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   String? _asLayout;
   bool _turning = false;
 
+  /// Before anything was written in it
+  String _turnedInto = '';
+
   /// What the preview was last drawn of, if that is HTML
   List<PageItem> _inPage = const [], _unseen = const [];
+
+  /// Those that have too little space
+  List<PageItem> _cut = const [];
   int? _picked;
   List<PageItem> _lost = const [];
   bool _tried = false;
@@ -122,6 +129,39 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
           ],
         );
 
+  bool _canMove(String from, String to) {
+    final a = _placed(from), b = _placed(to);
+    return a != null && b != null && a != b && a.item.zone == b.item.zone;
+  }
+
+  _Placed? _placed(String id) =>
+      _items.where((i) => '${i.key}' == id).firstOrNull;
+
+  void _move(String from, String to) {
+    if (!_canMove(from, to)) return; // One can be gone by now
+    final a = _items.indexOf(_placed(from)!), b = _items.indexOf(_placed(to)!);
+    _set(moveTo(_items, a, b));
+  }
+
+  Future<void> _backToLayout() async {
+    if (_html.text != _turnedInto &&
+        !await confirm(
+          context,
+          title: 'Go back to the widgets?',
+          text:
+              'Your changes to the HTML will be lost, because HTML can’t be '
+              'turned back into widgets. To keep them, save the page as HTML.',
+          yes: 'Go back',
+        )) {
+      return;
+    }
+    if (!mounted || _asLayout == null) return;
+    setState(() {
+      _layout = _asLayout!;
+      _asLayout = null;
+    });
+  }
+
   Future<void> _toHtml() async {
     setState(() => _turning = true);
     try {
@@ -132,7 +172,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         _asLayout = _layout;
         _layout = ServerPage.ownHtml;
         _picked = null;
-        _html.text = html;
+        _html.text = _turnedInto = html;
         _lost = const [];
         _changed = true;
       });
@@ -542,10 +582,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
               leading: const Icon(Icons.undo),
               title: const Text('Back to the widgets'),
               subtitle: const Text('Without the changes made to the HTML'),
-              onTap: () => setState(() {
-                _layout = _asLayout!;
-                _asLayout = null;
-              }),
+              onTap: _backToLayout,
             ),
           if (!_inHtml)
             ListTile(
@@ -553,11 +590,20 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
               subtitle: Text(pageLayouts[_layout] ?? _layout),
               trailing: const Icon(Icons.chevron_right),
               onTap: () async {
-                final layout = await pickOne(context, 'Layout', {
-                  for (final l in _kit.layouts)
-                    if (l.id != ServerPage.ownHtml)
-                      l.id: pageLayouts[l.id] ?? l.id,
-                }, _layout);
+                final choices = layoutChoices([
+                  for (final l in _kit.layouts) l.id,
+                ], _edited.$1);
+                final layout = await pickOne(
+                  context,
+                  'Layout',
+                  {for (final l in choices) l: pageLayouts[l] ?? l},
+                  choices.contains(_layout)
+                      ? _layout
+                      : choices.firstWhere(
+                          (l) => pageLayouts[l] == pageLayouts[_layout],
+                          orElse: () => _layout,
+                        ),
+                );
                 if (layout != null && mounted) _setLayout(layout);
               },
             ),
@@ -664,16 +710,22 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   Widget _row(_Placed one, bool bad) {
     final about = bad ? 'Not finished' : itemAbout(one.item);
     final error = Theme.of(context).colorScheme.error;
-    return ListTile(
-      leading: Icon(widgetIcon(one.item.widget)),
-      title: Text(_kit.nameOf(one.item.widget)),
-      subtitle: about.isEmpty
-          ? null
-          : Text(about, maxLines: 1, overflow: TextOverflow.ellipsis),
-      textColor: bad ? error : null,
-      iconColor: bad ? error : null,
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => setState(() => _picked = one.key),
+    return Arrangeable(
+      id: '${one.key}',
+      label: _kit.nameOf(one.item.widget),
+      canMove: _canMove,
+      onMove: _move,
+      child: ListTile(
+        leading: Icon(widgetIcon(one.item.widget)),
+        title: Text(_kit.nameOf(one.item.widget)),
+        subtitle: about.isEmpty
+            ? null
+            : Text(about, maxLines: 1, overflow: TextOverflow.ellipsis),
+        textColor: bad ? error : null,
+        iconColor: bad ? error : null,
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => setState(() => _picked = one.key),
+      ),
     );
   }
 
@@ -713,10 +765,13 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             panel: _panels[_panel]!,
             page: _draft(keyed: true),
             picked: '$_picked',
-            onDrawn: (items, unseen) => setState(() {
+            onDrawn: (items, unseen, cut) => setState(() {
               _inPage = items;
               _unseen = unseen;
+              _cut = cut;
             }),
+            canMove: _canMove,
+            onMove: _inHtml ? null : _move,
             onPick: (id) {
               if (_inHtml) return _find(id);
               final key = int.tryParse(id);
@@ -732,12 +787,21 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                 (_inHtml && _unseen.isNotEmpty
                     ? 'Takes no space here: ${_unseen.map(_nameOf).join(', ')}. '
                           'To be seen it needs a size.'
+                    : _cut.isNotEmpty
+                    ? '${_cut.map(_nameOf).join(', ')} '
+                          '${_cut.length > 1 ? "don't" : "doesn't"} fit here. '
+                          'Give ${_cut.length > 1 ? 'them' : 'it'} more space, '
+                          'or the page fewer widgets.'
                     : _inHtml
                     ? 'Tap a widget to find it in the HTML'
+                    : _known.map((i) => i.item.zone).toSet().length <
+                          _known.length
+                    ? 'Tap a widget to change it, or hold and drag it to '
+                          'another place'
                     : 'Tap a widget to change it'),
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall?.copyWith(
-              color: _problem == null
+              color: _problem == null && _cut.isEmpty
                   ? theme.colorScheme.onSurfaceVariant
                   : theme.colorScheme.error,
             ),
