@@ -308,6 +308,14 @@ class ServerClient {
     (photo) => _authed('DELETE', 'gallery/photos/$photo'),
   );
 
+  /// Deletes every photo of the server's own gallery. Its albums stay, empty.
+  Future<void> clearGallery() => _authed(
+    'DELETE',
+    'gallery/photos',
+    query: {'source': 'gallery'},
+    timeout: _slow,
+  );
+
   /// Files photos of the gallery under [album], or under none.
   Future<void> movePhotos(Set<int> photos, int? album) => _forEach(
     photos,

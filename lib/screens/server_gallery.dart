@@ -756,6 +756,29 @@ class ServerGalleryState extends State<ServerGallery> {
     ),
   ]);
 
+  /// For all of the server's own gallery.
+  Widget _galleryBar() => _bar(null, [
+    PopupMenuButton<void>(
+      enabled: !_loading && !_changing,
+      itemBuilder: (_) => [
+        PopupMenuItem(onTap: _clear, child: const Text('Delete all photos…')),
+      ],
+    ),
+  ]);
+
+  Future<void> _clear() async {
+    final sure = await confirm(
+      context,
+      title: 'Delete all photos of the gallery?',
+      text:
+          'They are deleted from your PhotoFrame server, for every frame. This '
+          'cannot be undone. Albums stay, empty.',
+      yes: 'Delete all',
+    );
+    if (!sure || !mounted) return;
+    await _change((c) => c.clearGallery(), 'delete the photos');
+  }
+
   Future<void> _renameAlbum(ServerAlbum album) async {
     final name = await askText(
       context,
@@ -1591,7 +1614,11 @@ class ServerGalleryState extends State<ServerGallery> {
                 if (_source != _none && _browsable) _albumChips(sources),
                 if (_album case final album?
                     when !widget.forFrame && album.isGallery)
-                  _albumBar(album),
+                  _albumBar(album)
+                else if (!widget.forFrame &&
+                    _source == ServerSources.gallery &&
+                    (_pages?.total ?? 0) > 0)
+                  _galleryBar(),
               ],
               Expanded(child: _content(context)),
             ],

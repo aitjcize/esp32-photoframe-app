@@ -440,6 +440,38 @@ void main() {
     expect(queryOf('DELETE /api/gallery/albums/1'), {'photos': 'true'});
   });
 
+  testWidgets('the gallery is emptied once sure, and nothing else', (
+    tester,
+  ) async {
+    Map<String, Object?> photo(int id, String source) => {
+      'id': id,
+      'source': source,
+      'width': 40,
+      'height': 24,
+    };
+    server.photos = [
+      photo(1, 'gallery'),
+      photo(2, 'gallery'),
+      photo(3, 'immich'),
+    ];
+    await open(tester, const Scaffold(body: ServerGallery()));
+    await tap(tester, find.byKey(const ValueKey('gallery')));
+    Future<void> ask() async {
+      await tap(tester, find.byType(PopupMenuButton<void>));
+      await tap(tester, find.text('Delete all photos…'));
+    }
+
+    await ask();
+    await tap(tester, find.text('Cancel'));
+    expect(server.calls, isNot(contains('DELETE /api/gallery/photos')));
+    await ask();
+    await tap(tester, button('Delete all'));
+    expect(queryOf('DELETE /api/gallery/photos'), {'source': 'gallery'});
+    expect(server.photos.single['id'], 3);
+    // Nothing left to delete
+    expect(find.byType(PopupMenuButton<void>), findsNothing);
+  });
+
   group("the server's settings", () {
     testWidgets('keep secrets to themselves', (tester) async {
       server.secrets = {'openai_api_key'};

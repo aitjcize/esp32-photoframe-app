@@ -519,6 +519,14 @@ class FakeServer {
       return json({'status': 'ok'});
     }
     if (url.path.endsWith('/push')) return json({'status': 'pushed'});
+    if (call == 'DELETE /api/gallery/photos') {
+      final source = url.queryParameters['source'];
+      photos = [
+        for (final p in photos)
+          if (source != null && p['source'] != source) p,
+      ];
+      return json({'status': 'deleted'});
+    }
     if (request.method == 'DELETE' && url.path.contains('/photos/')) {
       photos = [
         for (final p in photos)
