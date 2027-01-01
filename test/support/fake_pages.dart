@@ -102,6 +102,11 @@ const fakeWidgets = {
       'zones': ['photo', 'start', 'end'],
       'sizes': {'photo': 'photo', 'start': 'overlay', 'end': 'overlay'},
     },
+    {
+      'id': 'html',
+      'zones': ['cards', 'strip'],
+      'sizes': {'cards': 'card', 'strip': 'strip'},
+    },
   ],
 };
 
@@ -135,10 +140,30 @@ final _pixel = base64Encode(
   ),
 );
 
+/// What is in a page of HTML, each with an ID there.
+List<Map<String, Object?>> itemsIn(String html) => [
+  for (final tag in RegExp('<(widget|placeholder) ([^>]*)>').allMatches(html))
+    if ({
+          for (final a in RegExp('(\\w+)="([^"]*)"').allMatches(tag[2]!))
+            a[1]!: a[2]!,
+        }
+        case final has)
+      {
+        'id': has['id'],
+        'zone': 'cards',
+        'widget': has['type'] ?? '',
+        'open': tag[1] == 'placeholder',
+        'label': has['label'],
+        'settings': <String, Object?>{},
+      },
+];
+
 /// What a server draws of the page in [asked]: its items side by side.
 Map<String, Object?> fakePreview(Map<dynamic, dynamic> asked) {
-  final items = (asked['page'] as Map)['items'] as List;
+  final page = asked['page'] as Map;
+  final items = page['items'] as List? ?? itemsIn(page['html'] as String);
   return {
+    if (page['html'] != null) 'items': items,
     'image': _pixel,
     'width': 800,
     'height': 480,

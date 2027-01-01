@@ -444,4 +444,86 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('fills the placeholders of a page', (tester) async {
+    const html =
+        '<widget id="d" type="core/date"></widget>'
+        '<placeholder id="left" label="Left card"></placeholder>'
+        '<placeholder id="right" label="Right card" type="core/date">';
+    server.pages = [
+      {...fakePage(7, 'Mine', layout: 'html'), 'html': html}
+        ..['items'] = itemsIn(html),
+    ];
+    await open(tester, page: 7);
+    final asked = (server.bodies.last! as Map)['page'] as Map;
+    expect(asked['html'], html);
+    expect(asked['items'], hasLength(3));
+    expect(toggle('Date'), findsOneWidget);
+    expect(toggle('Left card'), findsNothing);
+    expect(find.text('Nothing yet'), findsOneWidget);
+    // They can stay empty
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Done'))
+          .enabled,
+      isTrue,
+    );
+
+    await tap(tester, row('Left card'));
+    expect(find.widgetWithText(AppBar, 'Left card'), findsOneWidget);
+    await tap(tester, row('Show'));
+    await tap(tester, find.text('Nothing').last);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PopScope>(find.byWidgetPredicate((w) => w is PopScope).last)
+          .canPop,
+      isTrue,
+      reason: 'nothing was changed',
+    );
+    await tap(tester, row('Left card'));
+    await tap(tester, row('Show'));
+    await tap(tester, find.text('Calendar'));
+    await tap(tester, row('Calendar'));
+    await tap(tester, row('Family'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Calendar'), findsOneWidget);
+
+    await tap(tester, row('Right card'));
+    await tap(tester, row('Show'));
+    await tap(tester, find.text('Nothing'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Done'));
+    expect(spotsJson(chosen!.spots), {
+      'left': {
+        'widget': 'core/calendar',
+        'settings': {
+          'calendar': {'id': 'fam', 'connection_id': 8},
+        },
+      },
+      'right': {'widget': 'none'},
+    });
+  });
+
+  testWidgets('leaves a placeholder empty whose widget is gone', (
+    tester,
+  ) async {
+    const html =
+        '<placeholder id="a" label="Left card" type="ada/gone"></placeholder>';
+    server.pages = [
+      {...fakePage(7, 'Mine', layout: 'html'), 'html': html}
+        ..['items'] = itemsIn(html),
+    ];
+    await open(tester, page: 7);
+    await tap(tester, row('Left card'));
+    await tap(tester, row('Show'));
+    await tap(tester, find.text('Nothing').last);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Done'));
+    expect(spotsJson(chosen!.spots)['a'], {'widget': 'none'});
+  });
 }

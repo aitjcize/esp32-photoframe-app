@@ -21,6 +21,7 @@ class PagePreview extends StatefulWidget {
     this.nameOf,
     this.canPick,
     this.onProblem,
+    this.onDrawn,
   });
 
   final PagePanel panel;
@@ -38,6 +39,10 @@ class PagePreview extends StatefulWidget {
   /// Told what is wrong with the page, null once nothing is. Without it the
   /// preview says so itself.
   final ValueChanged<String?>? onProblem;
+
+  /// Told what is on the page each time it was drawn, and what of it can't be
+  /// seen for want of a size
+  final void Function(List<PageItem> items, List<PageItem> unseen)? onDrawn;
 
   @override
   State<PagePreview> createState() => _PagePreviewState();
@@ -58,6 +63,8 @@ class _PagePreviewState extends State<PagePreview> {
     widget.panel,
     jsonEncode([
       widget.page.layout,
+      widget.page.html,
+      widget.page.asWritten,
       for (final i in widget.page.items) i.toJson(),
     ]),
   );
@@ -76,7 +83,9 @@ class _PagePreviewState extends State<PagePreview> {
     _shown = asked;
     _request++;
     _soon?.cancel();
-    _soon = Timer(const Duration(milliseconds: 150), _draw);
+    // HTML being written is wrong most of the time
+    final typing = widget.page.html != oldWidget.page.html;
+    _soon = Timer(Duration(milliseconds: typing ? 700 : 150), _draw);
   }
 
   @override
@@ -100,8 +109,12 @@ class _PagePreviewState extends State<PagePreview> {
         if (!mounted || mine != _request) return;
         setState(() {
           _drawn = drawn;
-          _items = page.items;
+          _items = drawn.items ?? page.items;
         });
+        widget.onDrawn?.call(_items, [
+          for (final i in _items)
+            if (drawn.unseen.contains(i.id)) i,
+        ]);
         if (!drawn.old || fresh) break;
       }
     } catch (e) {

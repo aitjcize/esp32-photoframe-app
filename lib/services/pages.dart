@@ -17,6 +17,7 @@ const pageLayouts = {
   'side_panel': 'Photo and side panel',
   'photo_info': 'Photo with a strip below',
   'photo_overlay': 'Full photo',
+  ServerPage.ownHtml: 'Your own HTML',
 };
 
 const cardSizes = {
@@ -125,6 +126,33 @@ Color cardPaint(String color) =>
 /// [color] as the server takes it
 String hexOf(Color color) =>
     '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+
+/// The text that puts [widget], or else a placeholder, on a page of HTML.
+String tagFor([PageWidget? widget]) {
+  if (widget == null) return '<placeholder label="Any widget"></placeholder>';
+  final form = widget.sizes.isEmpty || widget.sizes.contains('card')
+      ? ''
+      : ' form="${widget.sizes.first}"';
+  return '<widget type="${widget.id}"$form></widget>';
+}
+
+final _unseen = [
+  RegExp('<!--[^]*?-->'),
+  RegExp('<style[^]*?</style>', caseSensitive: false),
+];
+final _tag = RegExp(
+  '''<(widget|placeholder)\\b(?:"[^"]*"|'[^']*'|[^>"'])*>''',
+  caseSensitive: false,
+);
+
+/// Where the [n]th of those is in [html], null if there are fewer.
+(int, int)? tagAt(String html, int n) {
+  for (final unseen in _unseen) {
+    html = html.replaceAllMapped(unseen, (m) => ' ' * m[0]!.length);
+  }
+  final tag = n < 0 ? null : _tag.allMatches(html).elementAtOrNull(n);
+  return tag == null ? null : (tag.start, tag.end);
+}
 
 /// Moves the item at [index] one place up or down among those of its zone.
 List<T> moveItem<T>(
@@ -274,6 +302,9 @@ class PagesData {
 class PageKit {
   const PageKit({required this.widgets, required this.layouts});
 
+  /// Whether the server takes pages of one's own HTML: older ones don't.
+  bool get ownHtml => layouts.any((l) => l.id == ServerPage.ownHtml);
+
   final List<PageWidget> widgets;
   final List<PageLayout> layouts;
 
@@ -371,6 +402,23 @@ class PageKit {
     return (items: moved, lost: lost);
   }
 
+  /// What a placeholder can have on a frame that [shows] these, with no more
+  /// photos than there can be.
+  List<PageWidget> choicesFor(
+    ServerPage page,
+    PageItem item,
+    List<PageItem> shows,
+  ) {
+    final full =
+        _photosOn(shows.where((i) => i.id != item.id)) >= maxPagePhotos;
+    return [
+      for (final w in widgets)
+        if (_suits(w, layout(page.layout), item.zone) &&
+            (w.id != PageWidget.photo || !full))
+          w,
+    ];
+  }
+
   /// An item as a frame has it, null where it left the place empty. Like the
   /// server, it has the page's own where the other widget doesn't suit.
   PageItem? onSpot(ServerPage page, PageItem item, Spot? spot) {
@@ -386,13 +434,13 @@ class PageKit {
     return item.copyWith(settings: {...item.settings, ...?spot?.settings});
   }
 
-  /// [page] as a frame with [spots] shows it, without the widgets the server no
-  /// longer has: it would refuse those.
+  /// [page] as a frame with [spots] shows it, with placeholders still empty,
+  /// but without the widgets the server no longer has: it would refuse those.
   ServerPage onPage(ServerPage page, Spots spots) => page.copyWith(
     items: [
       for (final item in page.items)
         if (onSpot(page, item, spots[item.id]) case final now?
-            when widget(now.widget) != null)
+            when widget(now.widget) != null || now.open && now.widget.isEmpty)
           now,
     ],
   );
@@ -422,7 +470,10 @@ class PageKit {
   /// What the items as a frame has them still lack.
   List<PageItem> unfinished(ServerPage page, Spots spots) => [
     for (final item in onPage(page, spots).items)
-      if (missingOf(widget(item.widget)!.settings, item.settings).isNotEmpty)
+      if (missingOf(
+        widget(item.widget)?.settings ?? const [],
+        item.settings,
+      ).isNotEmpty)
         item,
   ];
 }
@@ -540,4 +591,56 @@ final pageTemplates = <(ServerPage, String)>[
     const ServerPage(name: 'Empty page', layout: 'dashboard'),
     'Add the widgets you want',
   ),
+  (
+    const ServerPage(
+      name: 'Your own HTML',
+      layout: ServerPage.ownHtml,
+      html: '''
+<style>
+  main {
+    height: 100vh;
+    padding: var(--padding);
+    display: grid;
+    gap: var(--padding);
+    grid-template: auto minmax(0, 1fr) / 3fr 2fr;
+  }
+  h1 {
+    grid-column: 1 / -1;
+    font-size: var(--heading-size);
+    color: var(--blue);
+  }
+  @media (orientation: portrait) {
+    main {
+      grid-template: auto 3fr 2fr / minmax(0, 1fr);
+    }
+  }
+</style>
+<main>
+  <h1>Hello</h1>
+  <widget id="photo" type="core/photo"></widget>
+  <placeholder id="side" label="Beside the photo"></placeholder>
+</main>
+''',
+    ),
+    'Write how it looks, with placeholders each frame fills',
+  ),
 ];
+
+/// What a frame has on a page that was changed: without what it had for widgets
+/// that others took the place of, as the server does too. What it has in a
+/// placeholder itself stays.
+Spots stillThere(Spots spots, List<PageItem> was, List<PageItem> now) => {
+  for (final MapEntry(key: id, value: spot) in spots.entries)
+    if (_stays(
+      spot,
+      was.where((i) => i.id == id).firstOrNull,
+      now.where((i) => i.id == id).firstOrNull,
+    ))
+      id: spot,
+};
+
+bool _stays(Spot spot, PageItem? was, PageItem? now) =>
+    was == null ||
+    now == null ||
+    was.widget == now.widget ||
+    spot.widget != null && (now.open || spot.widget != noWidget);

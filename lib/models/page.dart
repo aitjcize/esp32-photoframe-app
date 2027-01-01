@@ -59,6 +59,8 @@ class PageItem {
     this.size = '',
     this.color = '',
     this.settings = const {},
+    this.open = false,
+    this.label = '',
   });
 
   /// For a frame's setup to refer to; the server gives new items theirs
@@ -72,6 +74,11 @@ class PageItem {
   final String color;
   final WidgetSettings settings;
 
+  /// A placeholder in HTML, called [label]: each frame has the widget it likes
+  /// there, and [widget] is '' if the page has none to start with
+  final bool open;
+  final String label;
+
   factory PageItem.fromJson(Map<String, dynamic> json) => PageItem(
     id: json['id'] as String? ?? '',
     zone: json['zone'] as String? ?? '',
@@ -79,6 +86,8 @@ class PageItem {
     size: json['size'] as String? ?? '',
     color: json['color'] as String? ?? '',
     settings: _map(json['settings']),
+    open: json['open'] == true,
+    label: json['label'] as String? ?? '',
   );
 
   Map<String, Object?> toJson() => {
@@ -104,6 +113,8 @@ class PageItem {
     size: size ?? this.size,
     color: color ?? this.color,
     settings: settings ?? this.settings,
+    open: open,
+    label: label,
   );
 }
 
@@ -117,16 +128,37 @@ class ServerPage {
     this.id = 0,
     this.name = '',
     required this.layout,
-    this.items = const [],
+    List<PageItem>? items,
+    this.html,
     this.frames = const [],
-  });
+  }) : items = items ?? const [],
+       asWritten = html != null && items == null;
+
+  /// The layout of a page of its owner's own HTML
+  static const ownHtml = 'html';
 
   /// 0: not saved yet
   final int id;
   final String name;
   final String layout;
   final List<PageItem> items;
+
+  /// Of [ownHtml]. The items are in it; those here are what a frame has there,
+  /// unless the page is to be taken [asWritten].
+  final String? html;
+  final bool asWritten;
   final List<PageFrame> frames;
+
+  /// The page alone, not what a frame has on it
+  ServerPage get itself => html == null
+      ? this
+      : ServerPage(
+          id: id,
+          name: name,
+          layout: layout,
+          html: html,
+          frames: frames,
+        );
 
   factory ServerPage.fromJson(Map<String, dynamic> json) => ServerPage(
     id: (json['id'] as num?)?.toInt() ?? 0,
@@ -136,6 +168,7 @@ class ServerPage {
       for (final item in json['items'] as List? ?? const [])
         PageItem.fromJson(_map(item)),
     ],
+    html: json['html'] as String?,
     frames: [
       for (final f in json['devices'] as List? ?? const [])
         (
@@ -146,14 +179,19 @@ class ServerPage {
     ],
   );
 
-  ServerPage copyWith({String? name, String? layout, List<PageItem>? items}) =>
-      ServerPage(
-        id: id,
-        name: name ?? this.name,
-        layout: layout ?? this.layout,
-        items: items ?? this.items,
-        frames: frames,
-      );
+  ServerPage copyWith({
+    String? name,
+    String? layout,
+    List<PageItem>? items,
+    String? html,
+  }) => ServerPage(
+    id: id,
+    name: name ?? this.name,
+    layout: layout ?? this.layout,
+    items: items ?? (asWritten ? null : this.items),
+    html: html ?? this.html,
+    frames: frames,
+  );
 }
 
 /// What a frame ('') or one of its schedules has on a page it showed so far.
@@ -298,6 +336,11 @@ typedef PagePicture = ({
   double width,
   double height,
   List<PageBox> boxes,
+
+  /// What the boxes are of, on a page of HTML, and the IDs of those that take
+  /// no space there
+  List<PageItem>? items,
+  Set<String> unseen,
   bool old,
 });
 

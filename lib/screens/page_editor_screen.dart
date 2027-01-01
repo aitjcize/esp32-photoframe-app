@@ -5,11 +5,16 @@ import '../models/page.dart';
 import '../providers/server_provider.dart';
 import '../services/pages.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/open_in_browser.dart';
 import '../widgets/page_preview.dart';
 import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 import '../widgets/sheets.dart';
 import '../widgets/widget_settings.dart';
+
+final _guide = Uri.parse(
+  'https://github.com/aitjcize/esp32-photoframe-server/blob/main/docs/PAGE_HTML.md',
+);
 
 /// Tells two of the same widget on a page apart.
 class _Placed {
@@ -63,6 +68,15 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   /// What to fit to another layout: the page as it was last edited, so going
   /// through the layouts loses nothing
   late (String, List<_Placed>) _edited = (_layout, _items);
+  late final _html = TextEditingController(text: widget.page.html);
+  final _htmlFocus = FocusNode();
+
+  /// The layout before the page was made HTML, until that is saved
+  String? _asLayout;
+  bool _turning = false;
+
+  /// What the preview was last drawn of, if that is HTML
+  List<PageItem> _inPage = const [], _unseen = const [];
   int? _picked;
   List<PageItem> _lost = const [];
   bool _tried = false;
@@ -75,6 +89,8 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   @override
   void dispose() {
     _name.dispose();
+    _html.dispose();
+    _htmlFocus.dispose();
     super.dispose();
   }
 
@@ -85,6 +101,83 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   ];
 
   _Placed? get _current => _items.where((i) => i.key == _picked).firstOrNull;
+
+  String _nameOf(PageItem item) => item.widget.isNotEmpty
+      ? _kit.nameOf(item.widget)
+      : item.label.isEmpty
+      ? 'the placeholder'
+      : item.label;
+
+  bool get _inHtml => _layout == ServerPage.ownHtml;
+
+  /// The page as it is now, its items with IDs for the preview if [keyed].
+  ServerPage _draft({bool keyed = false}) => _inHtml
+      ? ServerPage(layout: _layout, html: _html.text)
+      : ServerPage(
+          layout: _layout,
+          items: [
+            for (final one in _known)
+              keyed ? one.item.copyWith(id: '${one.key}') : one.item,
+          ],
+        );
+
+  Future<void> _toHtml() async {
+    setState(() => _turning = true);
+    try {
+      final page = _draft();
+      final html = await _server.use(at: _address, (c) => c.pageAsHtml(page));
+      if (!mounted) return;
+      setState(() {
+        _asLayout = _layout;
+        _layout = ServerPage.ownHtml;
+        _picked = null;
+        _html.text = html;
+        _lost = const [];
+        _changed = true;
+      });
+    } catch (e) {
+      if (mounted) say(context, reasonOf(e));
+    } finally {
+      if (mounted) setState(() => _turning = false);
+    }
+  }
+
+  /// Selects in the HTML what was tapped in the preview.
+  void _find(String id) {
+    final at = tagAt(_html.text, _inPage.indexWhere((i) => i.id == id));
+    if (at == null) return;
+    _htmlFocus.requestFocus();
+    _html.selection = TextSelection(baseOffset: at.$1, extentOffset: at.$2);
+  }
+
+  Future<void> _insert() async {
+    final at = _html.selection, text = _html.text;
+    final id = await pickOne<String>(
+      context,
+      'Insert',
+      {'': 'Placeholder', for (final w in _kit.widgets) w.id: w.name},
+      noWidget,
+      about: {
+        '': 'Each frame with the page chooses what is there',
+        for (final w in _kit.widgets) w.id: w.description,
+      },
+      icons: {
+        '': Icons.add_box_outlined,
+        for (final w in _kit.widgets) w.id: widgetIcon(w.id),
+      },
+    );
+    if (id == null || !mounted) return;
+    final tag = tagFor(_kit.widget(id));
+    final start = at.isValid ? at.start : text.length;
+    setState(() {
+      _html.value = TextEditingValue(
+        text: text.replaceRange(start, at.isValid ? at.end : start, tag),
+        selection: TextSelection.collapsed(offset: start + tag.length),
+      );
+      _changed = true;
+    });
+    _htmlFocus.requestFocus();
+  }
 
   Set<String> _missing(PageItem item) => {
     for (final s in missingOf(
@@ -145,8 +238,9 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
   Future<void> _save() async {
     final unfinished = [
-      for (final one in _items)
-        if (_missing(one.item).isNotEmpty) one,
+      if (!_inHtml)
+        for (final one in _items)
+          if (_missing(one.item).isNotEmpty) one,
     ];
     setState(() {
       _tried = true;
@@ -165,14 +259,17 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     }
     if (_name.text.trim().isEmpty) return;
     setState(() => _saving = true);
+    final page = _draft();
     try {
       await _server.use(
         at: _address,
         (c) => c.savePage(
-          widget.page.copyWith(
+          ServerPage(
+            id: widget.page.id,
             name: _name.text.trim(),
-            layout: _layout,
-            items: [for (final one in _known) one.item],
+            layout: page.layout,
+            html: page.html,
+            items: page.asWritten ? null : page.items,
           ),
         ),
       );
@@ -204,6 +301,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         ? 'white'
         : widget.color;
     final colors = Theme.of(context).colorScheme, mixed = isMixed(now);
+    final own = !cardColors.containsKey(now);
     Widget swatch(
       String label,
       Color paint,
@@ -257,8 +355,8 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                 ),
               swatch(
                 'Another color',
-                mixed ? paint : colors.surface,
-                mixed,
+                own ? paint : colors.surface,
+                own,
                 () async {
                   final picked = await pickColor(context, paint);
                   if (picked != null && mounted) {
@@ -268,7 +366,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                 Icon(
                   Icons.colorize,
                   size: 18,
-                  color: !mixed
+                  color: !own
                       ? colors.onSurface
                       : ThemeData.estimateBrightnessForColor(paint) ==
                             Brightness.dark
@@ -447,17 +545,30 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         ),
       SettingsGroup(
         children: [
-          ListTile(
-            title: const Text('Layout'),
-            subtitle: Text(pageLayouts[_layout] ?? _layout),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              final layout = await pickOne(context, 'Layout', {
-                for (final l in _kit.layouts) l.id: pageLayouts[l.id] ?? l.id,
-              }, _layout);
-              if (layout != null && mounted) _setLayout(layout);
-            },
-          ),
+          if (_inHtml && _asLayout != null)
+            ListTile(
+              leading: const Icon(Icons.undo),
+              title: const Text('Back to the widgets'),
+              subtitle: const Text('Without the changes made to the HTML'),
+              onTap: () => setState(() {
+                _layout = _asLayout!;
+                _asLayout = null;
+              }),
+            ),
+          if (!_inHtml)
+            ListTile(
+              title: const Text('Layout'),
+              subtitle: Text(pageLayouts[_layout] ?? _layout),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                final layout = await pickOne(context, 'Layout', {
+                  for (final l in _kit.layouts)
+                    if (l.id != ServerPage.ownHtml)
+                      l.id: pageLayouts[l.id] ?? l.id,
+                }, _layout);
+                if (layout != null && mounted) _setLayout(layout);
+              },
+            ),
           ListTile(
             title: const Text('Seen on'),
             subtitle: Text(_names[_panel]!),
@@ -478,6 +589,55 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             style: TextStyle(color: theme.colorScheme.error),
           ),
         ),
+      if (_inHtml) ..._htmlOptions() else ..._widgetList(),
+    ];
+  }
+
+  List<Widget> _htmlOptions() => [
+    Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: TextField(
+        controller: _html,
+        focusNode: _htmlFocus,
+        minLines: 8,
+        maxLines: null,
+        keyboardType: TextInputType.multiline,
+        // A phone would put “ for " and — for --
+        smartQuotesType: SmartQuotesType.disabled,
+        smartDashesType: SmartDashesType.disabled,
+        autocorrect: false,
+        enableSuggestions: false,
+        style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+        decoration: const InputDecoration(
+          labelText: 'HTML',
+          alignLabelWithHint: true,
+          border: OutlineInputBorder(),
+        ),
+        onChanged: (_) => setState(() => _changed = true),
+      ),
+    ),
+    Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          FilledButton.tonalIcon(
+            onPressed: _insert,
+            icon: const Icon(Icons.add),
+            label: const Text('Insert'),
+          ),
+          TextButton(
+            onPressed: () => openInBrowser(context, _guide),
+            child: const Text('How to write a page'),
+          ),
+        ],
+      ),
+    ),
+  ];
+
+  List<Widget> _widgetList() {
+    return [
       for (final zone in _kit.layout(_layout).zones)
         SettingsGroup(
           title: zoneTitle(_layout, zone),
@@ -498,6 +658,14 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
           label: const Text('Add widget'),
         ),
       ),
+      if (_kit.ownHtml)
+        Center(
+          child: TextButton.icon(
+            onPressed: _turning ? null : _toHtml,
+            icon: const Icon(Icons.code),
+            label: const Text('Edit as HTML'),
+          ),
+        ),
     ];
   }
 
@@ -519,7 +687,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final current = _current, known = _known;
+    final current = _current;
     final theme = Theme.of(context);
     return PopScope(
       canPop: _picked == null && !_changed && !_saving,
@@ -551,24 +719,30 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         body: PageStage(
           preview: PagePreview(
             panel: _panels[_panel]!,
-            page: ServerPage(
-              layout: _layout,
-              items: [
-                for (final one in known) one.item.copyWith(id: '${one.key}'),
-              ],
-            ),
+            page: _draft(keyed: true),
             picked: '$_picked',
+            onDrawn: (items, unseen) => setState(() {
+              _inPage = items;
+              _unseen = unseen;
+            }),
             onPick: (id) {
-              final key = int.parse(id);
+              if (_inHtml) return _find(id);
+              final key = int.tryParse(id);
               if (_items.any((i) => i.key == key)) {
                 setState(() => _picked = key);
               }
             },
-            nameOf: (item) => _kit.nameOf(item.widget),
+            nameOf: _nameOf,
             onProblem: (problem) => setState(() => _problem = problem),
           ),
           note: Text(
-            _problem ?? 'Tap a widget to change it',
+            _problem ??
+                (_inHtml && _unseen.isNotEmpty
+                    ? 'Takes no space here: ${_unseen.map(_nameOf).join(', ')}. '
+                          'To be seen it needs a size.'
+                    : _inHtml
+                    ? 'Tap a widget to find it in the HTML'
+                    : 'Tap a widget to change it'),
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall?.copyWith(
               color: _problem == null

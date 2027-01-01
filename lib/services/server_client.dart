@@ -407,8 +407,16 @@ class ServerClient {
 
   static Map<String, Object?> _pageJson(ServerPage page) => {
     'layout': page.layout,
-    'items': [for (final item in page.items) item.toJson()],
+    'html': ?page.html,
+    if (!page.asWritten)
+      'items': [for (final item in page.items) item.toJson()],
   };
+
+  /// [page] as HTML, to change it freely from there.
+  Future<String> pageAsHtml(ServerPage page) async {
+    final json = await _authed('POST', 'pages/html', body: _pageJson(page));
+    return (json as Map<String, dynamic>)['html'] as String;
+  }
 
   /// [page] as [panel] would show it. Unless [fresh], an `old` one may be
   /// handed out at once, to be asked for again.
@@ -453,6 +461,13 @@ class ServerClient {
             text: b['text'] as String? ?? '',
           ),
       ],
+      items: switch (json['items']) {
+        final List<dynamic> items => [
+          for (final i in items) PageItem.fromJson(i as Map<String, dynamic>),
+        ],
+        _ => null,
+      },
+      unseen: {...?(json['unseen'] as List?)?.whereType<String>()},
       old: json['old'] == true,
     );
   }

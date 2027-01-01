@@ -198,6 +198,8 @@ class FakeServer {
         });
       case 'POST /api/layout-preview':
         return onPreview?.call(body!) ?? _json(fakePreview(body!));
+      case 'POST /api/pages/html':
+        return _json({'html': '<widget id="a" type="core/date"></widget>'});
       case 'POST /api/pages':
         final page = {'id': all.length + 1, ...body!.cast<String, Object?>()};
         pages = [...all, page];

@@ -385,6 +385,69 @@ void main() {
     expect(pick().sameAs(pick(page: 2)), isFalse);
     expect(pick().sameAs(pick(source: 'immich')), isFalse);
   });
+
+  group('HTML', () {
+    test('has widgets in the form they have', () {
+      expect(
+        tagFor(const PageWidget(id: 'core/date', name: '', sizes: ['card'])),
+        '<widget type="core/date"></widget>',
+      );
+      expect(
+        tagFor(const PageWidget(id: 'a/b', name: '', sizes: ['overlay'])),
+        '<widget type="a/b" form="overlay"></widget>',
+      );
+      expect(tagFor(), startsWith('<placeholder '));
+    });
+
+    test('is searched for the nth of them', () {
+      const html = """<style>/* <widget> */</style>
+<!-- <placeholder> --><widgets></widgets>
+<widget type="a" title="1 > 0"/><Placeholder
+  id="b"></placeholder>""";
+      String? text(int n) => switch (tagAt(html, n)) {
+        (final from, final to) => html.substring(from, to),
+        null => null,
+      };
+      expect(text(0), '<widget type="a" title="1 > 0"/>');
+      expect(text(1), '<Placeholder\n  id="b">');
+      expect(text(2), isNull);
+      expect(text(-1), isNull);
+    });
+
+    test('takes its own items unless a frame has others there', () {
+      const page = ServerPage(layout: ServerPage.ownHtml, html: '<p></p>');
+      expect(page.asWritten, isTrue);
+      expect(page.copyWith(name: 'A').asWritten, isTrue);
+      // All of them turned off
+      expect(page.copyWith(items: const []).asWritten, isFalse);
+    });
+  });
+
+  test('a frame keeps what it has for what is still on a page', () {
+    PageItem item(String id, String widget, {bool open = false}) =>
+        PageItem(id: id, zone: 'cards', widget: widget, open: open);
+    const own = (widget: null, settings: {'entity': 'sensor.a'});
+    const off = (widget: noWidget, settings: <String, Object?>{});
+    const put = (widget: 'core/todo', settings: <String, Object?>{});
+    final kept = stillThere(
+      const {'a': own, 'b': own, 'c': off, 'd': off, 'e': put, 'f': own},
+      [
+        item('a', 'x'),
+        item('b', 'x'),
+        item('c', 'x'),
+        item('d', 'x', open: true),
+        item('e', 'x', open: true),
+      ],
+      [
+        item('a', 'x'),
+        item('b', 'y'),
+        item('c', 'y'),
+        item('d', 'y', open: true),
+        item('e', 'y', open: true),
+      ],
+    );
+    expect(kept.keys, ['a', 'd', 'e', 'f']);
+  });
 }
 
 extension on Spot {

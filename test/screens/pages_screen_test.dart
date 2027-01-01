@@ -173,6 +173,14 @@ void main() {
     await open(tester);
     await tap(tester, find.text('Morning'));
     await tap(tester, find.widgetWithText(ListTile, 'Date'));
+    bool picked(String name) => tester
+        .widgetList<Semantics>(find.byType(Semantics))
+        .firstWhere((s) => s.properties.label == name)
+        .properties
+        .selected!;
+    await tap(tester, find.byTooltip('Orange'));
+    expect(picked('Orange'), isTrue);
+    expect(picked('Another color'), isFalse);
     await tap(tester, find.byTooltip('Another color'));
     // Of white, which has no hue
     final code = find.widgetWithText(TextField, 'Color code');
@@ -405,5 +413,115 @@ void main() {
       expect(tester.takeException(), isNull, reason: '$size');
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  testWidgets('a page is written in HTML', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Add page'));
+    await tap(tester, find.text('Your own HTML'));
+    Map<dynamic, dynamic> asked() =>
+        (server.bodies.last! as Map)['page'] as Map;
+    expect(asked()['html'], contains('<placeholder '));
+    expect(asked().containsKey('items'), isFalse, reason: 'it has its own');
+    expect(find.text('Layout'), findsNothing);
+    final field = find.widgetWithText(TextField, 'HTML');
+    TextEditingController html() => tester.widget<TextField>(field).controller!;
+
+    server.onPreview = (asked) => jsonAnswer({
+      ...fakePreview(asked),
+      'unseen': ['side'],
+    });
+    await tester.enterText(field, '${html().text} ');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Takes no space here: Beside the photo'),
+      findsOneWidget,
+    );
+    server.onPreview = null;
+
+    // A tap on the picture finds it in there
+    final preview = find.byType(PagePreview);
+    await tester.tapAt(tester.getTopRight(preview) + const Offset(-20, 40));
+    await tester.pumpAndSettle();
+    expect(
+      html().selection.textInside(html().text),
+      startsWith('<placeholder id="side"'),
+    );
+
+    await tester.ensureVisible(field);
+    await tester.enterText(field, '<p>AB</p>');
+    html().selection = const TextSelection.collapsed(offset: 4);
+    await tap(tester, find.text('Insert'));
+    await tap(tester, find.text('Weather'));
+    const written = '<p>A<widget type="core/weather"></widget>B</p>';
+    expect(html().text, written);
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Mine');
+    await tap(tester, find.text('Save'));
+    final saved = server.pages!.last;
+    expect(saved['layout'], 'html');
+    expect(saved['html'], written);
+    expect(saved.containsKey('items'), isFalse);
+  });
+
+  testWidgets('a page goes on as HTML, and back until that is saved', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.text('Layout'));
+    expect(find.text('Your own HTML'), findsNothing);
+    await tap(tester, find.text('Cards'));
+    await tap(tester, find.text('Edit as HTML'));
+    final field = find.widgetWithText(TextField, 'HTML');
+    expect(field, findsOneWidget);
+    expect(find.text('Add widget'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Back to the widgets'));
+    await tester.pump();
+    // The picture is still the one of the HTML
+    final before = tester.widget<PagePreview>(find.byType(PagePreview));
+    before.onPick!('when');
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    expect(find.widgetWithText(ListTile, 'Weather'), findsOneWidget);
+    await tap(tester, find.text('Edit as HTML'));
+    await tap(tester, find.text('Save'));
+    expect(server.pages!.first['html'], contains('core/date'));
+
+    // It is that from now on, and so is a copy
+    await menu(tester, 'Morning', 'Duplicate');
+    expect(server.pages!.last['html'], server.pages!.first['html']);
+    expect(server.pages!.last.containsKey('items'), isFalse);
+    for (final body in server.bodies.whereType<Map>()) {
+      if (body['page'] case {'html': String _} && final Map asked) {
+        expect(asked.containsKey('items'), isFalse, reason: 'it has its own');
+      }
+    }
+    await tap(tester, find.text('Morning'));
+    expect(field, findsOneWidget);
+    expect(find.text('Back to the widgets'), findsNothing);
+  });
+
+  testWidgets('a server without pages of HTML is not asked for any', (
+    tester,
+  ) async {
+    server.widgets = {
+      ...fakeWidgets,
+      'layouts': [
+        for (final l in fakeWidgets['layouts']! as List)
+          if (l['id'] != 'html') l,
+      ],
+    };
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    expect(find.text('Add widget'), findsOneWidget);
+    expect(find.text('Edit as HTML'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Add page'));
+    expect(find.text('Your own HTML', skipOffstage: false), findsNothing);
   });
 }

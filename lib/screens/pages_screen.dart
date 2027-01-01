@@ -116,7 +116,13 @@ class _PagesScreenState extends State<PagesScreen> {
       context,
       MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (_) => _TemplatesScreen(panel: panelsOf(_data!.frames)),
+        builder: (_) => _TemplatesScreen(
+          panel: panelsOf(_data!.frames),
+          templates: [
+            for (final one in pageTemplates)
+              if (one.$1.html == null || _data!.kit.ownHtml) one,
+          ],
+        ),
       ),
     );
     if (template != null && mounted) await _edit(template.copyWith(name: ''));
@@ -156,7 +162,8 @@ class _PagesScreenState extends State<PagesScreen> {
             ServerPage(
               name: name.characters.take(60).toString(),
               layout: page.layout,
-              items: page.items,
+              items: page.html == null ? page.items : null,
+              html: page.html,
             ),
           ),
         );
@@ -193,7 +200,7 @@ class _PagesScreenState extends State<PagesScreen> {
                     child: PagePreview(
                       key: ValueKey(page.id),
                       panel: panels[panelFor(panels, page.frames)]!,
-                      page: page,
+                      page: page.itself,
                     ),
                   ),
                 ),
@@ -361,9 +368,10 @@ class _PagesScreenState extends State<PagesScreen> {
 
 /// What to start a new page from, as it would look. Pops with it.
 class _TemplatesScreen extends StatelessWidget {
-  const _TemplatesScreen({required this.panel});
+  const _TemplatesScreen({required this.panel, required this.templates});
 
   final Map<String, PagePanel> panel;
+  final List<(ServerPage, String)> templates;
 
   @override
   Widget build(BuildContext context) => PageScaffold(
@@ -381,9 +389,9 @@ class _TemplatesScreen extends StatelessWidget {
         mainAxisSpacing: 12,
         crossAxisSpacing: 12,
       ),
-      itemCount: pageTemplates.length,
+      itemCount: templates.length,
       itemBuilder: (context, i) {
-        final (page, about) = pageTemplates[i];
+        final (page, about) = templates[i];
         final theme = Theme.of(context);
         return Card(
           margin: EdgeInsets.zero,
