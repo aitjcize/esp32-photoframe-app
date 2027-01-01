@@ -190,14 +190,16 @@ class PageSetupOptions extends StatelessWidget {
   const PageSetupOptions({
     super.key,
     required this.setup,
-    required this.onChoosePage,
+    this.onChoosePage,
     required this.onTurn,
     required this.onOpen,
     required this.onEditPage,
   });
 
   final PageOnFrame setup;
-  final VoidCallback onChoosePage;
+
+  /// Null where the pages are beside this
+  final VoidCallback? onChoosePage;
   final void Function(PageItem item, bool on) onTurn;
   final ValueChanged<PageItem> onOpen;
   final VoidCallback onEditPage;
@@ -266,16 +268,17 @@ class PageSetupOptions extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      SettingsGroup(
-        children: [
-          ListTile(
-            title: const Text('Page'),
-            subtitle: Text(setup.page.name),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: onChoosePage,
-          ),
-        ],
-      ),
+      if (onChoosePage != null)
+        SettingsGroup(
+          children: [
+            ListTile(
+              title: const Text('Page'),
+              subtitle: Text(setup.page.name),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: onChoosePage,
+            ),
+          ],
+        ),
       SettingsGroup(
         title: 'Widgets on this frame',
         children: [for (final item in setup.listed) _row(context, item)],

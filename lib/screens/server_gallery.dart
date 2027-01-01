@@ -20,6 +20,7 @@ import '../services/server_sources.dart';
 import '../services/stored_settings.dart';
 import '../widgets/add_sheet.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/page_setup.dart';
 import '../widgets/page_shown.dart';
 import '../widgets/server_thumbnail.dart';
 import '../widgets/picture_maker_fields.dart';
@@ -77,6 +78,9 @@ class ServerGalleryState extends State<ServerGallery> {
   /// With a frame: the albums marked of a source it doesn't show, to look at
   /// or to be shown with it. Null while they are those it showed of it last.
   Set<int>? _marked;
+
+  /// A page looked at that the schedule doesn't show
+  PageOnFrame? _looked;
 
   /// The frame's schedule looked at
   String? _schedule;
@@ -138,6 +142,7 @@ class ServerGalleryState extends State<ServerGallery> {
     _picking = null;
     _album = null;
     _marked = null;
+    _looked = null;
     _schedule = null;
     _photos = const [];
     _selected.clear();
@@ -271,6 +276,7 @@ class ServerGalleryState extends State<ServerGallery> {
 
   void _adopt(ServerSources sources, FrameSources? frame) => setState(() {
     final source = _source, album = _album, shown = _shownAlbums;
+    final schedule = _schedule;
     _sources = sources;
     _frame = frame;
     if (_current == null) {
@@ -285,6 +291,12 @@ class ServerGalleryState extends State<ServerGallery> {
       final marked? when _source == source => sources.pickedOf(source, marked),
       _ => null,
     };
+    // Of another schedule or source, or shown by now
+    if (_source != ServerSources.page ||
+        _schedule != schedule ||
+        _used && _looked?.page.id == _current!.page) {
+      _looked = null;
+    }
     _album = _source == source
         ? sources.albumsOf(source).where((a) => a.id == album?.id).firstOrNull
         : null;
@@ -335,6 +347,11 @@ class ServerGalleryState extends State<ServerGallery> {
   /// Whether the schedule shows the source looked at
   bool get _used =>
       _current != null && _current!.served && _current!.key == _source;
+
+  /// Whether it can be given another source. Older firmware has no schedules to
+  /// give one.
+  bool get _canUse =>
+      _used || (_current?.served ?? false) && _current!.id.isNotEmpty;
 
   /// Its pictures don't come from the server, and the owner hasn't asked to
   /// browse that: a source shown would look like the schedule's.
@@ -505,6 +522,7 @@ class ServerGalleryState extends State<ServerGallery> {
       _chosen = source != _none;
       _album = null;
       _marked = null;
+      _looked = null;
       _photos = const [];
       _sync = null;
       _load(again: false);
@@ -927,6 +945,7 @@ class ServerGalleryState extends State<ServerGallery> {
       _chosen = false;
       _source = _itsSource;
       _marked = null;
+      _looked = null;
       _photos = const [];
       _load(again: false);
     });
@@ -1050,33 +1069,43 @@ class ServerGalleryState extends State<ServerGallery> {
     );
   }
 
-  /// Asks for the page the schedule is to show, and what is on it there.
-  Future<PageChoice?> _askPage() {
-    final sources = _sources!, now = _current!;
-    return Navigator.push<PageChoice>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => PageSetupScreen(
-          frame: _frame!.frame,
-          page: now.page,
-          setups: now.setups,
-          photos:
-              now.served && now.key.isNotEmpty && now.key != ServerSources.page
-              ? photosFrom(
-                  sources,
-                  ServerPick(
-                    now.key,
-                    order: now.order,
-                    collage: now.collage,
-                    albums: [...now.albums],
-                    prompt: now.prompt,
-                    addresses: now.addresses?.join('\n'),
-                  ),
-                )
-              : null,
+  /// The page looked at, with what it still lacks asked for. Null if nothing is
+  /// to change.
+  Future<PageChoice?> _askPage() async {
+    final page = _looked!, id = page.page.id;
+    if (page.unfinished.firstOrNull case final first?) {
+      return Navigator.push<PageChoice>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PageSetupScreen(
+            frame: page.frame,
+            page: id,
+            setups: {id: page.spots},
+            photos: page.photos,
+            pick: first.id,
+          ),
         ),
-      ),
-    );
+      );
+    }
+    return (page: id, spots: page.spots);
+  }
+
+  /// What the schedule shows instead of a page, for the photos on one
+  Map<String, dynamic>? get _photosNow {
+    final now = _current!;
+    return !now.served || now.key.isEmpty || now.key == ServerSources.page
+        ? null
+        : photosFrom(
+            _sources!,
+            ServerPick(
+              now.key,
+              order: now.order,
+              collage: now.collage,
+              albums: [...now.albums],
+              prompt: now.prompt,
+              addresses: now.addresses?.join('\n'),
+            ),
+          );
   }
 
   /// What the server makes for the schedule, to be changed.
@@ -1701,6 +1730,11 @@ class ServerGalleryState extends State<ServerGallery> {
                                 'shows'
                           : !schedule.served
                           ? _shows(schedule)
+                          : _used && _looked != null
+                          ? switch (_looked!.data.page(schedule.page)) {
+                              final page? => '$who shows ${page.name}',
+                              null => '$who has no page yet',
+                            }
                           : _used && _shownAlbums.isNotEmpty
                           ? '$who shows the marked albums'
                           : _used
@@ -1719,13 +1753,12 @@ class ServerGalleryState extends State<ServerGallery> {
               ),
             ),
           ),
-          // Older firmware has no schedules to give one
-          if (schedule != null &&
-              schedule.served &&
-              schedule.id.isNotEmpty &&
-              !_used)
+          if (_canUse && (!_used || _looked != null))
             FilledButton.tonal(
-              onPressed: _binding ? null : _use,
+              onPressed:
+                  _binding || _source == ServerSources.page && _looked == null
+                  ? null
+                  : _use,
               child: Text('Use for ${who.toLowerCase().substring(5)}'),
             )
           else if (_frame case final frame?)
@@ -1937,13 +1970,17 @@ class ServerGalleryState extends State<ServerGallery> {
         ),
       );
     }
-    if (_source == ServerSources.page && _used) {
+    if (_source == ServerSources.page && _canUse) {
       final now = _current!;
       return PageShown(
         key: ValueKey(_schedule),
         frame: _frame!.frame,
         page: now.page,
+        shown: _used,
         setups: now.setups,
+        photos: _photosNow,
+        looked: _looked,
+        onLook: (page) => setState(() => _looked = page),
         onChange: _binding ? null : _savePage,
         onEdited: _load,
         onShow: _showOnPage,
@@ -1967,8 +2004,7 @@ class ServerGalleryState extends State<ServerGallery> {
               Text(
                 _source == ServerSources.page
                     ? 'A page has photos and widgets: the date, the weather, '
-                          'your calendar and more. Choose one and what this '
-                          'frame has on it.'
+                          'your calendar and more.'
                     : 'There is nothing to browse here: the server gets or '
                           'makes a picture each time a frame asks for one.',
                 textAlign: TextAlign.center,

@@ -482,8 +482,11 @@ void main() {
         await openServer(tester);
         await tap(tester, find.text('Immich · Home'));
         await tap(tester, find.text('Page'));
+        // As it would be there, without anything said to the server
+        expect(find.byType(PagePreview), findsOneWidget);
+        expect(find.textContaining('This frame shows Immich'), findsOneWidget);
+        expect(server.calls.where((c) => c.startsWith('PUT')), isEmpty);
         await tap(tester, find.text('Use for frame'));
-        await tap(tester, find.text('Done'));
         final call = server.calls.lastIndexOf(
           'PUT /api/devices/4/schedules/00000001',
         );
@@ -503,6 +506,9 @@ void main() {
       group('set up in place', () {
         const call = 'PUT /api/devices/4/schedules/00000001';
         Finder row(String text) => find.widgetWithText(ListTile, text);
+        Finder chip(String page) => find.widgetWithText(ChoiceChip, page);
+        bool looked(WidgetTester tester, String page) =>
+            tester.widget<ChoiceChip>(chip(page)).selected;
         Finder toggle(String widget) =>
             find.descendant(of: row(widget), matching: find.byType(Switch));
         bool on(WidgetTester tester, String widget) =>
@@ -511,6 +517,12 @@ void main() {
           for (final (i, c) in server.calls.indexed)
             if (c == call) server.bodies[i]! as Map,
         ];
+        // A change that is refused has all of it read again
+        Future<void> reload(WidgetTester tester) async {
+          server.failingOnce.add(call);
+          await tap(tester, find.text('Use for frame'));
+        }
+
         const gallery = {
           'settings': {
             'photos': {'source': 'gallery'},
@@ -773,8 +785,7 @@ void main() {
           tester,
         ) async {
           await openServer(tester);
-          await tap(tester, row('Page'));
-          await tap(tester, row('Evening'));
+          await tap(tester, chip('Evening'));
           await tap(tester, row('Photo'));
           expect(find.byType(PageSetupScreen), findsOneWidget);
           expect(photo(11), findsNothing);
@@ -790,24 +801,46 @@ void main() {
           expect(find.text('Needed for this widget'), findsOneWidget);
         });
 
-        testWidgets('another page it had before is shown at once', (
-          tester,
-        ) async {
+        testWidgets('another page is looked at, and then used', (tester) async {
           const weather = {'widget': 'none'};
           shows(3, {
             3: {'p': gallery},
             5: {'p': gallery, 'w': weather},
           });
           await openServer(tester);
-          await tap(tester, row('Page'));
-          await tap(tester, row('Evening'));
+          expect(looked(tester, 'Morning'), isTrue);
+          expect(find.text('Shown by this frame'), findsOneWidget);
+          expect(find.text('Use for frame'), findsNothing);
+
+          await tap(tester, chip('Evening'));
+          expect(looked(tester, 'Morning'), isFalse);
+          expect(looked(tester, 'Evening'), isTrue);
+          expect(on(tester, 'Weather'), isFalse); // As it had it
+          expect(find.text('This frame shows Morning'), findsOneWidget);
+          // And back
+          await tap(tester, chip('Morning'));
+          expect(find.text('Use for frame'), findsNothing);
+          expect(on(tester, 'Date'), isTrue);
+          expect(sent(), isEmpty);
+
+          await tap(tester, chip('Evening'));
+          await tap(tester, find.text('Use for frame'));
           expect(find.byType(PageSetupScreen), findsNothing);
           expect(sent().single['page_id'], 5);
           expect(sent().single['page_spots'], {'p': gallery, 'w': weather});
-          expect(row('Evening'), findsOneWidget);
+          expect(looked(tester, 'Evening'), isTrue);
+          expect(find.text('Shown by this frame'), findsOneWidget);
+          expect(find.text('Use for frame'), findsNothing);
+          // The one shown is first
+          expect(
+            tester.getTopLeft(chip('Evening')).dx,
+            lessThan(tester.getTopLeft(chip('Morning')).dx),
+          );
         });
 
-        testWidgets('a page new to it is set up first', (tester) async {
+        testWidgets('a page looked at is changed before it is used', (
+          tester,
+        ) async {
           const photos = {
             'settings': {
               'photos': {'source': 'immich', 'connection_id': 3},
@@ -817,14 +850,71 @@ void main() {
             3: {'p': photos},
           });
           await openServer(tester);
-          await tap(tester, row('Page'));
-          await tap(tester, row('Evening'));
-          expect(find.byType(PageSetupScreen), findsOneWidget);
+          await tap(tester, chip('Evening'));
+          await tap(tester, toggle('Photo'));
+          expect(on(tester, 'Photo'), isFalse);
+          await tap(tester, toggle('Photo'));
           expect(sent(), isEmpty);
-          await tap(tester, find.text('Done'));
+          // A change that needs a setting asks for it
+          await tap(tester, toggle('Weather'));
+          expect(find.text('Needed for this widget'), findsOneWidget);
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          await tap(tester, find.text('Use for frame'));
           expect(sent().single['page_id'], 5);
           // With the photos of the page before
-          expect((sent().single['page_spots'] as Map)['p'], photos);
+          expect(sent().single['page_spots'], {
+            'p': photos,
+            'w': {'widget': 'none'},
+          });
+        });
+
+        testWidgets('what a page still lacks is asked for when used', (
+          tester,
+        ) async {
+          shows(3, {3: const {}, 5: const {}});
+          await openServer(tester);
+          await tap(tester, chip('Evening'));
+          await tap(tester, find.text('Use for frame'));
+          expect(find.widgetWithText(AppBar, 'Photo'), findsOneWidget);
+          expect(sent(), isEmpty);
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          // Still looked at, and not used
+          expect(looked(tester, 'Evening'), isTrue);
+          expect(find.text('Use for frame'), findsOneWidget);
+          expect(sent(), isEmpty);
+        });
+
+        testWidgets('one that could not be used is still looked at', (
+          tester,
+        ) async {
+          shows(3, {
+            3: {'p': gallery},
+            5: {
+              'p': gallery,
+              'w': {'widget': 'none'},
+            },
+          });
+          await openServer(tester);
+          await tap(tester, chip('Evening'));
+          server.failingOnce.add(call);
+          await tap(tester, find.text('Use for frame'));
+          expect(find.textContaining('Not changed:'), findsOneWidget);
+          expect(looked(tester, 'Evening'), isTrue);
+          expect(find.text('This frame shows Morning'), findsOneWidget);
+          await tap(tester, find.text('Use for frame'));
+          expect(find.text('Shown by this frame'), findsOneWidget);
+        });
+
+        testWidgets('a page deleted since leaves the others to choose', (
+          tester,
+        ) async {
+          shows(9, {});
+          await openServer(tester);
+          expect(looked(tester, 'Morning'), isTrue);
+          expect(find.text('This frame has no page yet'), findsOneWidget);
+          expect(find.text('Use for frame'), findsOneWidget);
         });
 
         testWidgets('the page itself is edited', (tester) async {
@@ -832,7 +922,45 @@ void main() {
           await tap(tester, row('Edit page'));
           await tester.enterText(find.byType(TextField).first, 'Breakfast');
           await tap(tester, find.text('Save'));
-          expect(row('Breakfast'), findsOneWidget);
+          expect(chip('Breakfast'), findsOneWidget);
+        });
+
+        testWidgets('one looked at goes when the frame shows other photos', (
+          tester,
+        ) async {
+          await openServer(tester);
+          await tap(tester, chip('Evening'));
+          server.frames.single['schedule_bindings'] = [
+            {'schedule_id': '00000001', 'source': 'gallery'},
+          ];
+          await reload(tester);
+          expect(find.text('Gallery'), findsOneWidget);
+          expect(find.text('Shown by this frame'), findsOneWidget);
+          expect(find.text('Use for frame'), findsNothing);
+        });
+
+        testWidgets('one looked at goes when there are no pages left', (
+          tester,
+        ) async {
+          await openServer(tester);
+          await tap(tester, chip('Evening'));
+          server.pages!.clear();
+          await reload(tester);
+          expect(
+            find.text('No pages yet. Make one under Pages first.'),
+            findsOneWidget,
+          );
+          expect(find.text('Use for frame'), findsNothing);
+        });
+
+        testWidgets('one looked at too, and it stays open', (tester) async {
+          await openServer(tester);
+          await tap(tester, chip('Evening'));
+          await tap(tester, row('Edit page'));
+          await tester.enterText(find.byType(TextField).first, 'Night');
+          await tap(tester, find.text('Save'));
+          expect(looked(tester, 'Night'), isTrue);
+          expect(find.text('Use for frame'), findsOneWidget);
         });
       });
     });

@@ -434,13 +434,14 @@ void main() {
             onChange: (_) {},
             onEdited: () {},
             onShow: (_, _, _, _) async => true,
+            onLook: (_) {},
           ),
         ),
       ),
       server: signedIn,
     );
     await tester.pumpAndSettle();
-    expect(find.text('House'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, 'House'), findsOneWidget);
     expect(find.textContaining('to be chosen'), findsNothing);
     server.pages = [
       fakePage(

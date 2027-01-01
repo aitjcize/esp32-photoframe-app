@@ -10,16 +10,19 @@ import '../services/pages.dart';
 import '../services/server_sources.dart';
 import 'dialogs.dart';
 import 'page_setup.dart';
-import 'sheets.dart';
 
 /// The page a frame or schedule shows, and what it has there, to be changed in
-/// place. Read anew when the frame is.
+/// place, and the others to look at. Read anew when the frame is.
 class PageShown extends StatefulWidget {
   const PageShown({
     super.key,
     required this.frame,
     required this.page,
+    this.shown = true,
     required this.setups,
+    this.photos,
+    this.looked,
+    required this.onLook,
     required this.onChange,
     required this.onEdited,
     required this.onShow,
@@ -28,8 +31,19 @@ class PageShown extends StatefulWidget {
   final ServerFrame frame;
   final int? page;
 
+  /// Whether it shows [page], or did when it last showed one
+  final bool shown;
+
   /// What it has on each page it showed so far
   final Map<int, Spots> setups;
+
+  /// What it shows instead of a page, for the photos on one
+  final Map<String, dynamic>? photos;
+
+  /// Another page looked at, as it would be there. Changes to that are told
+  /// through [onLook] too: it isn't shown yet.
+  final PageOnFrame? looked;
+  final ValueChanged<PageOnFrame?> onLook;
 
   /// Null while it can't be changed
   final ValueChanged<PageChoice>? onChange;
@@ -60,6 +74,13 @@ class _PageShownState extends State<PageShown> {
 
   /// The settings of those turned off here, to have them back
   final _wasOn = <String, Spot>{};
+  final _row = ScrollController();
+
+  @override
+  void dispose() {
+    _row.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -73,6 +94,8 @@ class _PageShownState extends State<PageShown> {
     if (oldWidget.page != widget.page) {
       _wasOn.clear();
       _problem = null;
+      // To where the one shown goes
+      if (_row.hasClients) _row.jumpTo(0);
     }
     // The frame is another object each time it was read: the page may have
     // changed since too
@@ -97,10 +120,36 @@ class _PageShownState extends State<PageShown> {
       _old = error == null && data == null;
       if (error == null) _data = data;
     });
+    if (data == null) return;
+    final looked = widget.looked, page = data.page(looked?.page.id);
+    if (looked != null && page != null && page.id != _shown) {
+      // It may have been edited
+      widget.onLook(
+        _at(page, stillThere(looked.spots, looked.page.items, page.items)),
+      );
+    } else if (data.page(_shown) != null) {
+      if (looked != null) widget.onLook(null);
+    } else if (data.page(widget.page) ?? data.pages.firstOrNull
+        case final first?) {
+      _look(first);
+    } else if (looked != null) {
+      widget.onLook(null);
+    }
   }
 
-  PageOnFrame? get _setup {
-    final page = _data?.page(widget.page);
+  int? get _shown => widget.shown ? widget.page : null;
+
+  PageOnFrame _at(ServerPage page, Spots spots) => PageOnFrame(
+    data: _data!,
+    frame: widget.frame,
+    page: page,
+    spots: spots,
+    photos: _own?.photosNow ?? widget.photos,
+  );
+
+  /// The page shown
+  PageOnFrame? get _own {
+    final page = _data?.page(_shown);
     return page == null
         ? null
         : PageOnFrame(
@@ -111,26 +160,49 @@ class _PageShownState extends State<PageShown> {
           );
   }
 
-  /// Sets up what can't be changed in place: one widget, or a page that is new
-  /// to the frame.
-  Future<void> _open({int? page, Spots? spots, String? pick}) async {
-    final now = _setup;
+  bool get _looking =>
+      widget.looked != null &&
+      widget.looked!.page.id != _shown &&
+      _data?.page(widget.looked!.page.id) != null;
+
+  PageOnFrame? get _setup => _looking
+      ? _at(_data!.page(widget.looked!.page.id)!, widget.looked!.spots)
+      : _own;
+
+  void _look(ServerPage page) {
+    if (page.id == _setup?.page.id) return;
+    _wasOn.clear();
+    _problem = null;
+    if (page.id == _shown) return widget.onLook(null);
+    final there = _at(page, const {});
+    widget.onLook(
+      _at(
+        page,
+        widget.setups[page.id] ?? _data!.kit.firstSpots(page, there.known),
+      ),
+    );
+  }
+
+  void _change(PageChoice to) => _looking
+      ? widget.onLook(_at(_data!.page(to.page)!, to.spots))
+      : widget.onChange?.call(to);
+
+  /// Sets up one widget, which can't be done in place.
+  Future<void> _open(String pick, {Spots? spots}) async {
+    final now = _setup!, looking = _looking;
     final chosen = await Navigator.push<PageChoice>(
       context,
       MaterialPageRoute(
         builder: (_) => PageSetupScreen(
           frame: widget.frame,
-          page: page ?? widget.page,
-          setups: {
-            ...widget.setups,
-            // As shown here, also without any settings yet
-            if (page == null && now != null) now.page.id: spots ?? now.spots,
-          },
+          page: now.page.id,
+          // As shown here, also without any settings yet
+          setups: {...widget.setups, now.page.id: spots ?? now.spots},
           // The same ones, until others are picked
-          photos: now?.photosNow,
+          photos: now.photosNow ?? now.photos,
           pick: pick,
           unsaved: spots != null,
-          onShow: page != null || now == null
+          onShow: looking
               ? null
               : (photo, item, changed) async =>
                     mounted &&
@@ -138,32 +210,20 @@ class _PageShownState extends State<PageShown> {
         ),
       ),
     );
-    if (chosen != null && mounted) widget.onChange?.call(chosen);
-  }
-
-  Future<void> _choosePage() async {
-    final data = _data!;
-    final id = await pickOne(context, 'Page', {
-      for (final p in data.pages) p.id: p.name,
-    }, widget.page ?? 0);
-    if (id == null || id == widget.page || !mounted) return;
-    final page = data.page(id)!, spots = widget.setups[id];
-    if (spots == null || data.kit.unfinished(page, spots).isNotEmpty) {
-      return _open(page: id);
-    }
-    widget.onChange?.call((page: id, spots: spots));
+    if (chosen != null && mounted) _change(chosen);
   }
 
   void _turn(PageOnFrame setup, PageItem item, bool on) {
     final spots = setup.turned(item, on, _wasOn);
     final todo = setup.kit.unfinished(setup.page, spots);
-    // The server takes only what can be shown
-    if (todo.isNotEmpty) {
-      final pick = todo.any((i) => i.id == item.id) ? item.id : todo.first.id;
-      _open(spots: spots, pick: pick);
-      return;
+    if (todo.any((i) => i.id == item.id)) {
+      _open(item.id, spots: spots);
+    } else if (todo.isNotEmpty && !_looking) {
+      // The server takes only what can be shown
+      _open(todo.first.id, spots: spots);
+    } else {
+      _change((page: setup.page.id, spots: spots));
     }
-    widget.onChange?.call((page: setup.page.id, spots: spots));
   }
 
   Future<void> _edit(ServerPage page) async {
@@ -193,40 +253,62 @@ class _PageShownState extends State<PageShown> {
     if (data == null) return const Center(child: CircularProgressIndicator());
     if (setup == null) {
       return Center(
-        child: SingleChildScrollView(
+        child: Padding(
           padding: const EdgeInsets.all(32),
-          child: Column(
-            spacing: 16,
-            children: [
-              Text(
-                'No page is chosen yet.',
-                style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-              ),
-              FilledButton.tonal(
-                onPressed: widget.onChange == null ? null : _open,
-                child: const Text('Choose a page'),
-              ),
-            ],
+          child: Text(
+            'No pages yet. Make one under Pages first.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
           ),
         ),
       );
     }
     return AbsorbPointer(
       absorbing: widget.onChange == null,
-      child: PageSetupStage(
-        setup: setup,
-        onPick: (id) => _open(pick: id),
-        problem: _problem,
-        onProblem: (problem) => setState(() => _problem = problem),
-        options: [
-          PageSetupOptions(
-            setup: setup,
-            onChoosePage: _choosePage,
-            onTurn: (item, on) => _turn(setup, item, on),
-            onOpen: (item) => setup.now(item) == null && !item.open
-                ? _open(spots: setup.turned(item, true, _wasOn), pick: item.id)
-                : _open(pick: item.id),
-            onEditPage: () => _edit(setup.page),
+      child: Column(
+        children: [
+          SizedBox(
+            height: 52,
+            child: ListView(
+              controller: _row,
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: [
+                for (final page in [
+                  ...data.pages.where((p) => p.id == widget.page),
+                  ...data.pages.where((p) => p.id != widget.page),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(page.name),
+                      selected: page.id == setup.page.id,
+                      onSelected: (_) => _look(page),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: PageSetupStage(
+              setup: setup,
+              onPick: _open,
+              problem: _problem,
+              onProblem: (problem) => setState(() => _problem = problem),
+              options: [
+                PageSetupOptions(
+                  setup: setup,
+                  onTurn: (item, on) => _turn(setup, item, on),
+                  onOpen: (item) => _open(
+                    item.id,
+                    spots: setup.now(item) == null && !item.open
+                        ? setup.turned(item, true, _wasOn)
+                        : null,
+                  ),
+                  onEditPage: () => _edit(setup.page),
+                ),
+              ],
+            ),
           ),
         ],
       ),
