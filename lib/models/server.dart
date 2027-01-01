@@ -647,7 +647,8 @@ typedef ServerToken = ({
 /// What the token of an AI agent is for, by the server's name for it.
 enum AgentAccess {
   pages('AI agent, for pages'),
-  frames('AI agent, for pages and frames');
+  frames('AI agent, for pages and frames'),
+  widgets('AI agent, for widgets');
 
   const AgentAccess(this.label);
 

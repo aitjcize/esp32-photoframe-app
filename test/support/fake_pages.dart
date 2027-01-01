@@ -182,6 +182,16 @@ List<Map<String, Object?>> itemsIn(String html) => [
       },
 ];
 
+/// What a widget looks like with made-up data
+final fakeWidgetPictures = [
+  {'size': 'card', 'image': _pixel},
+  {
+    'size': 'strip',
+    'image': _pixel,
+    'problems': ['Its text is cut off'],
+  },
+];
+
 /// What a server draws of the page in [asked]: its items side by side.
 Map<String, Object?> fakePreview(Map<dynamic, dynamic> asked) {
   final page = asked['page'] as Map;

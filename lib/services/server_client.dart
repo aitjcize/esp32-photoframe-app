@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import '../models/added_widget.dart';
 import '../models/page.dart';
 import '../models/server.dart';
 import 'hostname.dart';
@@ -101,6 +102,9 @@ class ServerClient {
   int _answers = 0;
 
   static const _timeout = Duration(seconds: 15);
+
+  // For GitHub to answer, or a browser to draw a widget in each size
+  static const _widgetTime = Duration(minutes: 2);
 
   /// For what the server has to ask another service
   static const _slow = Duration(seconds: 45);
@@ -403,6 +407,89 @@ class ServerClient {
       homeAssistant: json['home_assistant'] != false,
     );
   }
+
+  /// Those that people added, and the folders without one that can be used.
+  Future<
+    ({List<AddedWidget> widgets, List<({String id, String error})> broken})
+  >
+  addedWidgets() async {
+    final json = await _authed('GET', 'widgets/installed') as Map;
+    return (
+      widgets: [
+        for (final w in json['widgets'] as List? ?? const [])
+          AddedWidget.fromJson((w as Map).cast()),
+      ],
+      broken: [
+        for (final b in json['broken'] as List? ?? const [])
+          (
+            id: (b as Map)['id'] as String? ?? '',
+            error: b['error'] as String? ?? '',
+          ),
+      ],
+    );
+  }
+
+  /// What is at [address] on GitHub, without installing it. [commit] for one
+  /// other than the latest.
+  Future<LookedAtWidget> lookAtWidget(
+    String address, {
+    String commit = '',
+  }) async => lookedAtWidgetFrom(
+    (await _authed(
+              'POST',
+              'widgets/look',
+              body: {'url': address, 'commit': commit},
+              timeout: _widgetTime,
+            )
+            as Map)
+        .cast(),
+  );
+
+  /// Pictures of one that isn't installed: its code runs for them.
+  Future<List<WidgetPicture>> picturesAt(String address, String commit) async {
+    final json = await _authed(
+      'POST',
+      'widgets/look',
+      body: {'url': address, 'commit': commit, 'draw': true},
+      timeout: _widgetTime,
+    );
+    return widgetPicturesFrom((json as Map)['pictures']);
+  }
+
+  Future<List<WidgetPicture>> widgetPictures(AddedWidget one) async =>
+      widgetPicturesFrom(
+        await _authed(
+          'GET',
+          'widgets/${one.widget.id}/pictures',
+          timeout: _widgetTime,
+        ),
+      );
+
+  /// Installs the very [commit] that was looked at.
+  Future<void> installWidget(
+    String address,
+    String commit, {
+    bool replace = false,
+  }) => _authed(
+    'POST',
+    'widgets/install',
+    body: {'url': address, 'commit': commit, 'replace': replace},
+    timeout: _widgetTime,
+  );
+
+  /// The commit of a newer one, null if there is none.
+  Future<String?> widgetUpdate(AddedWidget one) async {
+    final json =
+        await _authed(
+              'GET',
+              'widgets/${one.widget.id}/update',
+              timeout: _widgetTime,
+            )
+            as Map;
+    return json['newer'] == true ? json['commit'] as String? : null;
+  }
+
+  Future<void> removeWidget(String id) => _authed('DELETE', 'widgets/$id');
 
   Future<ServerPage> savePage(ServerPage page) async {
     final json = await _authed(

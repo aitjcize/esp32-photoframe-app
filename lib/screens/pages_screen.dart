@@ -12,6 +12,7 @@ import '../widgets/page_preview.dart';
 import '../widgets/page_scaffold.dart';
 import '../widgets/sheets.dart';
 import 'page_editor_screen.dart';
+import 'server_widgets_screen.dart';
 
 /// The height of a line of each of [styles], as large as the phone shows text
 double _tall(BuildContext context, List<TextStyle?> styles) {
@@ -109,6 +110,14 @@ class _PagesScreenState extends State<PagesScreen> {
       ),
     );
     if (saved == true && mounted) await _read();
+  }
+
+  Future<void> _widgets() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => const ServerWidgetsScreen()),
+    );
+    if (mounted) await _read(); // Pages can have others now
   }
 
   Future<void> _add() async {
@@ -349,6 +358,15 @@ class _PagesScreenState extends State<PagesScreen> {
       toolbarHeight: 72,
       title: const Text('Pages'),
       titleTextStyle: Theme.of(context).textTheme.headlineMedium,
+      actions: [
+        if (_data != null)
+          TextButton.icon(
+            onPressed: _widgets,
+            icon: const Icon(Icons.extension_outlined),
+            label: const Text('Widgets'),
+          ),
+        const SizedBox(width: 8),
+      ],
     ),
     body: _body(),
     bottomNavigationBar: widget.bottomBar,

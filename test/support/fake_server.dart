@@ -153,6 +153,13 @@ class FakeServer {
 
   Map<String, dynamic> widgets = fakeWidgets;
 
+  /// The widgets people added to it, and what is on GitHub to add
+  List<Map<String, Object?>> added = [];
+  Map<String, Object?>? onGitHub;
+
+  /// The commit of a newer one there
+  String? newerCommit;
+
   /// Its pages of widgets, null if it is too old to have any
   List<Map<String, Object?>>? pages;
 
@@ -186,6 +193,61 @@ class FakeServer {
   final calls = <String>[];
   final bodies = <Object?>[];
   final queries = <Map<String, String>>[];
+
+  http.Response? _added(String call, http.Request request) {
+    if (!call.contains(' /api/widgets/')) return null;
+    final body = request.body.isEmpty ? null : jsonDecode(request.body) as Map;
+    if (call == 'GET /api/widgets/installed') {
+      return _json({
+        'widgets': [
+          for (final w in added)
+            if (w['error'] == null) w,
+        ],
+        'broken': [
+          for (final w in added)
+            if (w['error'] != null) w,
+        ],
+      });
+    }
+    if (call == 'POST /api/widgets/look') {
+      final found = onGitHub;
+      if (found == null) return _json({'error': 'no widget.yaml'}, 400);
+      return _json({
+        ...found,
+        if (body!['draw'] == true) 'pictures': fakeWidgetPictures,
+      });
+    }
+    if (call == 'POST /api/widgets/install') {
+      final one = {
+        ...onGitHub!['widget']! as Map<String, Object?>,
+        'origin': onGitHub!['origin'],
+      };
+      added = [
+        for (final w in added)
+          if (w['id'] != one['id']) w,
+        one,
+      ];
+      return _json(one);
+    }
+    if (call.startsWith('GET /api/widgets/')) {
+      if (call.endsWith('/pictures')) return _json(fakeWidgetPictures);
+      if (call.endsWith('/update')) {
+        return _json({
+          'commit': newerCommit ?? 'aaa',
+          'newer': newerCommit != null,
+        });
+      }
+    }
+    if (call.startsWith('DELETE /api/widgets/')) {
+      if (inUse case final said?) return _json({'error': said}, 409);
+      added = [
+        for (final w in added)
+          if (!call.endsWith('/${w['id']}')) w,
+      ];
+      return _json({'status': 'ok'});
+    }
+    return null;
+  }
 
   http.Response? _pages(String call, http.Request request) {
     final all = pages;
@@ -313,6 +375,7 @@ class FakeServer {
         for (final c in connections) {'connected': true, ...c},
       ]);
     }
+    if (_added(call, request) case final answer?) return answer;
     if (_pages(call, request) case final answer?) return answer;
     if (!multipart) {
       if (_account(request, url) case final answer?) return answer;

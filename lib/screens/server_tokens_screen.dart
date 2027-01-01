@@ -152,7 +152,7 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
       context,
       title: 'Revoke ${token.name}?',
       text: token.agent != null
-          ? 'The AI agent that uses it can no longer build pages.'
+          ? 'The AI agent that uses it can no longer use your server.'
           : '${frame ?? 'A frame that uses it'} gets no more pictures until '
                 'it has a new token.',
       yes: 'Revoke',
@@ -166,8 +166,8 @@ class _ServerTokensScreenState extends State<ServerTokensScreen> {
       context,
       title: 'Revoke all tokens?',
       text:
-          'No frame gets pictures and no AI agent builds pages until it has a '
-          'new token, and everyone has '
+          'No frame gets pictures and no AI agent can use your server until '
+          'it has a new token, and everyone has '
           'to sign in again, you too.',
       yes: 'Revoke all',
     );
@@ -332,6 +332,11 @@ class _NewTokenDialogState extends State<_NewTokenDialog> {
                   'calendars and Home Assistant entities, but no photos, '
                   'events or values. It can\'t delete pages or change other '
                   'settings.',
+            AgentAccess.widgets =>
+              'Your agent can make widgets with it, see them with made-up '
+                  'data, and add them to your server or replace your own. It '
+                  'sees the names of the pages that have your widgets, and '
+                  'nothing else of yours.',
           }, style: Theme.of(context).textTheme.bodySmall),
       ],
     ),
