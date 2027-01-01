@@ -189,7 +189,7 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
     if (place == null || !mounted) return;
     // The server takes 0 for none
     double off(double v) => v == 0 ? 0.0001 : v;
-    _placeName = place.name;
+    _placeName = place.name.isEmpty ? null : place.name;
     _change({
       'show_weather': true,
       'weather_lat': off(place.latitude),

@@ -183,7 +183,7 @@ void main() {
       'w': {
         'settings': {
           'unit': 'Celsius',
-          'place': {'lat': 25.05, 'lon': 121.53},
+          'place': {'lat': 25.05, 'lon': 121.53, 'name': 'Taipei'},
         },
       },
       'c': {

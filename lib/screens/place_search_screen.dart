@@ -183,9 +183,7 @@ class _PlaceSearchScreenState extends State<PlaceSearchScreen> {
                     onPressed: latitude == null || longitude == null
                         ? null
                         : () => Navigator.pop<WeatherPlace>(context, (
-                            name:
-                                '${latitude.toStringAsFixed(2)}, '
-                                '${longitude.toStringAsFixed(2)}',
+                            name: '',
                             region: '',
                             country: '',
                             latitude: latitude,

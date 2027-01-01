@@ -105,8 +105,11 @@ class _WidgetSettingsFieldsState extends State<WidgetSettingsFields> {
       ),
     );
     if (place == null || !mounted) return;
-    _names['${place.latitude},${place.longitude}'] = place.name;
-    _set(s, {'lat': place.latitude, 'lon': place.longitude});
+    _set(s, {
+      'lat': place.latitude,
+      'lon': place.longitude,
+      if (place.name.isNotEmpty) 'name': place.name,
+    });
   }
 
   Future<void> _chooseCalendar(WidgetSetting s) async {
@@ -252,11 +255,13 @@ class _WidgetSettingsFieldsState extends State<WidgetSettingsFields> {
       case 'place':
         final place = value is Map ? value : null;
         final lat = place?['lat'], lon = place?['lon'];
+        final name = place?['name'];
         return _tile(
           s,
           lat is num && lon is num
-              ? _names['${lat.toDouble()},${lon.toDouble()}'] ??
-                    '${lat.toStringAsFixed(2)}, ${lon.toStringAsFixed(2)}'
+              ? name is String && name.isNotEmpty
+                    ? name
+                    : '${lat.toStringAsFixed(2)}, ${lon.toStringAsFixed(2)}'
               : null,
           _choosePlace,
         );
