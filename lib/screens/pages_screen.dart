@@ -219,10 +219,8 @@ class _PagesScreenState extends State<PagesScreen> {
                         ),
                         Text(
                           page.frames.isEmpty
-                              ? (page.builtIn
-                                    ? 'Built-in, not on a frame yet'
-                                    : 'Not on a frame yet')
-                              : '${page.builtIn ? 'Built-in, on' : 'On'} ${page.frames.map((f) => f.name).join(', ')}',
+                              ? 'Not on a frame yet'
+                              : 'On ${page.frames.map((f) => f.name).join(', ')}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall?.copyWith(
@@ -268,11 +266,10 @@ class _PagesScreenState extends State<PagesScreen> {
                           value: _Action.duplicate,
                           child: Text('Duplicate'),
                         ),
-                        if (!page.builtIn)
-                          const PopupMenuItem(
-                            value: _Action.delete,
-                            child: Text('Delete'),
-                          ),
+                        const PopupMenuItem(
+                          value: _Action.delete,
+                          child: Text('Delete'),
+                        ),
                       ],
                     ),
                 ],

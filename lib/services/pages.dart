@@ -585,8 +585,19 @@ double shapeOf(PagePanel p) {
   };
 }
 
-PageItem _item(String zone, String id, {String size = '', String color = ''}) =>
-    PageItem(zone: zone, widget: 'core/$id', size: size, color: color);
+PageItem _item(
+  String zone,
+  String id, {
+  String size = '',
+  String color = '',
+  String accent = '',
+}) => PageItem(
+  zone: zone,
+  widget: 'core/$id',
+  size: size,
+  color: color,
+  accentColor: accent,
+);
 
 /// Those to start from with the widgets [kit] has.
 List<(ServerPage, String)> templatesWith(PageKit kit) => [
@@ -614,12 +625,14 @@ final pageTemplates = <(ServerPage, String)>[
       layout: 'dashboard',
       items: [
         _item('cards', 'photo', size: 'large'),
-        _item('cards', 'date'),
-        _item('cards', 'weather', color: '#accbff'),
-        _item('cards', 'calendar', color: '#fce1e1'),
+        _item('cards', 'date', color: '#f8cb52'),
+        _item('cards', 'weather', color: '#cce4fb', accent: 'blue'),
+        _item('cards', 'calendar', color: '#fcdcd2', accent: 'red'),
         const PageItem(
           zone: 'cards',
           widget: 'core/ha-chart',
+          color: '#dbefda',
+          accentColor: 'green',
           settings: {'hours': 24},
         ),
       ],
@@ -628,11 +641,12 @@ final pageTemplates = <(ServerPage, String)>[
   ),
   (
     ServerPage(
-      name: 'Photo and panel',
+      name: 'Photo with info panel',
       layout: 'side_panel',
       items: [
         _item('photo', 'photo'),
         _item('start', 'date'),
+        _item('start', 'photo-date'),
         _item('start', 'weather'),
         _item('body', 'calendar'),
       ],
@@ -646,10 +660,12 @@ final pageTemplates = <(ServerPage, String)>[
       items: [
         _item('photo', 'photo'),
         _item('start', 'date'),
+        _item('start', 'photo-date'),
+        _item('start', 'calendar'),
         _item('end', 'weather'),
       ],
     ),
-    'The date and the weather in the corners of the photo',
+    'The date, the weather and what is on today in its corners',
   ),
   (
     ServerPage(

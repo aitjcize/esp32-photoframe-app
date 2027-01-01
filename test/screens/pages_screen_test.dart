@@ -116,7 +116,7 @@ void main() {
     await open(tester);
     await tap(tester, find.text('Add page'));
     expect(find.text('Start from'), findsOneWidget);
-    await tap(tester, find.text('Photo and panel'));
+    await tap(tester, find.text('Photo with info panel'));
     expect(find.text('New page'), findsOneWidget);
     // Not without a name
     await tap(tester, find.text('Save'));
@@ -545,15 +545,6 @@ void main() {
     await tap(tester, find.widgetWithText(FilledButton, 'Delete'));
     expect(find.text('this page is shown on: Study'), findsOneWidget);
     expect(find.text('Morning'), findsOneWidget);
-  });
-
-  testWidgets('a built-in page stays', (tester) async {
-    server.pages!.last['built_in'] = true;
-    await open(tester);
-    expect(find.text('Built-in, not on a frame yet'), findsOneWidget);
-    await tap(tester, find.byTooltip('More for Spare'));
-    expect(find.text('Duplicate'), findsOneWidget);
-    expect(find.text('Delete'), findsNothing);
   });
 
   testWidgets('a preview drawn a while ago is drawn again', (tester) async {

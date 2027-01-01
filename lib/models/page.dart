@@ -148,7 +148,6 @@ class ServerPage {
     required this.layout,
     List<PageItem>? items,
     this.html,
-    this.builtIn = false,
     this.frames = const [],
   }) : items = items ?? const [],
        asWritten = html != null && items == null;
@@ -166,9 +165,6 @@ class ServerPage {
   /// unless the page is to be taken [asWritten].
   final String? html;
   final bool asWritten;
-
-  /// It comes with the server, which doesn't let it be deleted
-  final bool builtIn;
   final List<PageFrame> frames;
 
   /// The page alone, not what a frame has on it
@@ -179,7 +175,6 @@ class ServerPage {
           name: name,
           layout: layout,
           html: html,
-          builtIn: builtIn,
           frames: frames,
         );
 
@@ -192,7 +187,6 @@ class ServerPage {
         PageItem.fromJson(_map(item)),
     ],
     html: json['html'] as String?,
-    builtIn: json['built_in'] == true,
     frames: [
       for (final f in json['devices'] as List? ?? const [])
         (
@@ -214,7 +208,6 @@ class ServerPage {
     layout: layout ?? this.layout,
     items: items ?? (asWritten ? null : this.items),
     html: html ?? this.html,
-    builtIn: builtIn,
     frames: frames,
   );
 }
