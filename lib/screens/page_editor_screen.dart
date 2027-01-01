@@ -22,10 +22,18 @@ class _Placed {
 /// A page, edited on a preview of it: a tap on a widget opens its settings.
 /// Pops with true once it is saved.
 class PageEditorScreen extends StatefulWidget {
-  const PageEditorScreen({super.key, required this.page, required this.data});
+  const PageEditorScreen({
+    super.key,
+    required this.page,
+    required this.data,
+    this.seenOn,
+  });
 
   final ServerPage page;
   final PagesData data;
+
+  /// The ID of the frame to look at it on first
+  final int? seenOn;
 
   @override
   State<PageEditorScreen> createState() => _PageEditorScreenState();
@@ -39,12 +47,14 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   late final _names = {
     for (final key in _panels.keys)
       key: switch (key) {
-        'landscape' => 'Any lying frame',
-        'portrait' => 'Any upright frame',
+        'landscape' => 'Any landscape frame',
+        'portrait' => 'Any portrait frame',
         _ => widget.data.frames.firstWhere((f) => '${f.id}' == key).name,
       },
   };
-  late String _panel = panelFor(_panels, widget.page.frames);
+  late String _panel = _panels.containsKey('${widget.seenOn}')
+      ? '${widget.seenOn}'
+      : panelFor(_panels, widget.page.frames);
   late final _name = TextEditingController(text: widget.page.name);
   int _keys = 0;
   late String _layout = widget.page.layout;
@@ -426,6 +436,15 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
           onChanged: (_) => setState(() => _changed = true),
         ),
       ),
+      if (widget.page.frames.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Text(
+            'Changes show on every frame with this page: '
+            '${widget.page.frames.map((f) => f.name).join(', ')}.',
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
       SettingsGroup(
         children: [
           ListTile(

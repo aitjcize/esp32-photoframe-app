@@ -12,6 +12,7 @@ import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
 import '../widgets/sheets.dart';
 import '../widgets/widget_settings.dart';
+import 'page_editor_screen.dart';
 
 /// Chooses the page a frame or one of its schedules shows, and what it has on
 /// it. Pops with that.
@@ -43,6 +44,9 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
   String? _error;
   late int? _page = widget.page;
   late final _setups = {...widget.setups};
+
+  /// The settings of those turned off since this was opened, to have them back
+  final _wasOn = <String, Spot>{};
 
   /// The ID of the item whose settings are shown
   String? _picked;
@@ -97,6 +101,7 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
     _page = page;
     _picked = null;
     _problem = null;
+    _wasOn.clear();
     _start(page);
   }
 
@@ -116,6 +121,29 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
     if (yes && mounted) Navigator.pop(context);
   }
 
+  /// Edits the page itself, which other frames can show too.
+  Future<void> _editPage(ServerPage page) async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            PageEditorScreen(page: page, data: _data!, seenOn: widget.frame.id),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    try {
+      final data = await context.read<ServerProvider>().use(PagesData.load);
+      if (!mounted || data == null) return;
+      setState(() {
+        _data = data;
+        // Deleted since
+        if (data.page(_page) == null) _page = null;
+      });
+    } catch (e) {
+      if (mounted) say(context, reasonOf(e));
+    }
+  }
+
   Future<void> _choosePage() async {
     final page = await pickOne(context, 'Page', {
       for (final p in _data!.pages) p.id: p.name,
@@ -125,20 +153,26 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
     }
   }
 
-  Future<void> _chooseWidget(PageItem own, PageItem? now) async {
-    final id = await pickOne(context, 'Shows', {
-      for (final w in _kit.widgetsForSpot(_shown!, own, _spots)) w.id: w.name,
-      noWidget: 'Nothing',
-    }, now?.widget ?? noWidget);
-    if (id == null || id == (now?.widget ?? noWidget) || !mounted) return;
-    if (id == noWidget) {
-      return _put(own.id, (widget: noWidget, settings: const {}));
+  void _turn(PageItem item, bool on) {
+    if (!on) {
+      final spot = _spots[item.id];
+      // Another widget was put there through the API: this leads back to its own
+      if (spot?.widget == null || spot?.widget == item.widget) {
+        _wasOn[item.id] = spot ?? (widget: null, settings: const {});
+      }
+      return _put(item.id, (widget: noWidget, settings: const {}));
     }
-    final start = settingsFor(_kit.widget(id)!, _known);
-    _put(
-      own.id,
-      spotWith(own, id, id == own.widget ? {...start, ...own.settings} : start),
-    );
+    final widget = _kit.widget(item.widget);
+    final spot =
+        _wasOn[item.id] ??
+        spotWith(item, item.widget, {
+          if (widget != null) ...settingsFor(widget, _known),
+          ...item.settings,
+        });
+    _put(item.id, spot);
+    // It can't be shown before that is chosen
+    final now = item.copyWith(settings: {...item.settings, ...spot.settings});
+    if (_missing(now).isNotEmpty) setState(() => _picked = item.id);
   }
 
   Set<String> _missing(PageItem item) => {
@@ -148,6 +182,10 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
     ))
       s.key,
   };
+
+  /// Whether there is anything to set up
+  bool _opens(PageItem item) =>
+      _kit.widget(item.widget)?.settings.isNotEmpty ?? false;
 
   Widget _row(ServerPage page, PageItem item) {
     final now = _kit.onSpot(page, item, _spots[item.id]);
@@ -162,16 +200,43 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
         ? '${todo.label}: to be chosen'
         : itemAbout(now);
     final error = todo == null ? null : Theme.of(context).colorScheme.error;
+    final there = now ?? item, name = _kit.nameOf(there.widget);
+    final opens = _opens(there);
     return ListTile(
-      leading: Icon(now == null ? Icons.remove : widgetIcon(now.widget)),
-      title: Text(_kit.nameOf((now ?? item).widget)),
+      leading: Opacity(
+        opacity: now == null ? 0.5 : 1,
+        child: Icon(widgetIcon(there.widget)),
+      ),
+      title: Text(name),
       subtitle: about.isEmpty
           ? null
           : Text(about, maxLines: 1, overflow: TextOverflow.ellipsis),
       textColor: error,
       iconColor: error,
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => setState(() => _picked = item.id),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 8,
+        children: [
+          if (item.zone != 'photo')
+            Semantics(
+              label: 'Show $name',
+              child: Switch(
+                value: now != null,
+                onChanged: (on) => _turn(item, on),
+              ),
+            ),
+          SizedBox(
+            width: 24,
+            child: opens ? const Icon(Icons.chevron_right) : null,
+          ),
+        ],
+      ),
+      onTap: now != null && !opens
+          ? null
+          : () {
+              if (now == null) _turn(item, true);
+              if (opens) setState(() => _picked = item.id);
+            },
     );
   }
 
@@ -190,8 +255,21 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
           ],
         ),
         SettingsGroup(
-          title: 'On this frame',
+          title: 'Widgets on this frame',
           children: [for (final item in page.items) _row(page, item)],
+        ),
+        SettingsGroup(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Edit page'),
+              subtitle: const Text(
+                'Add, swap or move widgets, for every frame with this page',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _editPage(page),
+            ),
+          ],
         ),
       ];
     }
@@ -201,11 +279,10 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
       if (own.zone != 'photo')
         SettingsGroup(
           children: [
-            ListTile(
-              title: const Text('Shows'),
-              subtitle: Text(now == null ? 'Nothing' : _kit.nameOf(now.widget)),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _chooseWidget(own, now),
+            SwitchListTile(
+              title: const Text('Show on this frame'),
+              value: now != null,
+              onChanged: (on) => _turn(own, on),
             ),
           ],
         ),
@@ -259,25 +336,29 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
         panel: panelOf(widget.frame) ?? panelsOf(const []).values.first,
         page: shown,
         picked: _picked,
-        onPick: (id) {
-          // The picture may still be of the page before
-          if (page.items.any((i) => i.id == id)) setState(() => _picked = id);
+        onPick: (id) => setState(() => _picked = id),
+        // The picture may still be of the page before
+        canPick: (item) {
+          final own = page.items.where((i) => i.id == item.id).firstOrNull;
+          final now = own == null
+              ? null
+              : _kit.onSpot(page, own, _spots[own.id]);
+          return now != null && _opens(now);
         },
         nameOf: (item) => _kit.nameOf(item.widget),
         onProblem: (problem) => setState(() => _problem = problem),
       ),
-      note: Text(
-        _problem ??
-            (_kit.unfinished(page, _spots).isNotEmpty
-                ? 'With examples where something is still to be chosen'
-                : 'What is chosen here is for this frame only'),
-        textAlign: TextAlign.center,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: _problem == null
-              ? theme.colorScheme.onSurfaceVariant
-              : theme.colorScheme.error,
-        ),
-      ),
+      note: _problem == null && _kit.unfinished(page, _spots).isEmpty
+          ? null
+          : Text(
+              _problem ?? 'With examples where something is still to be chosen',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: _problem == null
+                    ? theme.colorScheme.onSurfaceVariant
+                    : theme.colorScheme.error,
+              ),
+            ),
       options: ListView(
         key: ValueKey((_page, _picked)),
         padding: const EdgeInsets.only(top: 4, bottom: 32),
@@ -290,7 +371,6 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
   Widget build(BuildContext context) {
     final page = _shown;
     final own = page?.items.where((i) => i.id == _picked).firstOrNull;
-    final now = own == null ? null : _kit.onSpot(page!, own, _spots[own.id]);
     return PopScope(
       canPop: _picked == null && !_changed,
       onPopInvokedWithResult: (popped, _) {
@@ -298,7 +378,13 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
       },
       child: PageScaffold(
         appBar: AppBar(
-          title: Text(own == null ? 'Page' : _kit.nameOf((now ?? own).widget)),
+          title: Text(
+            own == null
+                ? 'Page'
+                : _kit.nameOf(
+                    (_kit.onSpot(page!, own, _spots[own.id]) ?? own).widget,
+                  ),
+          ),
           actions: [
             TextButton(
               onPressed:

@@ -7,6 +7,7 @@ import 'package:esp32_photoframe_app/screens/page_setup_screen.dart';
 import 'package:esp32_photoframe_app/services/server_sources.dart';
 import 'package:esp32_photoframe_app/widgets/page_preview.dart';
 import 'package:esp32_photoframe_app/widgets/page_shown.dart';
+import 'package:esp32_photoframe_app/widgets/widget_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -86,6 +87,7 @@ void main() {
     int? page,
     Map<int, Spots> setups = const {},
     Map<String, dynamic>? photos,
+    Size size = const Size(420, 1400),
   }) async {
     final signedIn = ServerProvider(
       client: server.client,
@@ -112,7 +114,7 @@ void main() {
         ),
       ),
       server: signedIn,
-      size: const Size(420, 1400),
+      size: size,
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
@@ -126,6 +128,8 @@ void main() {
   }
 
   Finder row(String text) => find.widgetWithText(ListTile, text);
+  Finder toggle(String widget) =>
+      find.descendant(of: row(widget), matching: find.byType(Switch));
 
   testWidgets('starts with what is known, and is set up from there', (
     tester,
@@ -138,9 +142,7 @@ void main() {
     expect(asked['orientation'], 'portrait');
 
     // The weather needs a place
-    await tap(tester, row('Weather'));
-    await tap(tester, row('Shows'));
-    await tap(tester, row('Weather'));
+    await tap(tester, toggle('Weather'));
     expect(find.text('Needed for this widget'), findsOneWidget);
     expect(
       tester
@@ -157,9 +159,14 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
+    // A tap on one that is off turns it on too; that can be undone there
     await tap(tester, row('Calendar'));
-    await tap(tester, row('Shows'));
-    await tap(tester, row('Calendar'));
+    expect(find.widgetWithText(AppBar, 'Calendar'), findsOneWidget);
+    expect(find.byType(WidgetSettingsFields), findsOneWidget);
+    await tap(tester, find.text('Show on this frame'));
+    expect(find.widgetWithText(AppBar, 'Calendar'), findsOneWidget);
+    expect(find.byType(WidgetSettingsFields), findsNothing);
+    await tap(tester, find.text('Show on this frame'));
     await tap(tester, row('Calendar'));
     await tap(tester, row('Family'));
     await tester.pageBack();
@@ -251,18 +258,37 @@ void main() {
     );
   });
 
-  testWidgets('puts another widget or none in a place', (tester) async {
-    await open(tester, page: 1);
-    await tap(tester, row('Weather'));
-    await tap(tester, row('Shows'));
-    await tap(tester, row('Date'));
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    await tap(tester, row('Photo'));
-    await tap(tester, row('Shows'));
-    await tap(tester, row('Nothing'));
+  testWidgets('has settings back when a widget is turned on again', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      page: 1,
+      setups: {
+        1: const {
+          'w': (
+            widget: null,
+            settings: {
+              'place': {'lat': 1.0, 'lon': 2.0},
+            },
+          ),
+          'c': (widget: 'core/date', settings: {}),
+        },
+      },
+    );
+    await tap(tester, toggle('Weather'));
+    expect(row('Weather'), findsOneWidget);
+    await tap(tester, toggle('Weather'));
+    // Put there through the API: off and on it is the page's own again
+    await tap(tester, toggle('Date'));
+    expect(row('Date'), findsNothing);
+    expect(row('Calendar'), findsOneWidget);
+    await tap(tester, toggle('Photo'));
     await tap(tester, find.text('Done'));
-    expect(chosen!.spots['w']!.widget, 'core/date');
+    expect(chosen!.spots['w']!.settings, {
+      'place': {'lat': 1.0, 'lon': 2.0},
+    });
+    expect(chosen!.spots['c']!.widget, noWidget);
     expect(chosen!.spots['p']!.widget, noWidget);
   });
 
@@ -284,13 +310,73 @@ void main() {
     expect(find.text('open'), findsOneWidget);
   });
 
+  testWidgets('has nothing to open for a widget without settings', (
+    tester,
+  ) async {
+    server.widgets = {
+      ...fakeWidgets,
+      'widgets': [
+        for (final w in fakeWidgets['widgets']!)
+          {...w, if (w['id'] == 'core/weather') 'settings': const []},
+      ],
+    };
+    await open(tester, page: 1);
+    await tap(tester, toggle('Weather'));
+    await tap(tester, row('Weather'));
+    expect(row('Edit page'), findsOneWidget);
+    expect(tester.widget<Switch>(toggle('Weather')).value, isTrue);
+    await tap(tester, row('Weather'));
+    expect(row('Edit page'), findsOneWidget);
+    expect(find.bySemanticsLabel('Edit Weather'), findsNothing);
+    expect(find.bySemanticsLabel('Edit Photo'), findsOneWidget);
+  });
+
+  testWidgets('says when the page was deleted meanwhile', (tester) async {
+    await open(tester, page: 1);
+    await tap(tester, row('Edit page'));
+    final gate = Completer<void>();
+    server.gates['GET /api/pages'] = gate.future;
+    await tester.tap(find.text('Save'));
+    await tester.pump(const Duration(milliseconds: 500));
+    server.pages!.removeWhere((p) => p['id'] == 1);
+    gate.complete();
+    await tester.pumpAndSettle();
+    // To be chosen again
+    expect(row('House'), findsOneWidget);
+    expect(row('Morning'), findsNothing);
+  });
+
+  testWidgets('edits the page itself from there', (tester) async {
+    await open(tester, page: 1);
+    await tap(tester, toggle('Photo'));
+    await tap(tester, row('Edit page'));
+    expect(find.text('Morning'), findsOneWidget);
+    // As it is on this frame, though it doesn't show the page yet
+    expect(find.widgetWithText(ListTile, 'Study'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'Breakfast');
+    await tap(tester, row('Weather'));
+    await tap(tester, find.text('Remove'));
+    await tap(tester, find.text('Save'));
+    // Back on the frame, with the page as it is now and what was changed here
+    expect(row('Breakfast'), findsOneWidget);
+    expect(row('Weather'), findsNothing);
+    await tap(tester, find.text('Done'));
+    expect(chosen!.spots['p']!.widget, noWidget);
+  });
+
+  testWidgets('has the picture on the right where there is room', (
+    tester,
+  ) async {
+    await open(tester, page: 1, size: const Size(1000, 700));
+    expect(
+      tester.getTopLeft(find.byType(PagePreview)).dx,
+      greaterThan(tester.getTopRight(row('Weather')).dx - 1),
+    );
+  });
+
   testWidgets('asks before giving up changes', (tester) async {
     await open(tester, page: 1);
-    await tap(tester, row('Photo'));
-    await tap(tester, row('Shows'));
-    await tap(tester, row('Nothing'));
-    await tester.pageBack();
-    await tester.pumpAndSettle();
+    await tap(tester, toggle('Photo'));
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tap(tester, find.text('Discard'));

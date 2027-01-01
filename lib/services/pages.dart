@@ -393,28 +393,6 @@ class PageKit {
     ],
   );
 
-  /// The widgets that can be in the place of [item], the page's own first.
-  List<PageWidget> widgetsForSpot(ServerPage page, PageItem item, Spots spots) {
-    final own = widgets.where((w) => w.id == item.widget);
-    if (item.zone == 'photo') return [...own];
-    final others = page.copyWith(
-      items: [
-        for (final one in page.items)
-          if (one.id != item.id) one,
-      ],
-    );
-    final full = _photosOn(onPage(others, spots).items) >= maxPagePhotos;
-    final on = layout(page.layout);
-    return [
-      ...own,
-      for (final w in widgets)
-        if (w.id != item.widget &&
-            _suits(w, on, item.zone) &&
-            !(full && w.id == PageWidget.photo))
-          w,
-    ];
-  }
-
   /// A first setup. Weather and events are left out as long as there is no
   /// place or calendar for them; what to show of Home Assistant is up to the
   /// owner.
@@ -460,7 +438,7 @@ Spot spotWith(PageItem item, String widget, WidgetSettings settings) =>
       );
 
 /// What a page can be looked at on, by name: the frames, or else a common one,
-/// lying and upright.
+/// landscape and portrait.
 Map<String, PagePanel> panelsOf(List<ServerFrame> frames) {
   PagePanel common(String orientation) => (
     width: 800,

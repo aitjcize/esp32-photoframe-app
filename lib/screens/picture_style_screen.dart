@@ -462,7 +462,8 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
                     title: const Text('Collage'),
                     subtitle: Text(
                       'Puts two ${frame.portrait ? 'landscape' : 'portrait'} '
-                      'photos together so that they fill the frame',
+                      'photos together so that they fill the frame. Also for '
+                      'the main photo of a page, but not for photos on cards.',
                     ),
                     value: style.collage,
                     onChanged: (on) => _change({'enable_collage': on}),

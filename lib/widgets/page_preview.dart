@@ -19,6 +19,7 @@ class PagePreview extends StatefulWidget {
     this.picked,
     this.onPick,
     this.nameOf,
+    this.canPick,
     this.onProblem,
   });
 
@@ -30,6 +31,9 @@ class PagePreview extends StatefulWidget {
   final String? picked;
   final ValueChanged<String>? onPick;
   final String Function(PageItem item)? nameOf;
+
+  /// Whether there is anything to open for one; everything without this
+  final bool Function(PageItem item)? canPick;
 
   /// Told what is wrong with the page, null once nothing is. Without it the
   /// preview says so itself.
@@ -167,7 +171,8 @@ class _PagePreviewState extends State<PagePreview> {
               ),
             if (drawn != null && widget.onPick != null)
               for (final one in drawn.boxes)
-                if (_items.elementAtOrNull(one.item) case final item?)
+                if (_items.elementAtOrNull(one.item) case final item?
+                    when widget.canPick?.call(item) ?? true)
                   _spot(drawn, one, item, box.biggest),
             if (_busy)
               const Align(
@@ -243,8 +248,8 @@ class PageStage extends StatelessWidget {
       return wide
           ? Row(
               children: [
-                Expanded(flex: 3, child: Center(child: stage)),
                 Expanded(flex: 2, child: options),
+                Expanded(flex: 3, child: Center(child: stage)),
               ],
             )
           : Column(

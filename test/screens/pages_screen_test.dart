@@ -389,7 +389,19 @@ void main() {
       await open(tester, size: size);
       await tap(tester, find.text('Morning'));
       expect(tester.takeException(), isNull, reason: '$size');
-      await tap(tester, find.widgetWithText(ListTile, 'Weather'));
+      final weather = find.widgetWithText(ListTile, 'Weather');
+      await tester.scrollUntilVisible(
+        weather,
+        80,
+        // Not that of the name
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView).last,
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tap(tester, weather);
       expect(tester.takeException(), isNull, reason: '$size');
       await tester.pumpWidget(const SizedBox());
     }

@@ -145,6 +145,8 @@ class FakeServer {
   http.Response Function()? onMake;
   Map<String, List<int>> scheduleAlbums = {};
 
+  Map<String, dynamic> widgets = fakeWidgets;
+
   /// Its pages of widgets, null if it is too old to have any
   List<Map<String, Object?>>? pages;
 
@@ -188,7 +190,7 @@ class FakeServer {
       case 'GET /api/pages':
         return _json(all);
       case 'GET /api/widgets':
-        return _json(fakeWidgets);
+        return _json(widgets);
       case 'GET /api/home-assistant/entities':
         return _json({
           'connected': entities != null,

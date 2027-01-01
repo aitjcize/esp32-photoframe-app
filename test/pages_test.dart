@@ -257,21 +257,6 @@ void main() {
       expect(kit.onSpot(side, side.items.single, spot)!.widget, 'core/date');
     });
 
-    test('can be any widget that fits, its own first', () {
-      expect(
-        kit.widgetsForSpot(page, page.items[1], const {}).map((w) => w.name),
-        ['Weather', 'Photo', 'Date', 'Calendar', 'Values'],
-      );
-      final side = ServerPage(
-        layout: 'side_panel',
-        items: [item('photo', 'photo', id: 'p')],
-      );
-      expect(
-        kit.widgetsForSpot(side, side.items.single, const {}).single.name,
-        'Photo',
-      );
-    });
-
     test('comes back from JSON as it went', () {
       final spots = spotsFrom({
         'w': {'widget': 'none'},
