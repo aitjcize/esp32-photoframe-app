@@ -233,6 +233,7 @@ class WidgetSetting {
     this.options = const [],
     this.min,
     this.max,
+    this.auto = false,
     this.domain = const [],
     this.multiple = false,
   });
@@ -246,6 +247,9 @@ class WidgetSetting {
   final List<String> options;
   final num? min;
   final num? max;
+
+  /// Of a number: picked from a list, with 0 called Automatic
+  final bool auto;
 
   /// Of something in Home Assistant: the kinds to pick from, and whether
   /// several
@@ -268,6 +272,7 @@ class WidgetSetting {
     options: [...?(json['options'] as List?)?.whereType<String>()],
     min: json['min'] as num?,
     max: json['max'] as num?,
+    auto: json['auto'] == true,
     domain: [...?(json['domain'] as List?)?.whereType<String>()],
     multiple: json['multiple'] == true,
   );

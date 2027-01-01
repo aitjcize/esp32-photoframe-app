@@ -254,6 +254,25 @@ void main() {
     });
   });
 
+  testWidgets('a number is picked from a list, with a default', (tester) async {
+    server.pages!.first['items'] = [
+      {'id': 'c', 'zone': 'cards', 'widget': 'core/calendar'},
+    ];
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.text('Calendar'));
+    final row = find.widgetWithText(ListTile, 'Events to show');
+    Finder says(String text) =>
+        find.descendant(of: row, matching: find.text(text));
+    expect(says('5'), findsOneWidget);
+    await tap(tester, row);
+    await tap(tester, find.text('Automatic'));
+    expect(says('Automatic'), findsOneWidget);
+    await tap(tester, find.text('Save'));
+    final page = sent('PUT /api/pages/1')! as Map;
+    expect(((page['items'] as List).single as Map)['settings'], {'max': 0});
+  });
+
   testWidgets('another layout says what it has no place for', (tester) async {
     server.pages!.first['items'] = [
       {'id': 'a', 'zone': 'cards', 'widget': 'core/ha-values'},

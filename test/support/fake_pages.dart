@@ -59,6 +59,15 @@ const fakeWidgets = {
           'label': 'Calendar',
           'required': true,
         },
+        {
+          'key': 'max',
+          'type': 'number',
+          'label': 'Events to show',
+          'auto': true,
+          'min': 0,
+          'max': 10,
+          'default': 5,
+        },
       ],
     },
     {

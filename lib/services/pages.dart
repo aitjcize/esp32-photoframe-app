@@ -216,9 +216,9 @@ Object? _known(WidgetSetting s, FrameData data) => switch (s.type) {
   _ => null,
 };
 
-/// The settings of [widget] put on a page for a frame.
+/// The settings of [widget] put on a page for a frame. Without the defaults:
+/// the server has them, and the page may get others.
 WidgetSettings settingsFor(PageWidget widget, FrameData data) => {
-  ...widget.defaults,
   for (final s in widget.settings) s.key: ?_known(s, data),
 };
 
@@ -510,7 +510,7 @@ class PageKit {
         spots[item.id] = (widget: noWidget, settings: const {});
         continue;
       }
-      final own = {for (final s in widget.settings) s.key: ?_known(s, data)};
+      final own = settingsFor(widget, data);
       if (own.isNotEmpty) spots[item.id] = (widget: null, settings: own);
     }
     return spots;

@@ -182,7 +182,7 @@ void main() {
       },
       'w': {
         'settings': {
-          'unit': 'Celsius',
+          // Not the default unit: the page may get another
           'place': {'lat': 25.05, 'lon': 121.53, 'name': 'Taipei'},
         },
       },

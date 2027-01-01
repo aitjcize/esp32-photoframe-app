@@ -191,7 +191,7 @@ class _WidgetSettingsFieldsState extends State<WidgetSettingsFields> {
   }
 
   Future<void> _chooseFormat(WidgetSetting s) async {
-    final now = widget.values[s.key] as String? ?? '', today = DateTime.now();
+    final now = _valueOf(s) as String? ?? '', today = DateTime.now();
     final picked = await pickOne(context, s.label, {
       for (final f in {...dateFormats, now}) f: todayIn(f, today),
     }, now);
@@ -202,9 +202,22 @@ class _WidgetSettingsFieldsState extends State<WidgetSettingsFields> {
     final picked = await pickOne(context, s.label, {
       if (!s.required) '': 'None',
       for (final option in s.options) option: option,
-    }, widget.values[s.key] as String? ?? '');
+    }, _valueOf(s) as String? ?? '');
     if (picked != null && mounted) _set(s, picked.isEmpty ? null : picked);
   }
+
+  Future<void> _chooseNumber(WidgetSetting s) async {
+    final picked = await pickOne(context, s.label, {
+      for (var n = 0; n <= (s.max ?? 0); n++) n: _number(n),
+    }, (_valueOf(s) as num? ?? 0).toInt());
+    if (picked != null && mounted) _set(s, picked);
+  }
+
+  String _number(num n) => n == 0 ? 'Automatic' : '$n';
+
+  /// One that was never set has its default, one that was emptied has none
+  Object? _valueOf(WidgetSetting s) =>
+      widget.values.containsKey(s.key) ? widget.values[s.key] : s.initial;
 
   String? _problem(WidgetSetting s) {
     if (widget.missing.contains(s.key)) return 'Needed for this widget';
@@ -235,8 +248,10 @@ class _WidgetSettingsFieldsState extends State<WidgetSettingsFields> {
   }
 
   Widget _field(WidgetSetting s) {
-    final value = widget.values[s.key];
+    final value = _valueOf(s);
     switch (s.type) {
+      case 'number' when s.auto:
+        return _tile(s, _number(value as num? ?? 0), _chooseNumber);
       case 'switch':
         return SwitchListTile(
           title: Text(s.label),
