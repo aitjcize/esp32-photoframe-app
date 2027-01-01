@@ -714,6 +714,21 @@ void main() {
       expect(added, {'host': 'hall.local', 'http_password': 'secret'});
     });
 
+    testWidgets('says what to do with a frame the server did not reach', (
+      tester,
+    ) async {
+      await SavedDevices.save([_hall]);
+      server.unreachedFrames = true;
+      await show(tester, await connected());
+      await tester.tap(find.text('Add to server'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('choose Read its settings'), findsOneWidget);
+      // Where it says
+      await tester.tap(find.text('On this server'));
+      await tester.pumpAndSettle();
+      expect(find.text('Read its settings'), findsOneWidget);
+    });
+
     testWidgets('suggests the add-on when it answers', (tester) async {
       server = FakeServer(host: 'homeassistant.local');
       await show(tester, create());

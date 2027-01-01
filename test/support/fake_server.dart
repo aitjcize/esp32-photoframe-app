@@ -108,6 +108,9 @@ class FakeServer {
   Map<String, Object?>? frameProcessing;
   Map<String, Object?>? framePalette;
 
+  /// Whether it can't reach the frames it is told to add
+  bool unreachedFrames = false;
+
   /// What it says of handing changed settings to the frame, and what holds that
   /// answer back while set
   String pushResult = 'offline';
@@ -451,7 +454,7 @@ class FakeServer {
         'id': frames.length + 1,
         'name': 'New',
         'host': body['host'],
-        'frame_id': 'f${frames.length + 1}',
+        'frame_id': unreachedFrames ? '' : 'f${frames.length + 1}',
       };
       frames = [...frames, frame];
       return json(frame, 201);

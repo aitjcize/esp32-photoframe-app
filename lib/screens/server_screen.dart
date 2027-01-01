@@ -322,7 +322,7 @@ class _ServerFramesState extends State<_ServerFrames> {
       if (added.frameId.isEmpty) {
         problem =
             'The server added ${device.name} but could not reach it. Wake it, '
-            "then use Sync from Device on the server's web page.";
+            'then tap it here and choose Read its settings.';
       }
     } on ServerException catch (e) {
       problem = e.message;
