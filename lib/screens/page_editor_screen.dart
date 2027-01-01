@@ -659,7 +659,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
       canMove: _canMove,
       onMove: _move,
       child: ListTile(
-        leading: Icon(widgetIcon(one.item.widget)),
+        leading: Icon(widgetIcon(_kit.widget(one.item.widget))),
         title: Text(_kit.nameOf(one.item.widget)),
         subtitle: about.isEmpty
             ? null

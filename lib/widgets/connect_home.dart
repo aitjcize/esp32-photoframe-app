@@ -46,7 +46,7 @@ Future<String?> pickWidget(
     },
     icons: {
       ...firstIcons,
-      for (final w in offered) w.id: widgetIcon(w.id),
+      for (final w in offered) w.id: widgetIcon(w),
       if (more) _connect: Icons.home_outlined,
     },
   );

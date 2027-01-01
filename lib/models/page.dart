@@ -296,6 +296,7 @@ class PageWidget {
     required this.id,
     required this.name,
     this.description = '',
+    this.icon = '',
     this.sizes = const [],
     this.color = '',
     this.accent = '',
@@ -308,6 +309,9 @@ class PageWidget {
   final String id;
   final String name;
   final String description;
+
+  /// What its picture in lists is of, such as chart
+  final String icon;
 
   /// The kinds of space it is made for
   final List<String> sizes;
@@ -344,6 +348,7 @@ class PageWidget {
     id: json['id'] as String? ?? '',
     name: json['name'] as String? ?? '',
     description: json['description'] as String? ?? '',
+    icon: json['icon'] as String? ?? '',
     sizes: [...?(json['sizes'] as List?)?.whereType<String>()],
     color: json['color'] as String? ?? '',
     accent: json['accent'] as String? ?? '',

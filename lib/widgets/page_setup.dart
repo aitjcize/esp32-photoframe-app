@@ -230,7 +230,11 @@ class PageSetupOptions extends StatelessWidget {
     return ListTile(
       leading: Opacity(
         opacity: now == null && !item.open ? 0.5 : 1,
-        child: Icon(empty ? Icons.add_box_outlined : widgetIcon(there.widget)),
+        child: Icon(
+          empty
+              ? Icons.add_box_outlined
+              : widgetIcon(setup.kit.widget(there.widget)),
+        ),
       ),
       title: Text(name),
       subtitle: about.isEmpty

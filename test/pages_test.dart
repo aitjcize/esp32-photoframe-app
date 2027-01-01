@@ -84,6 +84,22 @@ void main() {
       expect(events['Day at a glance'], isNull, reason: 'the usual five');
     });
 
+    test('has a picture for each name a widget can pick from', () {
+      IconData of(String name) => widgetIcon(
+        PageWidget.fromJson({'id': 'ada/one', 'name': 'One', 'icon': name}),
+      );
+      // As widget/manifest.go of the server has them
+      const names =
+          'bolt calendar camera car chart checklist clock day gauge home list '
+          'mail money music news person picture plant quote sport star train '
+          'video water weather';
+      final plain = widgetIcon(null);
+      for (final name in names.split(' ')) {
+        expect(of(name), isNot(plain), reason: name);
+      }
+      expect(of('moon'), plain);
+    });
+
     test('takes the widgets made for its zones', () {
       expect(
         [for (final (w, zone) in kit.addable('side_panel', [])) (w.name, zone)],
