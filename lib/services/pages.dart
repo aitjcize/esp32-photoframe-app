@@ -32,12 +32,12 @@ const cardSizes = {
 
 const cardColors = {
   'white': ('White', Color(0xFFFFFFFF)),
-  'black': ('Black', Color(0xFF222222)),
-  'red': ('Red', Color(0xFFB3261E)),
+  'black': ('Black', Color(0xFF000000)),
+  'red': ('Red', Color(0xFFB3260E)),
   'orange': ('Orange', Color(0xFFE8954A)),
-  'yellow': ('Yellow', Color(0xFFF2C318)),
-  'blue': ('Blue', Color(0xFF2A5DB0)),
-  'green': ('Green', Color(0xFF3D7A4A)),
+  'yellow': ('Yellow', Color(0xFFFFEC30)),
+  'blue': ('Blue', Color(0xFF2A4DB0)),
+  'green': ('Green', Color(0xFF3D8A4A)),
 };
 
 /// The layouts to choose from, with one of the two that are the same: the

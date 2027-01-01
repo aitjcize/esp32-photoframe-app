@@ -176,7 +176,7 @@ void main() {
 
   group('a card', () {
     test('has a named color or any other', () {
-      expect(cardPaint('blue'), const Color(0xFF2A5DB0));
+      expect(cardPaint('blue'), const Color(0xFF2A4DB0));
       expect(cardPaint('#8ecae6'), const Color(0xFF8ECAE6));
       expect(cardPaint('nonsense'), const Color(0xFFFFFFFF));
       expect(hexOf(const Color(0xFF0ECAE6)), '#0ecae6');
