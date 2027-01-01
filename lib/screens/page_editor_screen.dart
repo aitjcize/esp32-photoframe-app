@@ -413,7 +413,12 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             if (item.zone == 'cards') ...[
               ListTile(
                 title: const Text('Card size'),
-                subtitle: Text(cardSizes[item.size] ?? item.size),
+                subtitle: Text(
+                  item.size == 'short'
+                      ? 'Short: two have the space of a small one, and one '
+                            'alone fills it'
+                      : cardSizes[item.size] ?? item.size,
+                ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () async {
                   final size = await pickOne(

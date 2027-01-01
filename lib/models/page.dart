@@ -70,8 +70,8 @@ class PageItem {
   final String zone;
   final String widget;
 
-  /// Of a card: '', 'wide', 'tall' or 'large', and its color, '' for the
-  /// widget's own
+  /// Of a card: '', 'short', 'wide', 'tall' or 'large', and its color, '' for
+  /// the widget's own
   final String size;
   final String color;
 

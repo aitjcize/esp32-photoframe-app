@@ -147,6 +147,12 @@ void main() {
       findsOneWidget,
     );
     await tap(tester, find.text('Card size'));
+    await tap(tester, find.text('Short'));
+    expect(
+      find.textContaining('two have the space of a small'),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Card size'));
     await tap(tester, find.text('Wide'));
     await tap(tester, find.byTooltip('Blue').first);
     await tester.ensureVisible(find.text('Unit'));

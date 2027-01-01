@@ -23,6 +23,7 @@ const pageLayouts = {
 };
 
 const cardSizes = {
+  'short': 'Short',
   '': 'Small',
   'wide': 'Wide',
   'tall': 'Tall',
