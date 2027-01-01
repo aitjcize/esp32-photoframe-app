@@ -1,0 +1,261 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../models/page.dart';
+import '../providers/server_provider.dart';
+import '../services/pages.dart';
+import 'dialogs.dart';
+
+/// A page as the server draws it for [panel], in that shape. With [onPick] its
+/// widgets can be tapped.
+class PagePreview extends StatefulWidget {
+  const PagePreview({
+    super.key,
+    required this.panel,
+    required this.page,
+    this.picked,
+    this.onPick,
+    this.nameOf,
+    this.onProblem,
+  });
+
+  final PagePanel panel;
+  final ServerPage page;
+
+  /// The ID of an item. They can be made up, but have to stay the same: the
+  /// preview tapped may be of the page before its latest change.
+  final String? picked;
+  final ValueChanged<String>? onPick;
+  final String Function(PageItem item)? nameOf;
+
+  /// Told what is wrong with the page, null once nothing is. Without it the
+  /// preview says so itself.
+  final ValueChanged<String?>? onProblem;
+
+  @override
+  State<PagePreview> createState() => _PagePreviewState();
+}
+
+class _PagePreviewState extends State<PagePreview> {
+  PagePicture? _drawn;
+  late Object _shown = _asked;
+
+  /// Those the boxes of [_drawn] are of
+  List<PageItem> _items = const [];
+  String? _problem;
+  bool _busy = false;
+  int _request = 0;
+  Timer? _soon;
+
+  Object get _asked => (
+    widget.panel,
+    jsonEncode([
+      widget.page.layout,
+      for (final i in widget.page.items) i.toJson(),
+    ]),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _draw();
+  }
+
+  @override
+  void didUpdateWidget(PagePreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final asked = _asked;
+    if (asked == _shown) return;
+    _shown = asked;
+    _request++;
+    _soon?.cancel();
+    _soon = Timer(const Duration(milliseconds: 150), _draw);
+  }
+
+  @override
+  void dispose() {
+    _soon?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _draw() async {
+    final mine = ++_request;
+    final server = context.read<ServerProvider>();
+    final panel = widget.panel, page = widget.page;
+    String? problem;
+    if (_busy == false) setState(() => _busy = true);
+    try {
+      // The one drawn before at once, and then as it is now
+      for (var fresh = false; ; fresh = true) {
+        final drawn = await server.use(
+          (c) => c.previewPage(panel, page, fresh: fresh),
+        );
+        if (!mounted || mine != _request) return;
+        setState(() {
+          _drawn = drawn;
+          _items = page.items;
+        });
+        if (!drawn.old || fresh) break;
+      }
+    } catch (e) {
+      problem = reasonOf(e);
+    }
+    if (!mounted || mine != _request) return;
+    setState(() {
+      _busy = false;
+      _problem = problem;
+    });
+    widget.onProblem?.call(problem);
+  }
+
+  Widget _spot(PagePicture drawn, PageBox box, PageItem item, Size size) {
+    final scaleX = size.width / drawn.width,
+        scaleY = size.height / drawn.height;
+    final picked = widget.picked == item.id;
+    return Positioned(
+      left: box.x * scaleX,
+      top: box.y * scaleY,
+      width: box.width * scaleX,
+      height: box.height * scaleY,
+      child: Semantics(
+        button: true,
+        selected: picked,
+        label: 'Edit ${widget.nameOf?.call(item) ?? ''}',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.onPick!(item.id),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(4),
+              border: picked
+                  ? Border.all(
+                      color: Theme.of(context).colorScheme.primary,
+                      width: 3,
+                    )
+                  : null,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final drawn = _drawn;
+    final says = drawn?.boxes
+        .map((b) => b.text.trim())
+        .where((t) => t.isNotEmpty)
+        .join(', ');
+    return AspectRatio(
+      aspectRatio: shapeOf(widget.panel),
+      child: LayoutBuilder(
+        builder: (context, box) => Stack(
+          fit: StackFit.expand,
+          children: [
+            const ColoredBox(color: Color(0xFFD9DCDA)),
+            if (drawn != null)
+              Image.memory(
+                drawn.jpeg,
+                fit: BoxFit.fill,
+                gaplessPlayback: true,
+                semanticLabel: says!.isEmpty ? 'How the page looks' : says,
+              ),
+            if (drawn != null && widget.onPick != null)
+              for (final one in drawn.boxes)
+                if (_items.elementAtOrNull(one.item) case final item?)
+                  _spot(drawn, one, item, box.biggest),
+            if (_busy)
+              const Align(
+                alignment: Alignment.topCenter,
+                child: LinearProgressIndicator(
+                  minHeight: 3,
+                  semanticsLabel: 'Drawing the page',
+                ),
+              ),
+            if (_problem case final problem?
+                when widget.onProblem == null && drawn == null)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Text(
+                    problem,
+                    textAlign: TextAlign.center,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Color(0xFF5F6663)),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A preview that stays in view with what can be changed on it: above the
+/// options, or beside them where there is room.
+class PageStage extends StatelessWidget {
+  const PageStage({
+    super.key,
+    required this.preview,
+    this.note,
+    required this.options,
+  });
+
+  final Widget preview;
+  final Widget? note;
+  final Widget options;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final wide = box.maxWidth > 720;
+      final stage = Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 12,
+          children: [
+            Flexible(
+              child: DecoratedBox(
+                decoration: const BoxDecoration(
+                  boxShadow: [
+                    BoxShadow(
+                      color: Color(0x40000000),
+                      blurRadius: 10,
+                      offset: Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: preview,
+              ),
+            ),
+            ?note,
+          ],
+        ),
+      );
+      return wide
+          ? Row(
+              children: [
+                Expanded(flex: 3, child: Center(child: stage)),
+                Expanded(flex: 2, child: options),
+              ],
+            )
+          : Column(
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: box.maxHeight * 0.42),
+                  child: stage,
+                ),
+                Expanded(child: options),
+              ],
+            );
+    },
+  );
+}

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'device.dart';
+import 'page.dart';
 
 /// What pictures to make with AI: the service, its model and a description.
 typedef FramePrompt = ({String maker, String model, String text});
@@ -81,6 +82,9 @@ class ServerFrame {
     this.prompt = noPrompt,
     this.addresses,
     this.style = const PictureStyle(),
+    this.page,
+    this.pageSetups = const [],
+    this.hasPages = false,
     this.around,
     this.width = 0,
     this.height = 0,
@@ -135,6 +139,15 @@ class ServerFrame {
 
   /// How the server lays out its pictures
   final PictureStyle style;
+
+  /// The page it shows, for a schedule without its own source
+  final int? page;
+
+  /// What it has on each page it showed so far
+  final List<PageSetup> pageSetups;
+
+  /// Whether the server is new enough for pages
+  final bool hasPages;
 
   /// The color around a photo it shows whole. Null: it fills the panel.
   final String? around;
@@ -216,6 +229,12 @@ class ServerFrame {
     prompt: _promptIn(json),
     addresses: _addressesOf(json),
     style: PictureStyle.fromJson(json),
+    page: (json['page_id'] as num?)?.toInt(),
+    pageSetups: [
+      for (final s in json['page_setups'] as List? ?? const [])
+        pageSetupFrom(s as Map<String, dynamic>),
+    ],
+    hasPages: json.containsKey('page_id'),
     around: _aroundIn(json),
     width: (json['width'] as num?)?.toInt() ?? 0,
     height: (json['height'] as num?)?.toInt() ?? 0,
@@ -259,6 +278,8 @@ class ServerBinding {
     this.order = 'random',
     this.prompt,
     this.addresses,
+    this.page,
+    this.spots,
   });
 
   final String schedule;
@@ -275,6 +296,10 @@ class ServerBinding {
   /// Its own web addresses. Null or empty: as set for the frame.
   final List<String>? addresses;
 
+  /// The page it shows, and what it has there. Null: as the server has it
+  final int? page;
+  final Spots? spots;
+
   factory ServerBinding.fromJson(Map<String, dynamic> json) => ServerBinding(
     schedule: json['schedule_id'] as String? ?? '',
     source: json['source'] as String? ?? '',
@@ -282,6 +307,7 @@ class ServerBinding {
     order: json['rotation_order'] as String? ?? 'random',
     prompt: _promptIn(json),
     addresses: _addressesOf(json),
+    page: (json['page_id'] as num?)?.toInt(),
   );
 }
 

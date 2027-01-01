@@ -7,12 +7,13 @@ import '../widgets/page_scaffold.dart';
 import 'app_settings_screen.dart';
 import 'create_screen.dart';
 import 'devices_screen.dart';
+import 'pages_screen.dart';
 import 'server_gallery.dart';
 
-enum _Tab { frames, photos, create, settings }
+enum _Tab { frames, photos, pages, create, settings }
 
-/// Where the app opens: the frames, the photos on the server if there is one,
-/// making pictures, and the app's settings. Each keeps its place while another shows.
+/// Where the app opens: the frames, the photos and pages on the server if there
+/// is one, making pictures, and the app's settings. Each keeps its place while another shows.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, this.createDiscovery});
 
@@ -29,6 +30,8 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Those opened so far: the others ask the server for nothing yet
   final _opened = {_Tab.frames};
 
+  static const _ofServer = {_Tab.photos, _Tab.pages};
+
   final _photos = GlobalKey<ServerGalleryState>();
 
   void _select(_Tab tab) => setState(() {
@@ -44,11 +47,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final ended = server?.needsSignIn == true;
     final tabs = [
       for (final tab in _Tab.values)
-        if (hasServer || tab != _Tab.photos) tab,
+        if (hasServer || !_ofServer.contains(tab)) tab,
     ];
     // The server was forgotten
     if (!tabs.contains(_tab)) _tab = _Tab.frames;
-    if (!hasServer) _opened.remove(_Tab.photos);
+    if (!hasServer) _opened.removeAll(_ofServer);
     final bar = NavigationBar(
       selectedIndex: tabs.indexOf(_tab),
       onDestinationSelected: (i) => _select(tabs[i]),
@@ -64,6 +67,11 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: Icon(Icons.photo_library_outlined),
               selectedIcon: Icon(Icons.photo_library),
               label: 'Photos',
+            ),
+            _Tab.pages => const NavigationDestination(
+              icon: Icon(Icons.dashboard_outlined),
+              selectedIcon: Icon(Icons.dashboard),
+              label: 'Pages',
             ),
             _Tab.create => const NavigationDestination(
               icon: Icon(Icons.auto_awesome_outlined),
@@ -109,6 +117,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       _Tab.photos => _PhotosScreen(
                         gallery: _photos,
+                        active: tab == _tab,
+                        bottomBar: bar,
+                      ),
+                      _Tab.pages => PagesScreen(
                         active: tab == _tab,
                         bottomBar: bar,
                       ),

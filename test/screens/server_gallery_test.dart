@@ -11,6 +11,7 @@ import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/services/server_sources.dart';
 import 'package:esp32_photoframe_app/widgets/frame_picture.dart';
+import 'package:esp32_photoframe_app/widgets/page_preview.dart';
 import 'package:esp32_photoframe_app/widgets/prompt_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,7 @@ import 'package:universal_ble/universal_ble.dart';
 import '../support/fake_ble.dart';
 import '../support/fake_frame.dart';
 import '../support/fake_image_picker.dart';
+import '../support/fake_pages.dart';
 import '../support/fake_server.dart';
 import '../support/harness.dart';
 
@@ -433,7 +435,7 @@ void main() {
     testWidgets('even one without photos to browse', (tester) async {
       await openServer(tester);
       await tap(tester, find.text('Immich · Home'));
-      // Pages are chosen on the server's web page
+      // This server is too old for pages
       expect(find.text('Page'), findsNothing);
       await tap(tester, find.text('Fractal'));
       expect(find.textContaining('nothing to browse'), findsOneWidget);
@@ -441,14 +443,75 @@ void main() {
       expect(find.text('Shown by this frame'), findsOneWidget);
     });
 
-    testWidgets('and a page, which has nothing to browse either', (
-      tester,
-    ) async {
-      (server.frames.single['schedule_bindings']! as List).single['source'] =
-          'page';
-      await openServer(tester);
-      expect(find.text('Page'), findsOneWidget);
-      expect(find.textContaining('Pages are set up on the'), findsOneWidget);
+    group('and a page', () {
+      setUp(() {
+        server
+          ..pages = [
+            fakePage(
+              3,
+              'Morning',
+              items: [
+                ('p', 'cards', 'core/photo'),
+                ('d', 'cards', 'core/date'),
+              ],
+            ),
+          ]
+          ..frames.single['page_id'] = null;
+      });
+
+      testWidgets('which is set up before it is used', (tester) async {
+        await openServer(tester);
+        await tap(tester, find.text('Immich · Home'));
+        await tap(tester, find.text('Page'));
+        await tap(tester, find.text('Use for frame'));
+        await tap(tester, find.text('Done'));
+        final call = server.calls.lastIndexOf(
+          'PUT /api/devices/4/schedules/00000001',
+        );
+        final body = server.bodies[call]! as Map;
+        expect(body['source'], 'page');
+        expect(body['page_id'], 3);
+        // With the photos shown until now
+        expect(
+          (((body['page_spots'] as Map)['p'] as Map)['settings']
+              as Map)['photos'],
+          containsPair('source', 'immich'),
+        );
+        expect(find.text('Morning'), findsOneWidget);
+        expect(find.byType(PagePreview), findsOneWidget);
+      });
+
+      testWidgets('which can be changed', (tester) async {
+        server.frames.single
+          ..['schedule_bindings'] = [
+            {'schedule_id': '00000001', 'source': 'page', 'page_id': 3},
+          ]
+          ..['page_setups'] = [
+            {
+              'schedule_id': '00000001',
+              'page_id': 3,
+              'spots': {
+                'd': {'widget': 'none'},
+              },
+            },
+          ];
+        await openServer(tester);
+        expect(
+          find.text('Not everything on it is set up yet.'),
+          findsOneWidget,
+        );
+        await tap(tester, find.text('Change'));
+        await tap(tester, find.widgetWithText(ListTile, 'Photo'));
+        await tap(tester, find.widgetWithText(ListTile, 'Photos'));
+        await tap(tester, find.text('Done'));
+        await tap(tester, find.text('Done'));
+        final call = server.calls.lastIndexOf(
+          'PUT /api/devices/4/schedules/00000001',
+        );
+        final spots = (server.bodies[call]! as Map)['page_spots'] as Map;
+        expect(spots['d'], {'widget': 'none'});
+        expect(spots['p'], contains('settings'));
+      });
     });
 
     testWidgets('and not the page of another schedule', (tester) async {
@@ -472,7 +535,10 @@ void main() {
       await tester.pumpAndSettle();
       await tap(tester, find.text('At 8:00 PM · Page'));
       expect(find.text('Page'), findsOneWidget);
-      expect(find.textContaining('Pages are set up on the'), findsOneWidget);
+      expect(
+        find.text('To set up pages here, update your PhotoFrame server.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('and web addresses are asked for', (tester) async {

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'fake_pages.dart';
+
 /// A login token as the server makes them, issued at [issued].
 String fakeToken(DateTime issued, {int session = 7}) {
   String part(Object json) =>
@@ -143,6 +145,15 @@ class FakeServer {
   http.Response Function()? onMake;
   Map<String, List<int>> scheduleAlbums = {};
 
+  /// Its pages of widgets, null if it is too old to have any
+  List<Map<String, Object?>>? pages;
+
+  /// Called for each preview of a page, in place of its usual answer
+  http.Response Function(Map<dynamic, dynamic> asked)? onPreview;
+
+  /// What Home Assistant has, null if the server isn't connected to it
+  List<Map<String, Object?>>? entities = [];
+
   /// Holds back changes to a frame's albums while set
   Future<void>? albumsGate;
 
@@ -167,6 +178,44 @@ class FakeServer {
   final calls = <String>[];
   final bodies = <Object?>[];
   final queries = <Map<String, String>>[];
+
+  http.Response? _pages(String call, http.Request request) {
+    final all = pages;
+    if (all == null) return null;
+    final body = request.body.isEmpty ? null : jsonDecode(request.body) as Map;
+    final id = int.tryParse(request.url.pathSegments.last);
+    switch (call.replaceFirst(RegExp(r'/\d+$'), '/N')) {
+      case 'GET /api/pages':
+        return _json(all);
+      case 'GET /api/widgets':
+        return _json(fakeWidgets);
+      case 'GET /api/home-assistant/entities':
+        return _json({
+          'connected': entities != null,
+          'entities': entities ?? const [],
+        });
+      case 'POST /api/layout-preview':
+        return onPreview?.call(body!) ?? _json(fakePreview(body!));
+      case 'POST /api/pages':
+        final page = {'id': all.length + 1, ...body!.cast<String, Object?>()};
+        pages = [...all, page];
+        return _json(page, 201);
+      case 'PUT /api/pages/N':
+        pages = [
+          for (final p in all)
+            p['id'] == id ? {...p, ...body!.cast<String, Object?>()} : p,
+        ];
+        return _json(pages!.firstWhere((p) => p['id'] == id));
+      case 'DELETE /api/pages/N':
+        if (inUse case final said?) return _json({'error': said}, 409);
+        pages = [
+          for (final p in all)
+            if (p['id'] != id) p,
+        ];
+        return _json({'status': 'ok'});
+    }
+    return null;
+  }
 
   late final http.Client client = MockClient((request) async {
     final url = request.url;
@@ -254,6 +303,7 @@ class FakeServer {
         for (final c in connections) {'connected': true, ...c},
       ]);
     }
+    if (_pages(call, request) case final answer?) return answer;
     if (!multipart) {
       if (_account(request, url) case final answer?) return answer;
       if (_own(call, request) case final answer?) return answer;

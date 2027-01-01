@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/config.dart';
+import '../models/page.dart';
 import '../models/server.dart';
 import 'cron.dart';
 import 'server_client.dart';
@@ -29,13 +30,19 @@ const _calendar = 'google_calendar';
 /// name, 'conn:' and the account's number, or 'any:' and the name for every
 /// account of it.
 class ServerSources {
-  const ServerSources({required this.connections, required this.albums});
+  const ServerSources({
+    required this.connections,
+    required this.albums,
+    this.pages = false,
+  });
 
   final List<ServerConnection> connections;
   final List<ServerAlbum> albums;
 
-  /// The key of the pages of widgets. They are set up on the server's web
-  /// page, so one is only offered to what shows it already.
+  /// Whether the server is new enough to be told which page to show
+  final bool pages;
+
+  /// The key of the pages of widgets
   static const page = 'page';
 
   /// The key of the pictures the server makes with AI
@@ -68,7 +75,7 @@ class ServerSources {
   /// The sources to choose from, by key, for something that has [current].
   Map<String, String> sources(String current) => {
     if (current.isEmpty) '': "The frame's usual photos",
-    if (current == page) page: kindOf(page),
+    if (pages || current == page) page: kindOf(page),
     ..._builtIn,
     for (final MapEntry(key: source, value: label) in _providers.entries) ...{
       for (final c in connections.where((c) => c.source == source))
@@ -155,6 +162,43 @@ class ServerSources {
     );
   }
 
+  /// Whether [pick]'s source has photos to put in an order, and albums.
+  bool ordered(ServerPick pick) => hasPhotos(pick.source);
+
+  /// The albums [pick] can choose from, those it has included.
+  List<ServerAlbum> albumsFor(ServerPick pick) {
+    final source = sourceOf(pick.source), account = connectionOf(pick.source);
+    return [
+      for (final a in albums)
+        if (a.source == source &&
+            (account == null || a.connectionId == account) &&
+            (a.isGallery || a.synced || pick.albums.contains(a.id)))
+          a,
+    ];
+  }
+
+  /// The albums listed that [pick] shows, empty for all.
+  Set<int> chosen(ServerPick pick) => {
+    for (final a in albumsFor(pick))
+      if (pick.albums.contains(a.id)) a.id,
+  };
+
+  /// Whether [pick] shows every photo of its source. As on the server, only
+  /// the albums listed count: those picked of another account are kept for
+  /// when the schedule returns to it.
+  bool showsAll(ServerPick pick) => chosen(pick).isEmpty;
+
+  void showAll(ServerPick pick) {
+    final listed = {for (final a in albumsFor(pick)) a.id};
+    pick.albums.removeWhere(listed.contains);
+  }
+
+  /// Whether the server makes the pictures of [pick] with AI.
+  static bool usesAi(ServerPick pick) => pick.source == ServerSources.ai;
+
+  /// Whether [pick] shows pictures at web addresses.
+  static bool usesWeb(ServerPick pick) => pick.source == ServerSources.web;
+
   /// Those of [picked] that are [key]'s. The server keeps the ones picked of
   /// another account for when the frame returns to it.
   Set<int> pickedOf(String key, Set<int> picked) => {
@@ -163,9 +207,8 @@ class ServerSources {
   };
 }
 
-/// Said where the app has nothing more on a page
-const pageElsewhere =
-    'Pages are set up on the web page of your PhotoFrame server.';
+/// Of a server without pages to set up from here
+const oldServerPages = 'To set up pages here, update your PhotoFrame server.';
 
 /// Whether [url] is where a frame fetches from the server that has its
 /// pictures at [imageUrl], and knows [urls] as its own.
@@ -225,6 +268,8 @@ class FrameSchedule {
     this.kept = const {},
     this.prompt = noPrompt,
     this.addresses,
+    this.page,
+    this.setups = const {},
   });
 
   /// Empty for firmware without schedules: the frame itself
@@ -253,8 +298,25 @@ class FrameSchedule {
   /// On the web, of its pictures. Null if the server is too old for that.
   final List<String>? addresses;
 
+  /// The page it shows, and what it has on each it showed so far
+  final int? page;
+  final Map<int, Spots> setups;
+
   bool get served => from == PicturesFrom.server;
 }
+
+/// A page to show, and what is on it there.
+typedef PageChoice = ({int page, Spots spots});
+
+/// What the schedule [id] of [frame] has on the pages it showed, by page. One
+/// without its [own] source goes by the frame's.
+Map<int, Spots> setupsOf(ServerFrame frame, String id, {required bool own}) => {
+  for (final s in frame.pageSetups)
+    if (s.schedule == id) s.page: s.spots,
+  if (!own)
+    for (final s in frame.pageSetups)
+      if (s.schedule.isEmpty) s.page: s.spots,
+};
 
 /// What a frame shows, from the server or not.
 class FrameSources {
@@ -316,6 +378,8 @@ class FrameSources {
                     kept: _with(sources, s.key, s.kept, albums),
                     prompt: s.prompt,
                     addresses: s.addresses,
+                    page: s.page,
+                    setups: s.setups,
                   ),
         ],
       );
@@ -335,6 +399,7 @@ class FrameSources {
     String key, {
     FramePrompt? prompt,
     List<String>? addresses,
+    PageChoice? page,
   }) => client.bindSchedule(
     frame,
     ServerBinding(
@@ -344,6 +409,8 @@ class FrameSources {
       order: schedule.order,
       prompt: prompt,
       addresses: addresses,
+      page: page?.page,
+      spots: page?.spots,
     ),
   );
 
@@ -394,8 +461,26 @@ class FrameSources {
     );
   }
 
+  /// Has the schedule [id], which shows a page, show [page] as set up there.
+  Future<void> setPage(
+    ServerClient client,
+    ServerSources sources,
+    String id,
+    PageChoice page,
+  ) async {
+    if (id.isEmpty) {
+      await client.updateFrame(frame, {
+        'page_id': page.page,
+        'page_spots': spotsJson(page.spots),
+      });
+      return;
+    }
+    if (news) await client.readFrame(frame);
+    await _bind(client, sources, of(id)!, ServerSources.page, page: page);
+  }
+
   /// Has the schedule [id] show the photos of [key] from now on, of [albums]
-  /// or all if none, or what [prompt] says, or [addresses].
+  /// or all if none, or what [prompt] says, or [addresses], or [page].
   Future<void> use(
     ServerClient client,
     ServerSources sources,
@@ -404,6 +489,7 @@ class FrameSources {
     required Set<int> albums,
     FramePrompt? prompt,
     List<String>? addresses,
+    PageChoice? page,
   }) async {
     if (news) await client.readFrame(frame);
     await _bind(
@@ -413,6 +499,7 @@ class FrameSources {
       key,
       prompt: prompt,
       addresses: addresses,
+      page: page,
     );
     if (!sources.hasPhotos(key)) return;
     // Also as it had them: the server may have others by now
@@ -494,6 +581,8 @@ class FrameSources {
         addresses: own?.addresses?.isNotEmpty == true
             ? own!.addresses
             : frame.addresses,
+        page: own == null ? frame.page : own.page,
+        setups: setupsOf(frame, id, own: own != null),
       );
     }
 

@@ -11,16 +11,20 @@ import 'package:provider/provider.dart';
 import '../models/server.dart';
 import '../providers/device_provider.dart';
 import '../providers/server_provider.dart';
+import '../services/cron.dart';
+import '../services/pages.dart';
 import '../services/server_client.dart';
 import '../services/server_photo_pages.dart';
 import '../services/server_sources.dart';
 import '../services/stored_settings.dart';
 import '../widgets/add_sheet.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/page_shown.dart';
 import '../widgets/picture_maker_fields.dart';
 import '../widgets/selectable_photo.dart';
 import '../widgets/web_addresses.dart';
 import 'account_screen.dart';
+import 'page_setup_screen.dart';
 import 'photo_view.dart';
 import 'picture_style_screen.dart';
 import 'schedule_editing.dart';
@@ -168,6 +172,7 @@ class ServerGalleryState extends State<ServerGallery> {
     final sources = ServerSources(
       connections: await accounts,
       albums: await albums,
+      pages: (await frames).any((f) => f.hasPages),
     );
     return (
       sources,
@@ -888,6 +893,11 @@ class ServerGalleryState extends State<ServerGallery> {
     final albums = _shownAlbums;
     FramePrompt? prompt;
     List<String>? addresses;
+    PageChoice? page;
+    if (source == ServerSources.page) {
+      page = await _askPage();
+      if (page == null || !mounted) return;
+    }
     if (source == ServerSources.web && _current!.addresses != null) {
       addresses = await _askAddresses();
       if (addresses == null || !mounted) return;
@@ -905,8 +915,9 @@ class ServerGalleryState extends State<ServerGallery> {
         albums: albums,
         prompt: prompt,
         addresses: addresses,
+        page: page,
       ),
-      '$who shows $name from its next picture on',
+      '$who shows ${page == null ? name : 'the page'} from its next picture on',
     );
   }
 
@@ -989,6 +1000,44 @@ class ServerGalleryState extends State<ServerGallery> {
     await _tell(
       (c) => frame.setAddresses(c, sources, id, addresses),
       '$who shows them from its next picture on',
+    );
+  }
+
+  /// Asks for the page the schedule is to show, and what is on it there.
+  Future<PageChoice?> _askPage() {
+    final sources = _sources!, now = _current!;
+    return Navigator.push<PageChoice>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PageSetupScreen(
+          frame: _frame!.frame,
+          page: now.page,
+          setups: now.setups,
+          photos:
+              now.served && now.key.isNotEmpty && now.key != ServerSources.page
+              ? photosFrom(
+                  sources,
+                  ServerPick(
+                    now.key,
+                    order: now.order,
+                    albums: [...now.albums],
+                    prompt: now.prompt,
+                    addresses: now.addresses?.join('\n'),
+                  ),
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _changePage() async {
+    final frame = _frame!, sources = _sources!, id = _schedule!, who = _who;
+    final page = await _askPage();
+    if (page == null || !mounted) return;
+    await _tell(
+      (c) => frame.setPage(c, sources, id, page),
+      '$who shows it from its next picture on',
     );
   }
 
@@ -1851,6 +1900,15 @@ class ServerGalleryState extends State<ServerGallery> {
         ),
       );
     }
+    if (_source == ServerSources.page && _used) {
+      final now = _current!;
+      return PageShown(
+        frame: _frame!.frame,
+        page: now.page,
+        spots: now.setups[now.page] ?? const {},
+        onChange: _binding ? null : _changePage,
+      );
+    }
     if (_source == ServerSources.ai && _used) {
       return _promptShown(_current!.prompt);
     }
@@ -1868,7 +1926,9 @@ class ServerGalleryState extends State<ServerGallery> {
             children: [
               Text(
                 _source == ServerSources.page
-                    ? pageElsewhere
+                    ? 'A page has photos and widgets: the date, the weather, '
+                          'your calendar and more. Choose one and what this '
+                          'frame has on it.'
                     : 'There is nothing to browse here: the server gets or '
                           'makes a picture each time a frame asks for one.',
                 textAlign: TextAlign.center,

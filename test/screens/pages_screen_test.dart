@@ -1,0 +1,397 @@
+import 'dart:async';
+
+import 'package:esp32_photoframe_app/providers/server_provider.dart';
+import 'package:esp32_photoframe_app/screens/page_editor_screen.dart';
+import 'package:esp32_photoframe_app/screens/pages_screen.dart';
+import 'package:esp32_photoframe_app/widgets/page_preview.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+
+import '../support/fake_frame.dart';
+import '../support/fake_pages.dart';
+import '../support/fake_server.dart';
+import '../support/harness.dart';
+
+/// The pages on the server, and the editor of one.
+void main() {
+  late FakeServer server;
+
+  setUp(() {
+    resetStorage();
+    server = FakeServer()
+      ..frames = [
+        {
+          'id': 4,
+          'name': 'Study',
+          'host': 'study.local',
+          'width': 800,
+          'height': 480,
+          'orientation': 'landscape',
+          'page_id': 1,
+          'page_setups': [
+            {'schedule_id': '', 'page_id': 1, 'spots': {}},
+          ],
+        },
+        {'id': 5, 'name': 'Hall', 'host': 'hall.local', 'page_id': null},
+      ]
+      ..pages = [
+        fakePage(
+          1,
+          'Morning',
+          items: [('a', 'cards', 'core/date'), ('b', 'cards', 'core/weather')],
+          devices: [
+            {'id': 4, 'name': 'Study', 'unfinished': true},
+          ],
+        ),
+        fakePage(2, 'Spare', items: [('a', 'cards', 'core/date')]),
+      ];
+  });
+
+  Future<void> open(
+    WidgetTester tester, {
+    Size size = const Size(420, 1400),
+  }) async {
+    final signedIn = ServerProvider(
+      client: server.client,
+      now: () => server.now,
+    );
+    await signedIn.connect('nas.local', 'admin', 'pw');
+    await pumpScreen(
+      tester,
+      providerFor(FakeFrame()),
+      const PagesScreen(active: true),
+      server: signedIn,
+      size: size,
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder.last);
+    await tester.pumpAndSettle();
+    await tester.tap(finder.last);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> menu(WidgetTester tester, String page, String item) async {
+    await tap(tester, find.byTooltip('More for $page'));
+    await tap(tester, find.text(item));
+  }
+
+  Object? sent(String call) => server.bodies[server.calls.lastIndexOf(call)];
+
+  testWidgets('are listed with the frames that show them', (tester) async {
+    await open(tester);
+    expect(find.text('Morning'), findsOneWidget);
+    expect(find.text('On Study'), findsOneWidget);
+    expect(find.text('Not all set up on Study'), findsOneWidget);
+    expect(find.text('Not on a frame yet'), findsOneWidget);
+    expect(find.byType(PagePreview), findsNWidgets(2));
+    final asked = sent('POST /api/layout-preview')! as Map;
+    expect(asked['width'], 800);
+    expect((asked['page'] as Map)['layout'], 'dashboard');
+  });
+
+  testWidgets('need a server that has them', (tester) async {
+    server.pages = null;
+    await open(tester);
+    expect(
+      find.text('To set up pages here, update your PhotoFrame server.'),
+      findsOneWidget,
+    );
+    expect(find.text('Add page'), findsNothing);
+  });
+
+  testWidgets('can be tried again after an error', (tester) async {
+    server.failingOnce.add('GET /api/pages');
+    await open(tester);
+    expect(find.text('it broke'), findsOneWidget);
+    await tap(tester, find.text('Try again'));
+    expect(find.text('Morning'), findsOneWidget);
+  });
+
+  testWidgets('a new one starts from a template', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Add page'));
+    expect(find.text('Start from'), findsOneWidget);
+    await tap(tester, find.text('Photo and side panel'));
+    expect(find.text('New page'), findsOneWidget);
+    // Not without a name
+    await tap(tester, find.text('Save'));
+    expect(find.text('Give the page a name'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Desk ');
+    await tap(tester, find.text('Save'));
+    expect(find.byType(PageEditorScreen), findsNothing);
+    expect(find.text('Desk'), findsOneWidget);
+    final page = sent('POST /api/pages')! as Map;
+    expect(page['name'], 'Desk');
+    expect(page['layout'], 'side_panel');
+    expect(
+      [for (final i in page['items'] as List) (i as Map)['zone']],
+      ['photo', 'start', 'start', 'body'],
+    );
+  });
+
+  testWidgets('a widget is changed with the preview in view', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    // A tap on the picture picks what is there
+    final preview = find.byType(PagePreview);
+    await tester.tapAt(tester.getTopRight(preview) + const Offset(-20, 40));
+    await tester.pumpAndSettle();
+    expect(find.text('The weather today'), findsOneWidget);
+    expect(
+      find.text('Chosen on each frame that shows the page: place.'),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Card size'));
+    await tap(tester, find.text('Wide'));
+    await tap(tester, find.byTooltip('Blue'));
+    await tap(tester, find.text('Unit'));
+    await tap(tester, find.text('Fahrenheit'));
+    await tap(tester, find.byTooltip('Move forward'));
+    final shown = sent('POST /api/layout-preview')! as Map;
+    expect(((shown['page'] as Map)['items'] as List).first, {
+      'id': '2', // Made up for the preview
+      'zone': 'cards',
+      'widget': 'core/weather',
+      'size': 'wide',
+      'color': 'blue',
+      'settings': {'unit': 'Fahrenheit'},
+    });
+    await tap(tester, find.text('Save'));
+    final page = sent('PUT /api/pages/1')! as Map;
+    // The same ones, so frames keep what they have there
+    expect(
+      [for (final i in page['items'] as List) (i as Map)['id']],
+      ['b', 'a'],
+    );
+  });
+
+  testWidgets('a card takes any color', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.widgetWithText(ListTile, 'Date'));
+    await tap(tester, find.byTooltip('Another color'));
+    // Of white, which has no hue
+    final code = find.widgetWithText(TextField, 'Color code');
+    await tester.enterText(code, 'ffffff');
+    await tester.drag(find.byType(Slider).first, const Offset(60, 0));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(code).controller!.text, isNot('FFFFFF'));
+    await tester.enterText(code, '#8ecae6');
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Use this color'));
+    expect(find.textContaining('mixes this color'), findsOneWidget);
+    await tap(tester, find.text('Save'));
+    final page = sent('PUT /api/pages/1')! as Map;
+    expect(((page['items'] as List).first as Map)['color'], '#8ecae6');
+  });
+
+  testWidgets('a widget is added and has to be finished', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.text('Add widget'));
+    await tap(tester, find.text('Values'));
+    await tap(tester, find.text('Save'));
+    expect(find.text('Needed for this widget'), findsOneWidget);
+    expect(find.text('Not finished: Values'), findsOneWidget);
+    expect(server.calls, isNot(contains('PUT /api/pages/1')));
+    await tester.enterText(find.widgetWithText(TextField, 'Title'), 'Inside');
+    await tester.enterText(find.widgetWithText(TextField, 'Hours'), '99');
+    await tester.pumpAndSettle();
+    expect(find.text('At most 48'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Hours'), '5');
+    await tap(tester, find.text('Large numbers'));
+    await tap(tester, find.text('Save'));
+    final page = sent('PUT /api/pages/1')! as Map;
+    expect(((page['items'] as List).last as Map)['settings'], {
+      'title': 'Inside',
+      'hours': 5,
+      'large': true,
+    });
+  });
+
+  testWidgets('another layout says what it has no place for', (tester) async {
+    server.pages!.first['items'] = [
+      {'id': 'a', 'zone': 'cards', 'widget': 'core/ha-values'},
+      {'id': 'b', 'zone': 'cards', 'widget': 'core/date'},
+    ];
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.text('Layout'));
+    await tap(tester, find.text('Full photo'));
+    expect(find.text('This layout has no place for Values.'), findsOneWidget);
+    // And back again it is there
+    await tap(tester, find.text('Layout'));
+    await tap(tester, find.text('Cards'));
+    expect(find.widgetWithText(ListTile, 'Values'), findsOneWidget);
+  });
+
+  testWidgets('a widget is removed', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.widgetWithText(ListTile, 'Weather'));
+    await tap(tester, find.text('Remove'));
+    expect(find.widgetWithText(ListTile, 'Weather'), findsNothing);
+    await tap(tester, find.text('Save'));
+    expect((sent('PUT /api/pages/1')! as Map)['items'], hasLength(1));
+  });
+
+  testWidgets('a tap on a preview from before means what was there', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    final preview = find.byType(PagePreview);
+    final left = tester.getTopLeft(preview) + const Offset(20, 40);
+    final right = tester.getTopRight(preview) + const Offset(-20, 40);
+    // The next one takes its time
+    final gate = Completer<void>();
+    server.gates['POST /api/layout-preview'] = gate.future;
+    Future<void> soon() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await tester.tapAt(right);
+    await soon();
+    await tester.tap(find.byTooltip('Move forward'));
+    await soon();
+    await tester.tapAt(left);
+    await soon();
+    expect(find.text('The day it is'), findsOneWidget);
+    await tester.ensureVisible(find.text('Remove'));
+    await tester.tap(find.text('Remove'));
+    await soon();
+    // It is gone
+    await tester.tapAt(left);
+    await soon();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Edit page'), findsOneWidget);
+    gate.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('another server is asked anew', (tester) async {
+    server.pages = null;
+    await open(tester);
+    expect(find.textContaining('update your PhotoFrame'), findsOneWidget);
+    server.pages = [fakePage(1, 'Morning')];
+    final provider = tester
+        .element(find.byType(PagesScreen))
+        .read<ServerProvider>();
+    await provider.disconnect();
+    await tester.pump();
+    final gate = Completer<void>();
+    server.gates['GET /api/pages'] = gate.future;
+    await provider.connect('nas.local', 'admin', 'pw');
+    await tester.pump();
+    expect(find.textContaining('update your PhotoFrame'), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Morning'), findsOneWidget);
+  });
+
+  testWidgets('changes are not lost by going back', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.widgetWithText(ListTile, 'Weather'));
+    await tap(tester, find.byTooltip('Blue'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Edit page'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Discard your changes?'), findsOneWidget);
+    await tap(tester, find.text('Cancel'));
+    expect(find.text('Edit page'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Discard'));
+    expect(find.byType(PageEditorScreen), findsNothing);
+    expect(server.calls, isNot(contains('PUT /api/pages/1')));
+  });
+
+  testWidgets('a page is duplicated, shown and deleted', (tester) async {
+    await open(tester);
+    await menu(tester, 'Morning', 'Duplicate');
+    expect(find.text('Morning copy'), findsOneWidget);
+
+    await menu(tester, 'Morning', 'Show now on…');
+    // Only a frame that has something for it
+    expect(find.text('Hall'), findsNothing);
+    await tap(tester, find.text('Study'));
+    expect(sent('POST /api/devices/4/push'), {'page_id': 1});
+    expect(find.text('Study shows the page'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('More for Spare'));
+    expect(find.text('Show now on…'), findsNothing);
+    await tap(tester, find.text('Delete'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Delete'));
+    expect(find.text('Spare'), findsNothing);
+
+    server.inUse = 'this page is shown on: Study';
+    await menu(tester, 'Morning', 'Delete');
+    await tap(tester, find.widgetWithText(FilledButton, 'Delete'));
+    expect(find.text('this page is shown on: Study'), findsOneWidget);
+    expect(find.text('Morning'), findsOneWidget);
+  });
+
+  testWidgets('a preview drawn a while ago is drawn again', (tester) async {
+    server.pages = [server.pages!.first];
+    final fresh = <bool>[];
+    server.onPreview = (asked) {
+      fresh.add(asked['fresh'] == true);
+      return jsonAnswer({...fakePreview(asked), 'old': !fresh.last});
+    };
+    await open(tester);
+    expect(fresh, [false, true]);
+  });
+
+  testWidgets('what is wrong with a page is said', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Morning'));
+    server.onPreview = (_) => jsonAnswer({'error': 'too much'}, 400);
+    await tap(tester, find.widgetWithText(ListTile, 'Weather'));
+    await tap(tester, find.byTooltip('Blue'));
+    expect(find.text('too much'), findsOneWidget);
+    server.onPreview = null;
+    await tap(tester, find.byTooltip('Red'));
+    expect(find.text('too much'), findsNothing);
+  });
+
+  testWidgets('have room for large and small text', (tester) async {
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final (scale, pages) in [
+      (2.0, server.pages!),
+      (0.8, [server.pages!.last]),
+    ]) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      server.pages = pages;
+      await open(tester);
+      expect(find.text('Spare'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tap(tester, find.text('Add page'));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('fit a phone held sideways and a tablet', (tester) async {
+    for (final size in const [
+      Size(780, 360),
+      Size(1100, 800),
+      Size(320, 560),
+    ]) {
+      await open(tester, size: size);
+      await tap(tester, find.text('Morning'));
+      expect(tester.takeException(), isNull, reason: '$size');
+      await tap(tester, find.widgetWithText(ListTile, 'Weather'));
+      expect(tester.takeException(), isNull, reason: '$size');
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+}

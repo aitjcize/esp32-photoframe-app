@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
+import 'package:esp32_photoframe_app/screens/page_setup_screen.dart';
 import 'package:esp32_photoframe_app/screens/settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/fake_frame.dart';
+import '../support/fake_pages.dart';
 import '../support/fake_server.dart';
 import '../support/harness.dart';
 
@@ -310,20 +312,101 @@ void main() {
   testWidgets('a schedule with a page keeps it, and can leave it', (
     tester,
   ) async {
-    server.frames.single['schedule_bindings'] = [
-      {'schedule_id': '00000002', 'source': 'page', 'page_id': 3},
-    ];
+    server
+      ..pages = [
+        fakePage(3, 'Morning', items: [('p', 'cards', 'core/photo')]),
+      ]
+      ..frames.single['page_id'] = null
+      ..frames.single['schedule_bindings'] = [
+        {'schedule_id': '00000002', 'source': 'page', 'page_id': 3},
+      ];
     await open(tester);
     await tap(tester, find.text('Schedule 2'));
-    expect(find.text('Page'), findsOneWidget);
-    expect(find.textContaining('Pages are set up on the'), findsOneWidget);
+    expect(find.text('Morning'), findsOneWidget);
     await pick(tester, 'Source on your server', 'Gallery');
-    expect(find.textContaining('Pages are set up on the'), findsNothing);
+    expect(find.text('Morning'), findsNothing);
     await tap(tester, find.text('Save'));
     expect(
       server.bodies.whereType<Map>().map((b) => b['source']),
       contains('gallery'),
     );
+  });
+
+  testWidgets('a schedule can show a page, with its photos on it', (
+    tester,
+  ) async {
+    server
+      ..pages = [
+        fakePage(3, 'Morning', items: [('p', 'cards', 'core/photo')]),
+      ]
+      ..frames.single['page_id'] = null;
+    await open(tester);
+    await tap(tester, find.text('Schedule 2'));
+    await pick(tester, 'Source on your server', 'Page');
+    // The only page there is, with what the schedule showed until now
+    expect(find.byType(PageSetupScreen), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    // Not without a page
+    await tap(tester, find.text('Save'));
+    expect(writes().where((c) => c.startsWith('PUT')), isEmpty);
+    await tap(tester, find.text('Not chosen'));
+    await tap(tester, find.text('Done'));
+    expect(find.text('Morning'), findsOneWidget);
+    await tap(tester, find.text('Save'));
+    final call = server.calls.indexOf('PUT /api/devices/4/schedules/00000002');
+    expect(server.bodies[call], {
+      'source': 'page',
+      'image_connection_id': null,
+      'rotation_order': 'newest_first',
+      'page_id': 3,
+      'page_spots': {
+        'p': {
+          'settings': {
+            'photos': {
+              'source': 'immich',
+              'connection_id': 3,
+              'album_ids': [2],
+              'rotation_order': 'newest_first',
+            },
+          },
+        },
+      },
+    });
+  });
+
+  testWidgets('a page is begun with the gallery where photos were the usual', (
+    tester,
+  ) async {
+    server
+      ..pages = [
+        fakePage(3, 'Morning', items: [('p', 'cards', 'core/photo')]),
+      ]
+      ..frames.single['page_id'] = null
+      ..frames.single['schedule_bindings'] = [
+        {'schedule_id': '00000002', 'source': ''},
+      ];
+    await open(tester);
+    await tap(tester, find.text('Schedule 2'));
+    await pick(tester, 'Source on your server', 'Page');
+    expect(find.widgetWithText(ListTile, 'Gallery'), findsOneWidget);
+    await tap(tester, find.text('Done'));
+    expect(find.byType(PageSetupScreen), findsNothing);
+  });
+
+  testWidgets('a server too old for pages does not offer them', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Schedule 2'));
+    await tap(
+      tester,
+      find.byWidgetPredicate(
+        (w) =>
+            w is DropdownButtonFormField &&
+            w.decoration.labelText == 'Source on your server',
+      ),
+    );
+    expect(find.text('Gallery'), findsWidgets);
+    expect(find.text('Page'), findsNothing);
   });
 
   testWidgets('an older server keeps web addresses for itself', (tester) async {

@@ -22,6 +22,7 @@ import 'package:provider/provider.dart';
 
 import '../support/fake_discovery.dart';
 import '../support/fake_frame.dart';
+import '../support/fake_pages.dart';
 import '../support/fake_server.dart';
 import '../support/harness.dart';
 
@@ -257,6 +258,28 @@ void main() {
       expect(server.calls.last, 'POST /api/devices/5/push');
       expect(server.bodies.last, {'image_id': 12});
       expect(find.text('Hall shows the new picture'), findsOneWidget);
+    });
+  });
+
+  testWidgets('pages have a tab once there is a server', (tester) async {
+    await run(tester, connect: false, () async {
+      expect(tab('Pages'), findsNothing);
+      await signedIn.connect('nas.local', 'admin', 'pw');
+      await tester.pumpAndSettle();
+      server.pages = [
+        fakePage(1, 'Morning', items: [('d', 'cards', 'core/date')]),
+      ];
+      await tap(tester, tab('Pages'));
+      expect(find.text('Morning'), findsOneWidget);
+      // Made on the server's web page meanwhile
+      await tap(tester, tab('Create'));
+      server.pages = [...server.pages!, fakePage(2, 'Evening')];
+      await tap(tester, tab('Pages'));
+      await tester.scrollUntilVisible(find.text('Evening'), 200);
+      await signedIn.disconnect();
+      await tester.pumpAndSettle();
+      expect(tab('Pages'), findsNothing);
+      expect(find.widgetWithText(AppBar, 'Frames'), findsOneWidget);
     });
   });
 

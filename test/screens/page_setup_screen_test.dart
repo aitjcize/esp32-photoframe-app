@@ -1,0 +1,361 @@
+import 'dart:async';
+
+import 'package:esp32_photoframe_app/models/page.dart';
+import 'package:esp32_photoframe_app/models/server.dart';
+import 'package:esp32_photoframe_app/providers/server_provider.dart';
+import 'package:esp32_photoframe_app/screens/page_setup_screen.dart';
+import 'package:esp32_photoframe_app/services/server_sources.dart';
+import 'package:esp32_photoframe_app/widgets/page_preview.dart';
+import 'package:esp32_photoframe_app/widgets/page_shown.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../support/fake_frame.dart';
+import '../support/fake_pages.dart';
+import '../support/fake_server.dart';
+import '../support/harness.dart';
+
+/// What a frame has on a page.
+void main() {
+  late FakeServer server;
+  PageChoice? chosen;
+
+  setUp(() {
+    resetStorage();
+    chosen = null;
+    server = FakeServer()
+      ..frames = [
+        {
+          'id': 4,
+          'name': 'Study',
+          'host': 'study.local',
+          'width': 480,
+          'height': 800,
+          'orientation': 'portrait',
+          'page_id': null,
+        },
+      ]
+      ..connections = [
+        {'id': 3, 'source': 'immich', 'name': 'Home'},
+        {'id': 8, 'source': 'google_calendar', 'name': 'ada'},
+      ]
+      ..calendars = {
+        8: [
+          {'id': 'fam', 'summary': 'Family', 'primary': false},
+        ],
+      }
+      ..albums = [
+        {
+          'id': 2,
+          'name': 'Trips',
+          'source': 'immich',
+          'connection_id': 3,
+          'sync_enabled': true,
+          'asset_count': 3,
+        },
+      ]
+      ..places = [
+        {
+          'name': 'Taipei',
+          'region': 'Taipei City',
+          'country': 'Taiwan',
+          'lat': 25.05,
+          'lon': 121.53,
+        },
+      ]
+      ..entities = [
+        {'id': 'sensor.attic', 'name': 'Attic'},
+        {'id': 'sensor.cellar', 'name': 'Cellar'},
+      ]
+      ..pages = [
+        fakePage(
+          1,
+          'Morning',
+          items: [
+            ('p', 'cards', 'core/photo'),
+            ('w', 'cards', 'core/weather'),
+            ('c', 'cards', 'core/calendar'),
+          ],
+        ),
+        fakePage(2, 'House', items: [('v', 'cards', 'core/ha-values')]),
+      ];
+  });
+
+  Future<void> open(
+    WidgetTester tester, {
+    int? page,
+    Map<int, Spots> setups = const {},
+    Map<String, dynamic>? photos,
+  }) async {
+    final signedIn = ServerProvider(
+      client: server.client,
+      now: () => server.now,
+    );
+    await signedIn.connect('nas.local', 'admin', 'pw');
+    await pumpScreen(
+      tester,
+      providerFor(FakeFrame()),
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () async => chosen = await Navigator.push<PageChoice>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => PageSetupScreen(
+                frame: ServerFrame.fromJson(server.frames.first.cast()),
+                page: page,
+                setups: setups,
+                photos: photos,
+              ),
+            ),
+          ),
+          child: const Text('open'),
+        ),
+      ),
+      server: signedIn,
+      size: const Size(420, 1400),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder.last);
+    await tester.pumpAndSettle();
+    await tester.tap(finder.last);
+    await tester.pumpAndSettle();
+  }
+
+  Finder row(String text) => find.widgetWithText(ListTile, text);
+
+  testWidgets('starts with what is known, and is set up from there', (
+    tester,
+  ) async {
+    await open(tester, photos: {'source': 'immich', 'connection_id': 3});
+    await tap(tester, find.text('Morning'));
+    expect(find.text('Immich'), findsOneWidget);
+    expect(find.text('Not shown'), findsNWidgets(2));
+    final asked = server.bodies.last! as Map;
+    expect(asked['orientation'], 'portrait');
+
+    // The weather needs a place
+    await tap(tester, row('Weather'));
+    await tap(tester, row('Shows'));
+    await tap(tester, row('Weather'));
+    expect(find.text('Needed for this widget'), findsOneWidget);
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Done'))
+          .enabled,
+      isFalse,
+    );
+    await tap(tester, row('Place'));
+    await tester.enterText(find.byType(TextField).first, 'Taipei');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    await tap(tester, row('Taipei'));
+    expect(find.text('Taipei'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tap(tester, row('Calendar'));
+    await tap(tester, row('Shows'));
+    await tap(tester, row('Calendar'));
+    await tap(tester, row('Calendar'));
+    await tap(tester, row('Family'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tap(tester, find.text('Done'));
+    expect(chosen!.page, 1);
+    expect(spotsJson(chosen!.spots), {
+      'p': {
+        'settings': {
+          'photos': {'source': 'immich', 'connection_id': 3},
+        },
+      },
+      'w': {
+        'settings': {
+          'unit': 'Celsius',
+          'place': {'lat': 25.05, 'lon': 121.53},
+        },
+      },
+      'c': {
+        'settings': {
+          'calendar': {'id': 'fam', 'connection_id': 8},
+        },
+      },
+    });
+  });
+
+  testWidgets('picks photos as for a schedule', (tester) async {
+    await open(
+      tester,
+      page: 1,
+      setups: {
+        1: const {
+          'w': (widget: noWidget, settings: {}),
+          'c': (widget: noWidget, settings: {}),
+        },
+      },
+    );
+    await tap(tester, row('Photo'));
+    await tap(tester, row('Photos'));
+    await tap(tester, find.text('Gallery'));
+    expect(find.text('Page'), findsNothing);
+    await tap(tester, find.text('Immich · Home'));
+    await tap(tester, find.text('Trips'));
+    await tap(tester, find.text('Done'));
+    await tap(tester, find.text('Done'));
+    expect(chosen!.spots['p']!.settings, {
+      'photos': {
+        'source': 'immich',
+        'connection_id': 3,
+        'album_ids': [2],
+        'rotation_order': 'random',
+      },
+    });
+  });
+
+  testWidgets('picks what Home Assistant has', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('House'));
+    expect(
+      find.text('With examples where something is still to be chosen'),
+      findsOneWidget,
+    );
+    await tap(tester, row('Values'));
+    await tester.enterText(find.widgetWithText(TextField, 'Title'), 'Inside');
+    await tap(tester, row('Sensors'));
+    await tester.enterText(find.byType(TextField).last, 'cell');
+    await tester.pumpAndSettle();
+    expect(find.text('Attic'), findsNothing);
+    await tap(tester, row('Cellar'));
+    await tap(tester, find.text('Done'));
+    expect(find.text('Cellar'), findsOneWidget);
+    await tap(tester, find.text('Done'));
+    expect(chosen!.spots['v']!.settings, {
+      'title': 'Inside',
+      'entities': ['sensor.cellar'],
+    });
+  });
+
+  testWidgets('says when Home Assistant is not connected', (tester) async {
+    server.entities = null;
+    await open(tester);
+    await tap(tester, find.text('House'));
+    await tap(tester, row('Values'));
+    await tap(tester, row('Sensors'));
+    expect(
+      find.text('Connect your server to Home Assistant in its settings first.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('puts another widget or none in a place', (tester) async {
+    await open(tester, page: 1);
+    await tap(tester, row('Weather'));
+    await tap(tester, row('Shows'));
+    await tap(tester, row('Date'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap(tester, row('Photo'));
+    await tap(tester, row('Shows'));
+    await tap(tester, row('Nothing'));
+    await tap(tester, find.text('Done'));
+    expect(chosen!.spots['w']!.widget, 'core/date');
+    expect(chosen!.spots['p']!.widget, noWidget);
+  });
+
+  testWidgets('a tap on the page before does nothing', (tester) async {
+    await open(tester, page: 1);
+    final gate = Completer<void>();
+    server.gates['POST /api/layout-preview'] = gate.future;
+    await tester.tap(row('Page'));
+    await tester.pumpAndSettle();
+    await tester.tap(row('House'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tapAt(tester.getCenter(find.byType(PagePreview)));
+    await tester.pump();
+    gate.complete();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('open'), findsOneWidget);
+  });
+
+  testWidgets('asks before giving up changes', (tester) async {
+    await open(tester, page: 1);
+    await tap(tester, row('Photo'));
+    await tap(tester, row('Shows'));
+    await tap(tester, row('Nothing'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Discard'));
+    expect(find.text('open'), findsOneWidget);
+    expect(chosen, isNull);
+  });
+
+  testWidgets('is shown as it is now each time the frame is read', (
+    tester,
+  ) async {
+    final signedIn = ServerProvider(
+      client: server.client,
+      now: () => server.now,
+    );
+    await signedIn.connect('nas.local', 'admin', 'pw');
+    final frame = ValueNotifier(ServerFrame.fromJson(const {'id': 4}));
+    await pumpScreen(
+      tester,
+      providerFor(FakeFrame()),
+      Material(
+        child: ValueListenableBuilder(
+          valueListenable: frame,
+          builder: (_, now, _) => PageShown(
+            frame: now,
+            page: 2,
+            spots: const {
+              'v': (
+                widget: null,
+                settings: {
+                  'title': 'Inside',
+                  'entities': ['sensor.attic'],
+                },
+              ),
+            },
+            onChange: () {},
+          ),
+        ),
+      ),
+      server: signedIn,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('House'), findsOneWidget);
+    expect(find.textContaining('set up yet'), findsNothing);
+    server.pages = [
+      fakePage(
+        2,
+        'Home',
+        items: [
+          ('v', 'cards', 'core/ha-values'),
+          ('w', 'cards', 'core/weather'),
+        ],
+      ),
+    ];
+    frame.value = ServerFrame.fromJson(const {'id': 4});
+    await tester.pumpAndSettle();
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.textContaining('set up yet'), findsOneWidget);
+  });
+
+  testWidgets('needs a page first', (tester) async {
+    server.pages = [];
+    await open(tester);
+    expect(
+      find.text('No pages yet. Make one under Pages first.'),
+      findsOneWidget,
+    );
+  });
+}

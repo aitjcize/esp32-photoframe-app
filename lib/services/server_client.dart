@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import '../models/page.dart';
 import '../models/server.dart';
 import 'hostname.dart';
 
@@ -353,6 +354,130 @@ class ServerClient {
     body: {'image_id': photo},
     timeout: const Duration(minutes: 3),
   );
+
+  /// The pages frames can show. Null if the server is too old to have any.
+  Future<List<ServerPage>?> pages() async {
+    try {
+      final json = await _authed('GET', 'pages');
+      return [
+        for (final p in json as List? ?? const [])
+          ServerPage.fromJson(p as Map<String, dynamic>),
+      ];
+    } on ServerException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// What can be put on them, and how they can be divided.
+  Future<({List<PageWidget> widgets, List<PageLayout> layouts})>
+  widgets() async {
+    final json = await _authed('GET', 'widgets') as Map<String, dynamic>;
+    return (
+      widgets: [
+        for (final w in json['widgets'] as List? ?? const [])
+          PageWidget.fromJson(w as Map<String, dynamic>),
+      ],
+      layouts: [
+        for (final l in json['layouts'] as List? ?? const [])
+          pageLayoutFrom(l as Map<String, dynamic>),
+      ],
+    );
+  }
+
+  Future<ServerPage> savePage(ServerPage page) async {
+    final json = await _authed(
+      page.id == 0 ? 'POST' : 'PUT',
+      page.id == 0 ? 'pages' : 'pages/${page.id}',
+      body: {'name': page.name, ..._pageJson(page)},
+    );
+    return ServerPage.fromJson(json as Map<String, dynamic>);
+  }
+
+  Future<void> deletePage(ServerPage page) =>
+      _authed('DELETE', 'pages/${page.id}');
+
+  /// Shows [page] on [frame] now, with what it has there.
+  Future<void> showPage(ServerFrame frame, int page) => _authed(
+    'POST',
+    'devices/${frame.id}/push',
+    body: {'page_id': page},
+    timeout: const Duration(minutes: 3),
+  );
+
+  static Map<String, Object?> _pageJson(ServerPage page) => {
+    'layout': page.layout,
+    'items': [for (final item in page.items) item.toJson()],
+  };
+
+  /// [page] as [panel] would show it. Unless [fresh], an `old` one may be
+  /// handed out at once, to be asked for again.
+  Future<PagePicture> previewPage(
+    PagePanel panel,
+    ServerPage page, {
+    bool fresh = false,
+  }) async {
+    final json =
+        await _authed(
+              'POST',
+              'layout-preview',
+              body: {
+                'width': panel.width,
+                'height': panel.height,
+                'orientation': panel.orientation,
+                'display_type': panel.displayType,
+                'page': _pageJson(page),
+                'fresh': fresh,
+              },
+              timeout: _slow,
+            )
+            as Map<String, dynamic>;
+    if (json['image'] is! String) {
+      throw const ServerException(
+        'Update your PhotoFrame server to see its pages here.',
+      );
+    }
+    double at(Object? n) => (n as num? ?? 0).toDouble();
+    return (
+      jpeg: base64Decode(json['image'] as String),
+      width: at(json['width']),
+      height: at(json['height']),
+      boxes: [
+        for (final b in json['boxes'] as List? ?? const [])
+          (
+            item: (b['item'] as num).toInt(),
+            x: at(b['x']),
+            y: at(b['y']),
+            width: at(b['width']),
+            height: at(b['height']),
+            text: b['text'] as String? ?? '',
+          ),
+      ],
+      old: json['old'] == true,
+    );
+  }
+
+  /// What Home Assistant has of the kinds [domain], and whether the server is
+  /// connected to it.
+  Future<({bool connected, List<HomeEntity> entities})> homeEntities(
+    List<String> domain,
+  ) async {
+    final json =
+        await _authed(
+              'GET',
+              'home-assistant/entities',
+              query: {if (domain.isNotEmpty) 'domain': domain.join(',')},
+              timeout: _slow,
+            )
+            as Map<String, dynamic>;
+    return (
+      connected: json['connected'] == true,
+      entities: [
+        for (final e in json['entities'] as List? ?? const [])
+          (id: '${e['id']}', name: '${e['name'] ?? e['id']}'),
+      ],
+    );
+  }
 
   Future<List<ServerConnection>> connections() async {
     final json = await _authed('GET', 'connections');
@@ -981,6 +1106,11 @@ class ServerClient {
         'rotation_order': binding.order,
         if (prompt != null) ..._promptJson(prompt),
         'image_urls': ?binding.addresses,
+        'page_id': ?binding.page,
+        'page_spots': ?switch (binding.spots) {
+          final spots? => spotsJson(spots),
+          _ => null,
+        },
       },
     );
     // An older server has one for all of a frame's schedules

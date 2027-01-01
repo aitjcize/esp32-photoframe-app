@@ -8,7 +8,6 @@ import '../models/server.dart';
 import '../providers/server_provider.dart';
 import '../services/go_date.dart';
 import '../services/server_client.dart';
-import '../services/server_sources.dart';
 import '../widgets/frame_picture.dart';
 import '../widgets/page_scaffold.dart';
 import '../widgets/settings_group.dart';
@@ -322,7 +321,8 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
                 child: Text(
                   frame.showsPage
                       ? 'For photos from your server that are not on a page, '
-                            'from the next one on. $pageElsewhere'
+                            'from the next one on. A page has a look of its '
+                            'own.'
                       : 'For every picture from your server, from the next one '
                             'on. Weather and events here are examples.',
                   textAlign: TextAlign.center,

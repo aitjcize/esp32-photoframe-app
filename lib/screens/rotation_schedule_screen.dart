@@ -1,14 +1,17 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../models/server.dart';
+import '../providers/server_provider.dart';
 import '../services/cron.dart';
+import '../services/pages.dart';
 import '../services/server_schedules.dart';
 import '../services/server_sources.dart';
 import '../widgets/page_scaffold.dart';
-import '../widgets/picture_maker_fields.dart';
-import '../widgets/web_addresses.dart';
+import '../widgets/server_source_fields.dart';
+import 'page_setup_screen.dart';
 
 /// Full-screen editor for the rotation schedule. Pops with the compiled
 /// `List<String>` of cron expressions, or with [schedules] given, the frame's
@@ -121,7 +124,9 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     } catch (e) {
       _noServer = "Your PhotoFrame server's photos can't be chosen now: $e";
     }
-    if (mounted) setState(() => _loadingServer = false);
+    if (!mounted) return;
+    setState(() => _loadingServer = false);
+    if (_cards.any((c) => c.pick?.page != null)) await _namePages();
   }
 
   Object get _result {
@@ -223,8 +228,9 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
       'server',
       pick.source,
       ..._server!.chosen(pick).toList()..sort(),
-      if (ServerSchedules.usesAi(pick)) pick.prompt.text.trim(),
-      if (ServerSchedules.usesWeb(pick)) ...addressesIn(pick.addresses ?? ''),
+      if (pick.source == ServerSources.page) '${pick.page}',
+      if (ServerSources.usesAi(pick)) pick.prompt.text.trim(),
+      if (ServerSources.usesWeb(pick)) ...addressesIn(pick.addresses ?? ''),
     ].join('\n'),
     null => card.source == 'url' ? 'url ${card.url.trim()}' : 'storage',
   };
@@ -370,7 +376,7 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
   /// What keeps the server from making pictures for [card], if it should.
   String? _aiProblem(ScheduleCard card) {
     final pick = card.pick;
-    if (pick == null || !ServerSchedules.usesAi(pick)) return null;
+    if (pick == null || !ServerSources.usesAi(pick)) return null;
     if (pick.prompt.text.trim().isEmpty) {
       return 'Say what the pictures should show';
     }
@@ -390,8 +396,11 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     if (card.source == 'storage' && !widget.hasStorage) {
       return 'This frame has no storage to rotate from';
     }
+    if (card.pick case ServerPick(source: ServerSources.page, page: null)) {
+      return 'Choose a page';
+    }
     if (card.pick case ServerPick(:final addresses?) && final pick
-        when ServerSchedules.usesWeb(pick)) {
+        when ServerSources.usesWeb(pick)) {
       return addressProblem(addresses);
     }
     return _aiProblem(card);
@@ -653,10 +662,52 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
     ];
   }
 
+  Map<int, String> _pageNames = const {};
+
+  Future<void> _namePages() async {
+    try {
+      final pages = await context.read<ServerProvider>().use((c) => c.pages());
+      if (!mounted || pages == null) return;
+      setState(() => _pageNames = {for (final p in pages) p.id: p.name});
+    } catch (e) {
+      debugPrint('Pages: $e');
+    }
+  }
+
+  /// Photos a page that is new to [pick] starts with
+  Map<String, dynamic>? _photosOf(ServerPick pick) {
+    final from = _shownBefore[pick];
+    return from == null || from.source.isEmpty
+        ? null
+        : photosFrom(_server!, from);
+  }
+
+  /// What a schedule had before it was turned to a page
+  final _shownBefore = Map<ServerPick, ServerPick>.identity();
+
+  Future<void> _choosePage(ServerPick pick) async {
+    final chosen = await Navigator.push<PageChoice>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PageSetupScreen(
+          frame: _server!.frame,
+          page: pick.page,
+          setups: pick.setups,
+          photos: _photosOf(pick),
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    setState(() {
+      pick.page = chosen.page;
+      pick.setups[chosen.page] = chosen.spots;
+    });
+    await _namePages();
+  }
+
   // Which of the PhotoFrame server's photos the schedule shows
   List<Widget> _buildPick(ServerPick pick) {
     final server = _server!;
-    final albums = server.albumsFor(pick);
     return [
       const SizedBox(height: 12),
       _dropdown<String>(
@@ -664,72 +715,33 @@ class _RotationScheduleScreenState extends State<RotationScheduleScreen> {
         value: pick.source,
         items: server.sources(pick.source),
         width: double.infinity,
-        onChanged: (v) => setState(() => pick.source = v),
+        onChanged: (v) {
+          if (v == ServerSources.page && pick.source != v) {
+            _shownBefore[pick] = pick.copy();
+          }
+          setState(() => pick.source = v);
+          if (v == ServerSources.page && pick.page == null) _choosePage(pick);
+        },
       ),
-      if (pick.source == ServerSources.page) ...[
-        const SizedBox(height: 12),
-        const Text(pageElsewhere),
-      ],
-      if (ServerSchedules.usesAi(pick)) ...[
-        const SizedBox(height: 12),
-        FramePromptFields(
-          makers: server.makers,
-          prompt: pick.prompt,
-          onChanged: (prompt) => setState(() => pick.prompt = prompt),
-        ),
-      ],
-      if (ServerSchedules.usesWeb(pick)) ...[
-        const SizedBox(height: 12),
-        if (pick.addresses case final addresses?)
-          WebAddressesField(
-            text: addresses,
-            onChanged: (text) => setState(() => pick.addresses = text),
-          )
-        else
-          const Text(oldServerAddresses),
-      ],
-      if (server.ordered(pick)) ...[
-        if (albums.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            children: [
-              FilterChip(
-                label: const Text('All photos'),
-                selected: server.showsAll(pick),
-                onSelected: (_) => setState(() => server.showAll(pick)),
-              ),
-              for (final album in albums)
-                FilterChip(
-                  label: Text(
-                    pick.source.startsWith('any:') &&
-                            album.connection.isNotEmpty
-                        ? '${album.connection} · ${album.name}'
-                        : album.name,
-                  ),
-                  selected: pick.albums.contains(album.id),
-                  onSelected: (on) => setState(
-                    () => on
-                        ? pick.albums.add(album.id)
-                        : pick.albums.remove(album.id),
-                  ),
-                ),
-            ],
+      if (pick.source == ServerSources.page)
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          title: const Text('Page'),
+          subtitle: Text(
+            pick.page == null
+                ? 'Not chosen'
+                : _pageNames[pick.page] ?? 'Tap to see or change it',
           ),
-        ],
-        const SizedBox(height: 12),
-        _dropdown<String>(
-          label: 'Order',
-          value: pick.order,
-          width: double.infinity,
-          items: const {
-            'random': 'Random',
-            'oldest_first': 'Oldest first',
-            'newest_first': 'Newest first',
-          },
-          onChanged: (v) => setState(() => pick.order = v),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _choosePage(pick),
         ),
-      ],
+      ServerSourceFields(
+        key: ValueKey(pick.source),
+        sources: server,
+        makers: server.makers,
+        pick: pick,
+        onChanged: () => setState(() {}),
+      ),
     ];
   }
 

@@ -1,0 +1,411 @@
+import 'package:esp32_photoframe_app/models/page.dart';
+import 'package:esp32_photoframe_app/models/server.dart';
+import 'package:esp32_photoframe_app/services/cron.dart';
+import 'package:esp32_photoframe_app/services/pages.dart';
+import 'package:esp32_photoframe_app/services/server_sources.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fake_pages.dart';
+
+PageItem item(
+  String widget,
+  String zone, {
+  String id = '',
+  String size = '',
+  String color = '',
+  WidgetSettings settings = const {},
+}) => PageItem(
+  id: id,
+  zone: zone,
+  widget: 'core/$widget',
+  size: size,
+  color: color,
+  settings: settings,
+);
+
+void main() {
+  final kit = PageKit(
+    widgets: [
+      for (final w in fakeWidgets['widgets']!)
+        PageWidget.fromJson(w.cast<String, dynamic>()),
+    ],
+    layouts: [
+      for (final l in fakeWidgets['layouts']!)
+        pageLayoutFrom(l.cast<String, dynamic>()),
+    ],
+  );
+  const nothing = (photos: null, place: null, calendar: null);
+
+  List<(String, String)> where(Iterable<PageItem> items) => [
+    for (final i in items) (i.widget.substring(5), i.zone),
+  ];
+  ({List<PageItem> items, List<PageItem> lost}) fit(
+    String layout,
+    List<PageItem> items,
+  ) => kit.fitTo<PageItem>(
+    layout,
+    items,
+    of: (i) => i,
+    copy: (_, changed) => changed,
+  );
+
+  group('a page', () {
+    test('takes the widgets made for its zones', () {
+      expect(
+        [for (final (w, zone) in kit.addable('side_panel', [])) (w.name, zone)],
+        [('Date', 'start'), ('Weather', 'start'), ('Calendar', 'body')],
+      );
+      final photos = [for (var i = 0; i < 4; i++) item('photo', 'cards')];
+      expect(
+        kit.addable('dashboard', photos).map((a) => a.$1.name),
+        isNot(contains('Photo')),
+      );
+      expect(
+        kit.addable('dashboard', [
+          for (var i = 0; i < 12; i++) item('date', 'cards'),
+        ]),
+        isEmpty,
+      );
+    });
+
+    test('keeps what it can in another layout', () {
+      final cards = fit('dashboard', [
+        item('photo', 'photo'),
+        item('date', 'start', color: 'x'),
+        item('calendar', 'body'),
+      ]);
+      expect(where(cards.items), [
+        ('photo', 'cards'),
+        ('date', 'cards'),
+        ('calendar', 'cards'),
+      ]);
+      // The photo stays the main thing
+      expect(cards.items.first.size, 'large');
+
+      final panel = fit('side_panel', [
+        item('date', 'cards', size: 'wide', color: 'blue'),
+        item('ha-values', 'cards'),
+      ]);
+      expect(where(panel.items), [('photo', 'photo'), ('date', 'start')]);
+      expect((panel.items[1].size, panel.items[1].color), ('', ''));
+      expect(where(panel.lost), [('ha-values', 'cards')]);
+    });
+
+    test('moves widgets among those of their zone', () {
+      final items = [
+        item('date', 'start', id: 'a'),
+        item('photo', 'photo', id: 'b'),
+        item('weather', 'start', id: 'c'),
+      ];
+      String ids(List<PageItem> all) => all.map((i) => i.id).join();
+      String zone(PageItem i) => i.zone;
+      expect(ids(moveItem(items, 0, 1, zoneOf: zone)), 'cba');
+      expect(ids(moveItem(items, 2, -1, zoneOf: zone)), 'cba');
+      expect(ids(moveItem(items, 1, 1, zoneOf: zone)), 'abc');
+    });
+
+    test('is looked at on a frame that shows it', () {
+      final panels = panelsOf([
+        for (final (id, width) in [(1, 0), (2, 1200)])
+          ServerFrame.fromJson({
+            'id': id,
+            'width': width,
+            'height': 1600,
+            'orientation': 'portrait',
+          }),
+      ]);
+      expect(panels.keys, ['2', 'landscape', 'portrait']);
+      const on = [(id: 2, name: '', unfinished: false)];
+      expect(panelFor(panels, on), '2');
+      expect(panelFor(panels, const []), '2');
+      expect(shapeOf(panels['2']!), 0.75);
+      expect(shapeOf(panels['portrait']!), 0.6);
+    });
+  });
+
+  group('a card', () {
+    test('has a named color or any other', () {
+      expect(cardPaint('blue'), const Color(0xFF2A5DB0));
+      expect(cardPaint('#8ecae6'), const Color(0xFF8ECAE6));
+      expect(cardPaint('nonsense'), const Color(0xFFFFFFFF));
+      expect(hexOf(const Color(0xFF0ECAE6)), '#0ecae6');
+    });
+  });
+
+  group('settings', () {
+    final values = kit.widget('core/ha-values')!;
+
+    test('are missing when empty', () {
+      Set<String> missing(WidgetSettings s) => {
+        for (final one in missingOf(values.settings, s)) one.key,
+      };
+      expect(missing({}), {'title', 'entities'});
+      expect(missing({'title': '', 'entities': <String>[]}), {
+        'title',
+        'entities',
+      });
+      expect(
+        missing({
+          'title': 'x',
+          'entities': ['sensor.a'],
+        }),
+        isEmpty,
+      );
+    });
+
+    test('of photos need what to make or fetch', () {
+      final photo = kit.widget('core/photo')!;
+      bool missing(Map<String, dynamic>? photos) =>
+          missingOf(photo.settings, {'photos': photos}).isNotEmpty;
+      expect(missing(null), isTrue);
+      expect(missing({'source': 'gallery'}), isFalse);
+      expect(missing({'source': 'ai_generation', 'ai_prompt': ' '}), isTrue);
+      expect(missing({'source': 'ai_generation', 'ai_prompt': 'A'}), isFalse);
+      expect(missing({'source': 'url_proxy', 'image_urls': []}), isTrue);
+      expect(
+        missing({
+          'source': 'url_proxy',
+          'image_urls': ['https://a.b/c'],
+        }),
+        isFalse,
+      );
+    });
+
+    test('say when a number is out of range', () {
+      final hours = values.settings[1];
+      expect(numberProblem(hours, 0), 'At least 1');
+      expect(numberProblem(hours, 49), 'At most 48');
+      expect(numberProblem(hours, 5), '');
+      expect(numberProblem(hours, null), '');
+    });
+
+    test('of a page are only how it looks', () {
+      expect(values.look.map((s) => s.key), ['title', 'hours', 'large']);
+      expect(kit.widget('core/photo')!.look, isEmpty);
+    });
+  });
+
+  group('what a frame has on a page', () {
+    final page = ServerPage(
+      layout: 'dashboard',
+      items: [
+        item('photo', 'cards', id: 'p'),
+        item('weather', 'cards', id: 'w', settings: {'unit': 'Fahrenheit'}),
+        item('calendar', 'cards', id: 'c'),
+      ],
+    );
+
+    test('starts with what is known of it', () {
+      final first = kit.firstSpots(page, nothing);
+      expect(first['p']!.settings, {
+        'photos': {'source': 'gallery'},
+      });
+      expect(first['w']!.widget, noWidget);
+      expect(first['c']!.widget, noWidget);
+      expect(kit.unfinished(page, first), isEmpty);
+
+      final known = kit.firstSpots(page, (
+        photos: {'source': 'immich'},
+        place: {'lat': 1.0, 'lon': 2.0},
+        calendar: {'id': 'me', 'connection_id': 8},
+      ));
+      expect(known['p']!.settings['photos'], {'source': 'immich'});
+      expect(
+        known['w'],
+        (
+          widget: null,
+          settings: {
+            'place': {'lat': 1.0, 'lon': 2.0},
+          },
+        ).matching,
+      );
+      expect(known['c']!.widget, isNull);
+    });
+
+    test('keeps only what differs from the page', () {
+      final weather = page.items[1];
+      expect(
+        spotWith(weather, 'core/weather', {
+          'unit': 'Fahrenheit',
+          'place': {'lat': 1, 'lon': 2},
+        }).settings,
+        {
+          'place': {'lat': 1, 'lon': 2},
+        },
+      );
+      final other = spotWith(weather, 'core/date', {'format': ''});
+      expect(other.widget, 'core/date');
+      final shown = kit.onPage(page, {
+        'w': other,
+        'c': (widget: noWidget, settings: {}),
+      });
+      expect(where(shown.items), [('photo', 'cards'), ('date', 'cards')]);
+      // The page's own settings show through
+      expect(
+        kit.onSpot(page, weather, (widget: null, settings: {'x': 1}))!.settings,
+        {'unit': 'Fahrenheit', 'x': 1},
+      );
+    });
+
+    test('is the page\'s own where another widget no longer suits', () {
+      final side = ServerPage(
+        layout: 'side_panel',
+        items: [item('date', 'start', id: 'd')],
+      );
+      const spot = (widget: 'core/ha-values', settings: <String, dynamic>{});
+      expect(kit.onSpot(side, side.items.single, spot)!.widget, 'core/date');
+    });
+
+    test('can be any widget that fits, its own first', () {
+      expect(
+        kit.widgetsForSpot(page, page.items[1], const {}).map((w) => w.name),
+        ['Weather', 'Photo', 'Date', 'Calendar', 'Values'],
+      );
+      final side = ServerPage(
+        layout: 'side_panel',
+        items: [item('photo', 'photo', id: 'p')],
+      );
+      expect(
+        kit.widgetsForSpot(side, side.items.single, const {}).single.name,
+        'Photo',
+      );
+    });
+
+    test('comes back from JSON as it went', () {
+      final spots = spotsFrom({
+        'w': {'widget': 'none'},
+        'p': {
+          'settings': {
+            'photos': {'source': 'gallery'},
+          },
+        },
+      });
+      expect(spotsJson(spots), {
+        'w': {'widget': 'none'},
+        'p': {
+          'settings': {
+            'photos': {'source': 'gallery'},
+          },
+        },
+      });
+      expect(
+        sameSpots(
+          {
+            'a': (widget: null, settings: {'x': 1, 'y': 2}),
+          },
+          {
+            'a': (widget: null, settings: {'y': 2, 'x': 1}),
+          },
+        ),
+        isTrue,
+      );
+      expect(sameSpots(spots, const {}), isFalse);
+      expect(sameSpots(null, const {}), isFalse);
+    });
+
+    test('takes the place of another frame if it has none', () {
+      ServerFrame frame(int id, Map<String, Object?> more) =>
+          ServerFrame.fromJson({'id': id, ...more});
+      final bare = frame(1, {});
+      final other = frame(2, {
+        'page_setups': [
+          {
+            'schedule_id': '',
+            'page_id': 1,
+            'spots': {
+              'w': {
+                'settings': {
+                  'place': {'lat': 25.0, 'lon': 121.5},
+                },
+              },
+            },
+          },
+        ],
+      });
+      expect(frameDataOf(bare, [bare, other]).place, {
+        'lat': 25.0,
+        'lon': 121.5,
+      });
+      expect(frameDataOf(bare, [bare]).place, isNull);
+    });
+  });
+
+  test('photos are picked as for a schedule and back', () {
+    const sources = ServerSources(
+      connections: [
+        ServerConnection(id: 3, source: 'immich', name: 'Home'),
+        ServerConnection(id: 4, source: 'immich', name: 'Work'),
+      ],
+      albums: [
+        ServerAlbum(id: 2, name: '', source: 'immich', connectionId: 4),
+        ServerAlbum(id: 5, name: '', source: 'immich', connectionId: 4),
+      ],
+    );
+    final other = pickFrom(sources, {
+      'source': 'immich',
+      'connection_id': 4,
+      'album_ids': [2],
+    }, {})..source = 'gallery';
+    expect(photosFrom(sources, other)['album_ids'], isEmpty);
+    for (final photos in <Map<String, dynamic>>[
+      {
+        'source': 'immich',
+        'connection_id': 4,
+        'album_ids': [2, 5],
+        'rotation_order': 'newest_first',
+      },
+      {
+        'source': 'immich',
+        'connection_id': null,
+        'album_ids': <int>[],
+        'rotation_order': 'random',
+      },
+      {
+        'source': 'url_proxy',
+        'image_urls': ['https://a.b/c', 'https://a.b/d'],
+      },
+      {
+        'source': 'ai_generation',
+        'ai_provider': 'openai',
+        'ai_model': 'gpt-image-2',
+        'ai_prompt': 'A lighthouse',
+      },
+    ]) {
+      expect(
+        photosFrom(sources, pickFrom(sources, photos, {'openai'})),
+        photos,
+      );
+    }
+    expect(pickFrom(sources, null, {}).source, 'gallery');
+  });
+
+  test('a schedule is changed by another page or setup of it', () {
+    ServerPick pick({int page = 1, String source = 'gallery'}) => ServerPick(
+      ServerSources.page,
+      page: page,
+      setups: {
+        1: {
+          'p': (
+            widget: null,
+            settings: {
+              'photos': {'source': source},
+            },
+          ),
+        },
+      },
+    );
+    expect(pick().sameAs(pick()), isTrue);
+    expect(pick().sameAs(pick().copy()), isTrue);
+    expect(pick().sameAs(pick(page: 2)), isFalse);
+    expect(pick().sameAs(pick(source: 'immich')), isFalse);
+  });
+}
+
+extension on Spot {
+  /// Records compare their maps by identity
+  Matcher get matching => predicate<Spot?>(
+    (s) => s != null && sameSpots({'': s}, {'': this}),
+    'is $this',
+  );
+}

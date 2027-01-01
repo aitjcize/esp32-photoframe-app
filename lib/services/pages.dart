@@ -1,0 +1,561 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+
+import '../models/page.dart';
+import '../models/server.dart';
+import 'cron.dart';
+import 'picture_services.dart';
+import 'server_client.dart';
+import 'server_sources.dart';
+
+/// The server's limits on widgets, and on photos, on a page
+const maxPageItems = 12, maxPagePhotos = 4;
+
+const pageLayouts = {
+  'dashboard': 'Cards',
+  'side_panel': 'Photo and side panel',
+  'photo_info': 'Photo with a strip below',
+  'photo_overlay': 'Full photo',
+};
+
+const cardSizes = {
+  '': 'Small',
+  'wide': 'Wide',
+  'tall': 'Tall',
+  'large': 'Large',
+};
+
+const cardColors = {
+  'white': ('White', Color(0xFFFFFFFF)),
+  'black': ('Black', Color(0xFF222222)),
+  'red': ('Red', Color(0xFFB3261E)),
+  'yellow': ('Yellow', Color(0xFFF2C318)),
+  'blue': ('Blue', Color(0xFF2A5DB0)),
+  'green': ('Green', Color(0xFF3D7A4A)),
+};
+
+String zoneTitle(String layout, String zone) => switch ((layout, zone)) {
+  (_, 'photo') => 'Photo',
+  (_, 'cards') => 'Cards',
+  (_, 'body') => 'Below the heading',
+  ('side_panel', _) => 'Heading',
+  ('photo_overlay', 'start') => 'Bottom left',
+  ('photo_overlay', _) => 'Bottom right',
+  (_, 'start') => 'Heading, left',
+  _ => 'Heading, right',
+};
+
+IconData widgetIcon(String id) => switch (id) {
+  PageWidget.photo => Icons.image_outlined,
+  'core/date' => Icons.today_outlined,
+  'core/photo-date' => Icons.photo_camera_outlined,
+  'core/weather' => Icons.wb_cloudy_outlined,
+  'core/calendar' || 'core/ha-calendar' => Icons.event_outlined,
+  'core/ha-camera' => Icons.videocam_outlined,
+  'core/ha-chart' => Icons.show_chart,
+  'core/ha-todo' => Icons.checklist,
+  'core/ha-value' => Icons.speed_outlined,
+  'core/ha-values' => Icons.format_list_bulleted,
+  _ => Icons.widgets_outlined,
+};
+
+int _photosOn(Iterable<PageItem> items) =>
+    items.where((i) => i.widget == PageWidget.photo).length;
+
+bool _missing(WidgetSetting s, Object? value) => switch (value) {
+  null || '' => true,
+  final List<dynamic> all => all.isEmpty,
+  // Photos that are made or fetched need to know what, or from where
+  final Map<dynamic, dynamic> choice when s.type == 'photos' =>
+    switch (choice['source']) {
+      null || '' => true,
+      ServerSources.ai => '${choice['ai_prompt'] ?? ''}'.trim().isEmpty,
+      ServerSources.web =>
+        addressProblem(
+              (choice['image_urls'] as List? ?? const []).join('\n'),
+            ) !=
+            null,
+      _ => false,
+    },
+  _ => false,
+};
+
+/// Those of [settings] a widget can't do without that [values] lacks.
+List<WidgetSetting> missingOf(
+  List<WidgetSetting> settings,
+  WidgetSettings values,
+) => [
+  for (final s in settings)
+    if (s.required && _missing(s, values[s.key])) s,
+];
+
+/// What is wrong with a number entered, '' if nothing.
+String numberProblem(WidgetSetting s, Object? value) => switch (value) {
+  final num n when s.min != null && n < s.min! => 'At least ${s.min}',
+  final num n when s.max != null && n > s.max! => 'At most ${s.max}',
+  _ => '',
+};
+
+/// What an item shows, in a word or two; '' if it says nothing.
+String itemAbout(PageItem item) {
+  final s = item.settings;
+  for (final what in [s['title'], s['entity'], s['entities']]) {
+    final text = what is List ? what.join(', ') : '${what ?? ''}';
+    if (text.isNotEmpty) return text;
+  }
+  final photos = s['photos'];
+  return photos is Map && photos['source'] is String
+      ? ServerSources.kindOf(photos['source'] as String)
+      : '';
+}
+
+Color? _hex(String color) => RegExp(r'^#[0-9a-f]{6}$').hasMatch(color)
+    ? Color(0xFF000000 | int.parse(color.substring(1), radix: 16))
+    : null;
+
+/// What a card's color looks like: one of [cardColors], or any as #rrggbb.
+Color cardPaint(String color) =>
+    cardColors[color]?.$2 ?? _hex(color) ?? const Color(0xFFFFFFFF);
+
+/// [color] as the server takes it
+String hexOf(Color color) =>
+    '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+
+/// Moves the item at [index] one place up or down among those of its zone.
+List<T> moveItem<T>(
+  List<T> items,
+  int index,
+  int by, {
+  required String Function(T) zoneOf,
+}) {
+  var to = index + by;
+  while (to >= 0 &&
+      to < items.length &&
+      zoneOf(items[to]) != zoneOf(items[index])) {
+    to += by;
+  }
+  if (to < 0 || to >= items.length) return items;
+  final next = [...items];
+  next[index] = items[to];
+  next[to] = items[index];
+  return next;
+}
+
+/// What is known of a frame, for a page it hasn't shown yet: settings as a
+/// widget has them, null where there is none.
+typedef FrameData = ({
+  Map<String, dynamic>? photos,
+  Map<String, dynamic>? place,
+  Map<String, dynamic>? calendar,
+});
+
+Object? _known(WidgetSetting s, FrameData data) => switch (s.type) {
+  'photos' => data.photos ?? const {'source': ServerSources.gallery},
+  'place' => data.place,
+  'calendar' => data.calendar,
+  _ => null,
+};
+
+/// The settings of [widget] put on a page for a frame.
+WidgetSettings settingsFor(PageWidget widget, FrameData data) => {
+  ...widget.defaults,
+  for (final s in widget.settings) s.key: ?_known(s, data),
+};
+
+/// What a frame has for a page. The [place] and [calendar] it is likely to
+/// want are its own from before there were pages, or on a page already, of
+/// this frame or else of another.
+FrameData frameDataOf(ServerFrame frame, List<ServerFrame> all) {
+  Map<String, dynamic>? place, calendar;
+  for (final f in [frame, ...all.where((f) => f.id != frame.id)]) {
+    if (place == null && f.style.hasPlace) {
+      place = {'lat': f.style.latitude, 'lon': f.style.longitude};
+    }
+    for (final setup in f.pageSetups) {
+      for (final spot in setup.spots.values) {
+        if (spot.settings['place'] case final Map<String, dynamic> at
+            when at['lat'] is num && at['lon'] is num) {
+          place ??= at;
+        }
+      }
+    }
+  }
+  if (frame.style.events && frame.style.calendar.isNotEmpty) {
+    calendar = {
+      'id': frame.style.calendar,
+      'connection_id': frame.style.calendarAccount ?? 0,
+    };
+  }
+  return (photos: null, place: place, calendar: calendar);
+}
+
+/// Photos as a page has them, from those [pick]ed.
+Map<String, dynamic> photosFrom(ServerSources sources, ServerPick pick) => {
+  'source': sources.sourceOf(pick.source),
+  if (sources.ordered(pick)) ...{
+    'connection_id': sources.connectionOf(pick.source),
+    // Without those kept of another source, which the server would refuse
+    'album_ids': [...sources.chosen(pick)],
+    'rotation_order': pick.order,
+  },
+  if (ServerSources.usesAi(pick)) ...{
+    'ai_provider': pick.prompt.maker,
+    'ai_model': pick.prompt.model,
+    'ai_prompt': pick.prompt.text,
+  },
+  if (ServerSources.usesWeb(pick))
+    'image_urls': addressesIn(pick.addresses ?? ''),
+};
+
+/// The other way around, to pick others. [makers] can make pictures.
+ServerPick pickFrom(
+  ServerSources sources,
+  Map<String, dynamic>? photos,
+  Set<String> makers,
+) => ServerPick(
+  switch (photos?['source']) {
+    final String source when source.isNotEmpty => sources.keyOf(
+      source,
+      (photos!['connection_id'] as num?)?.toInt(),
+    ),
+    _ => ServerSources.gallery,
+  },
+  order: switch (photos?['rotation_order']) {
+    final String order when order.isNotEmpty => order,
+    _ => 'random',
+  },
+  albums: [
+    for (final id in photos?['album_ids'] as List? ?? const [])
+      (id as num).toInt(),
+  ],
+  prompt: usablePrompt((
+    maker: photos?['ai_provider'] as String? ?? '',
+    model: photos?['ai_model'] as String? ?? '',
+    text: photos?['ai_prompt'] as String? ?? '',
+  ), makers),
+  addresses: (photos?['image_urls'] as List? ?? const []).join('\n'),
+);
+
+/// All there is to show and change pages with.
+class PagesData {
+  const PagesData({
+    required this.pages,
+    required this.kit,
+    required this.frames,
+  });
+
+  final List<ServerPage> pages;
+  final PageKit kit;
+  final List<ServerFrame> frames;
+
+  ServerPage? page(int? id) => pages.where((p) => p.id == id).firstOrNull;
+
+  /// Null if the server is too old for pages.
+  static Future<PagesData?> load(ServerClient client) async {
+    final pages = await client.pages();
+    if (pages == null) return null;
+    final known = client.widgets(), frames = client.frames();
+    await Future.wait<Object?>([known, frames]);
+    final (:widgets, :layouts) = await known;
+    return PagesData(
+      pages: pages,
+      kit: PageKit(widgets: widgets, layouts: layouts),
+      frames: await frames,
+    );
+  }
+}
+
+/// The widgets and layouts the server has, and what they make of a page.
+class PageKit {
+  const PageKit({required this.widgets, required this.layouts});
+
+  final List<PageWidget> widgets;
+  final List<PageLayout> layouts;
+
+  PageWidget? widget(String id) => widgets.where((w) => w.id == id).firstOrNull;
+  String nameOf(String id) => widget(id)?.name ?? id;
+
+  PageLayout layout(String id) =>
+      layouts.where((l) => l.id == id).firstOrNull ?? layouts.first;
+
+  bool _suits(PageWidget widget, PageLayout layout, String zone) =>
+      layout.zones.contains(zone) && widget.sizes.contains(layout.sizes[zone]);
+
+  /// Where on the page [item] can be.
+  List<String> zonesFor(PageItem item, String layout) {
+    final on = this.layout(layout), widget = this.widget(item.widget);
+    return [
+      for (final zone in on.zones)
+        if (widget != null && _suits(widget, on, zone)) zone,
+    ];
+  }
+
+  /// The widgets that can still be added, each with the zone it goes to: the
+  /// largest it is made for.
+  List<(PageWidget, String)> addable(String layout, List<PageItem> items) {
+    if (items.length >= maxPageItems) return const [];
+    final on = this.layout(layout);
+    return [
+      for (final widget in widgets)
+        if (widget.id != PageWidget.photo || _photosOn(items) < maxPagePhotos)
+          if (const [
+                'cards',
+                'body',
+                'end',
+                'start',
+              ].where((zone) => _suits(widget, on, zone)).firstOrNull
+              case final zone?)
+            (widget, zone),
+    ];
+  }
+
+  /// [items] moved to another layout: each to its zone there, or else the
+  /// first one it is made for. `lost` are those with no such zone. A layout
+  /// around a photo gets one if there is none. [copy] changes an item.
+  ({List<T> items, List<T> lost}) fitTo<T>(
+    String layout,
+    List<T> items, {
+    required PageItem Function(T) of,
+    required T Function(T? item, PageItem changed) copy,
+  }) {
+    final on = this.layout(layout);
+    final moved = <T>[], lost = <T>[];
+    var photos = on.zones.contains('photo') ? 1 : 0;
+    for (final one in items) {
+      final item = of(one), widget = this.widget(item.widget);
+      final zone = [item.zone, 'photo', 'body', 'cards', ...on.zones]
+          .where(
+            (z) =>
+                widget != null &&
+                _suits(widget, on, z) &&
+                (z != 'photo' || photos > 0),
+          )
+          .firstOrNull;
+      if (zone == null) {
+        lost.add(one);
+        continue;
+      }
+      if (zone == 'photo') photos--;
+      final card = zone == 'cards';
+      moved.add(
+        copy(
+          one,
+          item.copyWith(
+            zone: zone,
+            // The photo of another layout stays the main thing
+            size: !card
+                ? ''
+                : item.zone == 'photo'
+                ? 'large'
+                : item.size,
+            color: card ? item.color : '',
+          ),
+        ),
+      );
+    }
+    final photo = widget(PageWidget.photo);
+    if (photos > 0 && photo != null) {
+      moved.insert(
+        0,
+        copy(
+          null,
+          PageItem(zone: 'photo', widget: photo.id, settings: photo.defaults),
+        ),
+      );
+    }
+    return (items: moved, lost: lost);
+  }
+
+  /// An item as a frame has it, null where it left the place empty. Like the
+  /// server, it has the page's own where the other widget doesn't suit.
+  PageItem? onSpot(ServerPage page, PageItem item, Spot? spot) {
+    final other = spot?.widget;
+    if (other != null && other != item.widget && item.zone != 'photo') {
+      if (other == noWidget) return null;
+      final widget = this.widget(other);
+      if (widget == null || !_suits(widget, layout(page.layout), item.zone)) {
+        return item;
+      }
+      return item.copyWith(widget: other, settings: {...spot!.settings});
+    }
+    return item.copyWith(settings: {...item.settings, ...?spot?.settings});
+  }
+
+  /// [page] as a frame with [spots] shows it, without the widgets the server no
+  /// longer has: it would refuse those.
+  ServerPage onPage(ServerPage page, Spots spots) => page.copyWith(
+    items: [
+      for (final item in page.items)
+        if (onSpot(page, item, spots[item.id]) case final now?
+            when widget(now.widget) != null)
+          now,
+    ],
+  );
+
+  /// The widgets that can be in the place of [item], the page's own first.
+  List<PageWidget> widgetsForSpot(ServerPage page, PageItem item, Spots spots) {
+    final own = widgets.where((w) => w.id == item.widget);
+    if (item.zone == 'photo') return [...own];
+    final others = page.copyWith(
+      items: [
+        for (final one in page.items)
+          if (one.id != item.id) one,
+      ],
+    );
+    final full = _photosOn(onPage(others, spots).items) >= maxPagePhotos;
+    final on = layout(page.layout);
+    return [
+      ...own,
+      for (final w in widgets)
+        if (w.id != item.widget &&
+            _suits(w, on, item.zone) &&
+            !(full && w.id == PageWidget.photo))
+          w,
+    ];
+  }
+
+  /// A first setup. Weather and events are left out as long as there is no
+  /// place or calendar for them; what to show of Home Assistant is up to the
+  /// owner.
+  Spots firstSpots(ServerPage page, FrameData data) {
+    final spots = <String, Spot>{};
+    for (final item in page.items) {
+      final widget = this.widget(item.widget);
+      if (widget == null || item.id.isEmpty) continue;
+      if (widget.settings.any(
+        (s) =>
+            const {'place', 'calendar'}.contains(s.type) &&
+            _known(s, data) == null,
+      )) {
+        spots[item.id] = (widget: noWidget, settings: const {});
+        continue;
+      }
+      final own = {for (final s in widget.settings) s.key: ?_known(s, data)};
+      if (own.isNotEmpty) spots[item.id] = (widget: null, settings: own);
+    }
+    return spots;
+  }
+
+  /// What the items as a frame has them still lack.
+  List<PageItem> unfinished(ServerPage page, Spots spots) => [
+    for (final item in onPage(page, spots).items)
+      if (missingOf(widget(item.widget)!.settings, item.settings).isNotEmpty)
+        item,
+  ];
+}
+
+/// The spot for an item that is to have these settings: only what differs from
+/// the page, so a change of the page still reaches the frame.
+Spot spotWith(PageItem item, String widget, WidgetSettings settings) =>
+    widget != item.widget
+    ? (widget: widget, settings: settings)
+    : (
+        widget: null,
+        settings: {
+          for (final MapEntry(:key, :value) in settings.entries)
+            if (jsonEncode(value ?? '') != jsonEncode(item.settings[key] ?? ''))
+              key: value,
+        },
+      );
+
+/// What a page can be looked at on, by name: the frames, or else a common one,
+/// lying and upright.
+Map<String, PagePanel> panelsOf(List<ServerFrame> frames) {
+  PagePanel common(String orientation) => (
+    width: 800,
+    height: 480,
+    orientation: orientation,
+    displayType: 'spectra6',
+  );
+  return {
+    for (final f in frames)
+      if (panelOf(f) case final panel?) '${f.id}': panel,
+    'landscape': common('landscape'),
+    'portrait': common('portrait'),
+  };
+}
+
+/// Null while the size of its panel isn't known.
+PagePanel? panelOf(ServerFrame f) => f.width <= 0 || f.height <= 0
+    ? null
+    : (
+        width: f.width,
+        height: f.height,
+        orientation: f.orientation,
+        displayType: f.displayType,
+      );
+
+/// The key in [panels] of the one to look at a page on first: a frame that
+/// shows it, or else the first.
+String panelFor(Map<String, PagePanel> panels, List<PageFrame> shownOn) =>
+    shownOn.map((f) => '${f.id}').where(panels.containsKey).firstOrNull ??
+    panels.keys.first;
+
+/// Width over height, as it hangs.
+double shapeOf(PagePanel p) {
+  final long = p.width > p.height ? p.width : p.height;
+  final short = p.width > p.height ? p.height : p.width;
+  return switch (p.orientation) {
+    'portrait' => short / long,
+    'landscape' => long / short,
+    _ => p.width / p.height,
+  };
+}
+
+PageItem _item(String zone, String id, [String size = '']) =>
+    PageItem(zone: zone, widget: 'core/$id', size: size);
+
+/// What a new page can start from, with a word about each.
+final pageTemplates = <(ServerPage, String)>[
+  (
+    ServerPage(
+      name: 'Photo and cards',
+      layout: 'dashboard',
+      items: [
+        _item('cards', 'photo', 'large'),
+        _item('cards', 'date'),
+        _item('cards', 'weather'),
+        _item('cards', 'calendar'),
+      ],
+    ),
+    'A large photo with cards beside it',
+  ),
+  (
+    ServerPage(
+      name: 'Photo and side panel',
+      layout: 'side_panel',
+      items: [
+        _item('photo', 'photo'),
+        _item('start', 'date'),
+        _item('start', 'weather'),
+        _item('body', 'calendar'),
+      ],
+    ),
+    'The date and what is on today, next to a photo',
+  ),
+  (
+    ServerPage(
+      name: 'Full photo',
+      layout: 'photo_overlay',
+      items: [
+        _item('photo', 'photo'),
+        _item('start', 'date'),
+        _item('end', 'weather'),
+      ],
+    ),
+    'The date and the weather in the corners of the photo',
+  ),
+  (
+    ServerPage(
+      name: 'Four photos',
+      layout: 'dashboard',
+      items: [for (var i = 0; i < 4; i++) _item('cards', 'photo')],
+    ),
+    'Four at a time, also from different sources',
+  ),
+  (
+    const ServerPage(name: 'Empty page', layout: 'dashboard'),
+    'Add the widgets you want',
+  ),
+];

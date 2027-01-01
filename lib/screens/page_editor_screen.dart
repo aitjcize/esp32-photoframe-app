@@ -1,0 +1,571 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../models/page.dart';
+import '../providers/server_provider.dart';
+import '../services/pages.dart';
+import '../widgets/dialogs.dart';
+import '../widgets/page_preview.dart';
+import '../widgets/page_scaffold.dart';
+import '../widgets/settings_group.dart';
+import '../widgets/sheets.dart';
+import '../widgets/widget_settings.dart';
+
+/// Tells two of the same widget on a page apart.
+class _Placed {
+  const _Placed(this.key, this.item);
+
+  final int key;
+  final PageItem item;
+}
+
+/// A page, edited on a preview of it: a tap on a widget opens its settings.
+/// Pops with true once it is saved.
+class PageEditorScreen extends StatefulWidget {
+  const PageEditorScreen({super.key, required this.page, required this.data});
+
+  final ServerPage page;
+  final PagesData data;
+
+  @override
+  State<PageEditorScreen> createState() => _PageEditorScreenState();
+}
+
+class _PageEditorScreenState extends State<PageEditorScreen> {
+  late final _server = context.read<ServerProvider>();
+  late final _address = _server.address;
+  late final _kit = widget.data.kit;
+  late final _panels = panelsOf(widget.data.frames);
+  late final _names = {
+    for (final key in _panels.keys)
+      key: switch (key) {
+        'landscape' => 'Any lying frame',
+        'portrait' => 'Any upright frame',
+        _ => widget.data.frames.firstWhere((f) => '${f.id}' == key).name,
+      },
+  };
+  late String _panel = panelFor(_panels, widget.page.frames);
+  late final _name = TextEditingController(text: widget.page.name);
+  int _keys = 0;
+  late String _layout = widget.page.layout;
+  late List<_Placed> _items = [for (final i in widget.page.items) _place(i)];
+
+  /// What to fit to another layout: the page as it was last edited, so going
+  /// through the layouts loses nothing
+  late (String, List<_Placed>) _edited = (_layout, _items);
+  int? _picked;
+  List<PageItem> _lost = const [];
+  bool _tried = false;
+  bool _saving = false;
+  bool _changed = false;
+  String? _problem;
+
+  _Placed _place(PageItem item) => _Placed(++_keys, item);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  /// Those the server still has: it would refuse the others.
+  List<_Placed> get _known => [
+    for (final one in _items)
+      if (_kit.widget(one.item.widget) != null) one,
+  ];
+
+  _Placed? get _current => _items.where((i) => i.key == _picked).firstOrNull;
+
+  Set<String> _missing(PageItem item) => {
+    for (final s in missingOf(
+      _kit.widget(item.widget)?.look ?? const [],
+      item.settings,
+    ))
+      s.key,
+  };
+
+  void _set(List<_Placed> items) => setState(() {
+    _items = items;
+    _edited = (_layout, items);
+    _lost = const [];
+    _changed = true;
+  });
+
+  void _change(PageItem item) => _set([
+    for (final one in _items) one.key == _picked ? _Placed(one.key, item) : one,
+  ]);
+
+  void _setLayout(String layout) {
+    final (was, items) = _edited;
+    final fitted = layout == was
+        ? (items: items, lost: const <_Placed>[])
+        : _kit.fitTo<_Placed>(
+            layout,
+            items,
+            of: (one) => one.item,
+            copy: (one, item) =>
+                one == null ? _place(item) : _Placed(one.key, item),
+          );
+    setState(() {
+      _layout = layout;
+      _items = fitted.items;
+      _lost = [for (final one in fitted.lost) one.item];
+      _changed = true;
+    });
+  }
+
+  Future<void> _add() async {
+    final choices = _kit.addable(_layout, [for (final i in _items) i.item]);
+    final id = await pickOne<String>(
+      context,
+      'Add widget',
+      {for (final (w, _) in choices) w.id: w.name},
+      '',
+      about: {for (final (w, _) in choices) w.id: w.description},
+      icons: {for (final (w, _) in choices) w.id: widgetIcon(w.id)},
+    );
+    if (id == null || !mounted) return;
+    final (widget, zone) = choices.firstWhere((c) => c.$1.id == id);
+    final added = _place(
+      PageItem(zone: zone, widget: id, settings: widget.defaults),
+    );
+    _set([..._items, added]);
+    setState(() => _picked = added.key);
+  }
+
+  Future<void> _save() async {
+    final unfinished = [
+      for (final one in _items)
+        if (_missing(one.item).isNotEmpty) one,
+    ];
+    setState(() {
+      _tried = true;
+      if (unfinished.isNotEmpty) {
+        _picked = unfinished.first.key;
+      } else if (_name.text.trim().isEmpty) {
+        _picked = null;
+      }
+    });
+    if (unfinished.isNotEmpty) {
+      return say(
+        context,
+        'Not finished: '
+        '${unfinished.map((u) => _kit.nameOf(u.item.widget)).join(', ')}',
+      );
+    }
+    if (_name.text.trim().isEmpty) return;
+    setState(() => _saving = true);
+    try {
+      await _server.use(
+        at: _address,
+        (c) => c.savePage(
+          widget.page.copyWith(
+            name: _name.text.trim(),
+            layout: _layout,
+            items: [for (final one in _known) one.item],
+          ),
+        ),
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      say(context, 'Not saved: ${reasonOf(e)}');
+    }
+  }
+
+  Future<void> _leave() async {
+    if (_picked != null) return setState(() => _picked = null);
+    if (!_changed ||
+        await confirm(
+          context,
+          title: 'Discard your changes?',
+          text: 'The page stays as it was.',
+          yes: 'Discard',
+        )) {
+      if (mounted) Navigator.pop(context);
+    }
+  }
+
+  Widget _color(PageItem item, PageWidget widget) {
+    final now = item.color.isNotEmpty
+        ? item.color
+        : widget.color.isEmpty
+        ? 'white'
+        : widget.color;
+    final colors = Theme.of(context).colorScheme, mixed = now.startsWith('#');
+    Widget swatch(
+      String label,
+      Color paint,
+      bool on,
+      VoidCallback onTap, [
+      Widget? child,
+    ]) => Semantics(
+      button: true,
+      selected: on,
+      label: label,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: label,
+        child: InkResponse(
+          onTap: onTap,
+          radius: 28,
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: paint,
+              border: Border.all(
+                color: on ? colors.primary : colors.outline,
+                width: on ? 4 : 1,
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+    final paint = cardPaint(now);
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 12,
+        children: [
+          const Text('Card color'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final MapEntry(:key, :value) in cardColors.entries)
+                swatch(
+                  value.$1,
+                  value.$2,
+                  now == key,
+                  () => _change(item.copyWith(color: key)),
+                ),
+              swatch(
+                'Another color',
+                mixed ? paint : colors.surface,
+                mixed,
+                () async {
+                  final picked = await pickColor(context, paint);
+                  if (picked != null && mounted) {
+                    _change(item.copyWith(color: hexOf(picked)));
+                  }
+                },
+                Icon(
+                  Icons.colorize,
+                  size: 18,
+                  color: !mixed
+                      ? colors.onSurface
+                      : ThemeData.estimateBrightnessForColor(paint) ==
+                            Brightness.dark
+                      ? Colors.white
+                      : Colors.black,
+                ),
+              ),
+            ],
+          ),
+          Text(
+            mixed
+                ? 'The frame mixes this color from dots of its own. On a black '
+                      'and white or gray frame the card is white or black.'
+                : 'The frame’s own colors, which are the clearest.',
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _widgetOptions(_Placed one) {
+    final theme = Theme.of(context), item = one.item;
+    final widget = _kit.widget(item.widget);
+    final quiet = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final zones = _kit.zonesFor(item, _layout);
+    final inZone = [
+      for (final i in _items)
+        if (i.item.zone == item.zone) i,
+    ];
+    final ofFrame = [
+      for (final s in widget?.settings ?? const <WidgetSetting>[])
+        if (s.ofFrame) s.label.toLowerCase(),
+    ];
+    void move(int by) => _set(
+      moveItem(_items, _items.indexOf(one), by, zoneOf: (i) => i.item.zone),
+    );
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+        child: Text(
+          widget?.description ?? 'This server no longer has this widget.',
+          style: quiet,
+        ),
+      ),
+      if (widget != null)
+        SettingsGroup(
+          children: [
+            if (zones.length > 1)
+              ListTile(
+                title: const Text('Place'),
+                subtitle: Text(zoneTitle(_layout, item.zone)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final zone = await pickOne(context, 'Place', {
+                    for (final z in zones) z: zoneTitle(_layout, z),
+                  }, item.zone);
+                  if (zone == null || !mounted) return;
+                  _change(
+                    zone == 'cards'
+                        ? item.copyWith(zone: zone)
+                        : item.copyWith(zone: zone, size: '', color: ''),
+                  );
+                },
+              ),
+            if (item.zone == 'cards') ...[
+              ListTile(
+                title: const Text('Card size'),
+                subtitle: Text(cardSizes[item.size] ?? item.size),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final size = await pickOne(
+                    context,
+                    'Card size',
+                    cardSizes,
+                    item.size,
+                  );
+                  if (size != null && mounted) {
+                    _change(item.copyWith(size: size));
+                  }
+                },
+              ),
+              if (!widget.edge) _color(item, widget),
+            ],
+          ],
+        ),
+      if (widget != null && widget.look.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: WidgetSettingsFields(
+            key: ValueKey(one.key),
+            settings: widget.look,
+            values: item.settings,
+            missing: _tried ? _missing(item) : const {},
+            onChanged: (settings) => _change(item.copyWith(settings: settings)),
+          ),
+        ),
+      if (ofFrame.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          child: Text(
+            'Chosen on each frame that shows the page: ${ofFrame.join(', ')}.',
+            style: quiet,
+          ),
+        ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          children: [
+            if (inZone.length > 1) ...[
+              IconButton(
+                onPressed: inZone.first == one ? null : () => move(-1),
+                icon: const Icon(Icons.arrow_upward),
+                tooltip: 'Move forward',
+              ),
+              IconButton(
+                onPressed: inZone.last == one ? null : () => move(1),
+                icon: const Icon(Icons.arrow_downward),
+                tooltip: 'Move back',
+              ),
+            ],
+            const Spacer(),
+            if (item.zone != 'photo')
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: theme.colorScheme.error,
+                ),
+                onPressed: () {
+                  _set([
+                    for (final i in _items)
+                      if (i.key != one.key) i,
+                  ]);
+                  setState(() => _picked = null);
+                },
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Remove'),
+              ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _pageOptions() {
+    final theme = Theme.of(context);
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: TextField(
+          controller: _name,
+          maxLength: 60,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: InputDecoration(
+            labelText: 'Name',
+            counterText: '',
+            border: const OutlineInputBorder(),
+            errorText: _tried && _name.text.trim().isEmpty
+                ? 'Give the page a name'
+                : null,
+          ),
+          onChanged: (_) => setState(() => _changed = true),
+        ),
+      ),
+      SettingsGroup(
+        children: [
+          ListTile(
+            title: const Text('Layout'),
+            subtitle: Text(pageLayouts[_layout] ?? _layout),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              final layout = await pickOne(context, 'Layout', {
+                for (final l in _kit.layouts) l.id: pageLayouts[l.id] ?? l.id,
+              }, _layout);
+              if (layout != null && mounted) _setLayout(layout);
+            },
+          ),
+          ListTile(
+            title: const Text('Seen on'),
+            subtitle: Text(_names[_panel]!),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              final panel = await pickOne(context, 'Seen on', _names, _panel);
+              if (panel != null && mounted) setState(() => _panel = panel);
+            },
+          ),
+        ],
+      ),
+      if (_lost.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Text(
+            'This layout has no place for '
+            '${_lost.map((i) => _kit.nameOf(i.widget)).join(', ')}.',
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
+        ),
+      for (final zone in _kit.layout(_layout).zones)
+        SettingsGroup(
+          title: zoneTitle(_layout, zone),
+          children: [
+            for (final one in _items)
+              if (one.item.zone == zone)
+                _row(one, _tried && _missing(one.item).isNotEmpty),
+          ],
+        ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: FilledButton.tonalIcon(
+          onPressed:
+              _kit.addable(_layout, [for (final i in _items) i.item]).isEmpty
+              ? null
+              : _add,
+          icon: const Icon(Icons.add),
+          label: const Text('Add widget'),
+        ),
+      ),
+    ];
+  }
+
+  Widget _row(_Placed one, bool bad) {
+    final about = bad ? 'Not finished' : itemAbout(one.item);
+    final error = Theme.of(context).colorScheme.error;
+    return ListTile(
+      leading: Icon(widgetIcon(one.item.widget)),
+      title: Text(_kit.nameOf(one.item.widget)),
+      subtitle: about.isEmpty
+          ? null
+          : Text(about, maxLines: 1, overflow: TextOverflow.ellipsis),
+      textColor: bad ? error : null,
+      iconColor: bad ? error : null,
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => setState(() => _picked = one.key),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _current, known = _known;
+    final theme = Theme.of(context);
+    return PopScope(
+      canPop: _picked == null && !_changed && !_saving,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && !_saving) _leave();
+      },
+      child: PageScaffold(
+        appBar: AppBar(
+          title: Text(
+            current != null
+                ? _kit.nameOf(current.item.widget)
+                : widget.page.id == 0
+                ? 'New page'
+                : 'Edit page',
+          ),
+          actions: [
+            if (_saving)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              )
+            else
+              TextButton(onPressed: _save, child: const Text('Save')),
+          ],
+        ),
+        body: PageStage(
+          preview: PagePreview(
+            panel: _panels[_panel]!,
+            page: ServerPage(
+              layout: _layout,
+              items: [
+                for (final one in known) one.item.copyWith(id: '${one.key}'),
+              ],
+            ),
+            picked: '$_picked',
+            onPick: (id) {
+              final key = int.parse(id);
+              if (_items.any((i) => i.key == key)) {
+                setState(() => _picked = key);
+              }
+            },
+            nameOf: (item) => _kit.nameOf(item.widget),
+            onProblem: (problem) => setState(() => _problem = problem),
+          ),
+          note: Text(
+            _problem ?? 'Tap a widget to change it',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: _problem == null
+                  ? theme.colorScheme.onSurfaceVariant
+                  : theme.colorScheme.error,
+            ),
+          ),
+          options: ListView(
+            key: ValueKey(_picked),
+            padding: const EdgeInsets.only(bottom: 32),
+            children: current == null
+                ? _pageOptions()
+                : _widgetOptions(current),
+          ),
+        ),
+      ),
+    );
+  }
+}

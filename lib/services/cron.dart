@@ -7,6 +7,7 @@
 
 import 'dart:math';
 
+import '../models/page.dart';
 import '../models/server.dart';
 
 class CronRule {
@@ -262,7 +263,10 @@ class ServerPick {
     List<int>? albums,
     this.prompt = noPrompt,
     this.addresses,
-  }) : albums = albums ?? [];
+    this.page,
+    Map<int, Spots>? setups,
+  }) : albums = albums ?? [],
+       setups = setups ?? {};
 
   /// A source of the server's own ('gallery'), one account ('conn:3'), every
   /// account of a kind ('any:immich'), or '' for the frame's usual one.
@@ -280,12 +284,18 @@ class ServerPick {
   /// is too old for that.
   String? addresses;
 
+  /// The page it shows, and what it has on each it showed so far
+  int? page;
+  Map<int, Spots> setups;
+
   ServerPick copy() => ServerPick(
     source,
     order: order,
     albums: [...albums],
     prompt: prompt,
     addresses: addresses,
+    page: page,
+    setups: {...setups},
   );
 
   bool sameAs(ServerPick? o) =>
@@ -294,6 +304,8 @@ class ServerPick {
       order == o.order &&
       prompt == o.prompt &&
       addresses == o.addresses &&
+      page == o.page &&
+      sameSpots(setups[page], o.setups[page]) &&
       albums.length == o.albums.length &&
       albums.toSet().containsAll(o.albums);
 }

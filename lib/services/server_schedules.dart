@@ -15,6 +15,7 @@ class ServerSchedules extends ServerSources {
     required Set<String> urls,
     required super.connections,
     required super.albums,
+    required super.pages,
     required Map<String, ServerPick> picks,
     required Map<String, String> before,
     required String token,
@@ -64,7 +65,11 @@ class ServerSchedules extends ServerSources {
       client.connections(),
       client.allAlbums(),
     );
-    final sources = ServerSources(connections: connections, albums: albums);
+    final sources = ServerSources(
+      connections: connections,
+      albums: albums,
+      pages: frame.hasPages,
+    );
     final ids = {for (final s in schedules) s['id']};
     final makers = await making;
     final picks = <String, ServerPick>{};
@@ -80,6 +85,8 @@ class ServerSchedules extends ServerSources {
         addresses:
             (b.addresses?.isNotEmpty == true ? b.addresses : frame.addresses)
                 ?.join('\n'),
+        page: b.page,
+        setups: setupsOf(frame, b.schedule, own: true),
       );
     }
     String text(Map<String, dynamic> s, String key) =>
@@ -91,6 +98,7 @@ class ServerSchedules extends ServerSources {
       urls: urls,
       connections: connections,
       albums: albums,
+      pages: frame.hasPages,
       picks: picks,
       before: {
         for (final s in schedules)
@@ -116,48 +124,13 @@ class ServerSchedules extends ServerSources {
 
   String labelOf(ServerPick pick) => 'Server: ${nameOf(pick.source)}';
 
-  /// Whether [pick]'s source has photos to put in an order, and albums.
-  bool ordered(ServerPick pick) => hasPhotos(pick.source);
-
-  /// The albums [pick] can choose from, those it has included.
-  List<ServerAlbum> albumsFor(ServerPick pick) {
-    final source = sourceOf(pick.source), account = connectionOf(pick.source);
-    return [
-      for (final a in albums)
-        if (a.source == source &&
-            (account == null || a.connectionId == account) &&
-            (a.isGallery || a.synced || pick.albums.contains(a.id)))
-          a,
-    ];
-  }
-
-  /// The albums listed that [pick] shows, empty for all.
-  Set<int> chosen(ServerPick pick) => {
-    for (final a in albumsFor(pick))
-      if (pick.albums.contains(a.id)) a.id,
-  };
-
-  /// Whether [pick] shows every photo of its source. As on the server, only
-  /// the albums listed count: those picked of another account are kept for
-  /// when the schedule returns to it.
-  bool showsAll(ServerPick pick) => chosen(pick).isEmpty;
-
-  void showAll(ServerPick pick) {
-    final listed = {for (final a in albumsFor(pick)) a.id};
-    pick.albums.removeWhere(listed.contains);
-  }
-
-  /// Whether the server makes the pictures of [pick] with AI.
-  static bool usesAi(ServerPick pick) => pick.source == ServerSources.ai;
-
-  /// Whether [pick] shows pictures at web addresses.
-  static bool usesWeb(ServerPick pick) => pick.source == ServerSources.web;
-
   /// One of [source] for a schedule that had none
   ServerPick _newPick(String source) => ServerPick(
     source,
     prompt: usablePrompt(frame.prompt, makers),
     addresses: frame.addresses?.join('\n'),
+    page: frame.page,
+    setups: setupsOf(frame, '', own: true),
   );
 
   bool isServerUrl(String url) => isServerImageUrl(url, imageUrl, _urls);
@@ -242,11 +215,15 @@ class ServerSchedules extends ServerSources {
           source: source,
           connection: connectionOf(pick.source),
           order: pick.order,
-          prompt: usesAi(pick) ? pick.prompt : null,
+          prompt: ServerSources.usesAi(pick) ? pick.prompt : null,
           addresses: switch (pick.addresses) {
-            final text? when usesWeb(pick) => addressesIn(text),
+            final text? when ServerSources.usesWeb(pick) => addressesIn(text),
             _ => null,
           },
+          page: pick.source == ServerSources.page ? pick.page : null,
+          spots: pick.source == ServerSources.page
+              ? pick.setups[pick.page]
+              : null,
         ),
       );
       if (ordered(pick)) {
