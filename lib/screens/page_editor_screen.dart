@@ -14,7 +14,7 @@ import '../widgets/sheets.dart';
 import '../widgets/widget_settings.dart';
 
 final _guide = Uri.parse(
-  'https://github.com/aitjcize/esp32-photoframe-server/blob/main/docs/PAGE_HTML.md',
+  'https://github.com/aitjcize/esp32-photoframe-server/blob/main/skills/photoframe-pages/PAGE_HTML.md',
 );
 
 /// Tells two of the same widget on a page apart.

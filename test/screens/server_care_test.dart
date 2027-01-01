@@ -654,6 +654,7 @@ void main() {
       // This server is too old for it
       await users();
       expect(find.text('AI agent, for pages'), findsNothing);
+      expect(find.text('AI agent, for pages and frames'), findsNothing);
       await tap(tester, find.text('None').last);
       await tap(tester, find.text('Cancel'));
 
@@ -675,6 +676,23 @@ void main() {
       expect(find.text('Frame of Agent'), findsNothing);
       await tap(tester, find.widgetWithText(TextButton, 'Revoke').last);
       expect(find.textContaining('no longer build pages'), findsOneWidget);
+      await tap(tester, find.text('Cancel').last);
+
+      await tap(tester, find.text('New token'));
+      await tap(tester, find.byType(DropdownButtonFormField<int?>));
+      await tap(tester, find.text('AI agent, for pages and frames').last);
+      expect(find.textContaining('the names of your albums'), findsOneWidget);
+      await type(tester, 'Name', 'Helper');
+      await tap(tester, button('Create'));
+      expect(
+        server.calls.where((c) => c == 'POST /api/auth/tokens'),
+        hasLength(2),
+      );
+      await tap(tester, find.text('Close'));
+      expect(
+        find.textContaining('AI agent, for pages and frames, since'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('say what went wrong', (tester) async {
