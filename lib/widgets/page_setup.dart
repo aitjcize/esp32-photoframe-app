@@ -130,6 +130,7 @@ class PageSetupStage extends StatelessWidget {
     required this.onProblem,
     required this.options,
     this.photos,
+    this.steady = false,
   });
 
   final PageOnFrame setup;
@@ -142,46 +143,57 @@ class PageSetupStage extends StatelessWidget {
   /// Below those, as a sliver
   final Widget? photos;
 
+  /// Whether the picture is as large however little room there is now
+  final bool steady;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return PageStage(
-      preview: PagePreview(
-        panel: setup.panel,
-        page: setup.shown,
-        picked: picked,
-        onPick: onPick,
-        // The picture may still be of the page before
-        canPick: (item) {
-          final own = setup.itemOf(item.id);
-          final now = own == null ? null : setup.now(own);
-          return now != null && setup.opens(now) || (own?.open ?? false);
-        },
-        nameOf: setup.title,
-        onProblem: onProblem,
-      ),
-      note: problem == null && setup.unfinished.isEmpty
-          ? null
-          : Text(
-              problem ?? 'With examples where something is still to be chosen',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: problem == null
-                    ? theme.colorScheme.onSurfaceVariant
-                    : theme.colorScheme.error,
-              ),
-            ),
-      options: CustomScrollView(
-        key: ValueKey((setup.page.id, picked)),
-        slivers: [
-          SliverPadding(
-            padding: EdgeInsets.only(top: 4, bottom: photos == null ? 32 : 0),
-            sliver: SliverList.list(children: options),
-          ),
-          ?photos,
-        ],
-      ),
+    final preview = PagePreview(
+      panel: setup.panel,
+      page: setup.shown,
+      picked: picked,
+      onPick: onPick,
+      // The picture may still be of the page before
+      canPick: (item) {
+        final own = setup.itemOf(item.id);
+        final now = own == null ? null : setup.now(own);
+        return now != null && setup.opens(now) || (own?.open ?? false);
+      },
+      nameOf: setup.title,
+      onProblem: onProblem,
     );
+    final note = problem == null && setup.unfinished.isEmpty
+        ? null
+        : Text(
+            problem ?? 'With examples where something is still to be chosen',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: problem == null
+                  ? theme.colorScheme.onSurfaceVariant
+                  : theme.colorScheme.error,
+            ),
+          );
+    final key = ValueKey((setup.page.id, picked));
+    final slivers = [
+      SliverPadding(
+        padding: EdgeInsets.only(top: 4, bottom: photos == null ? 32 : 0),
+        sliver: SliverList.list(children: options),
+      ),
+      ?photos,
+    ];
+    return steady
+        ? PageStage(
+            preview: preview,
+            note: note,
+            slivers: slivers,
+            scrollKey: key,
+          )
+        : PageStage.above(
+            preview: preview,
+            note: note,
+            options: CustomScrollView(key: key, slivers: slivers),
+          );
   }
 }
 

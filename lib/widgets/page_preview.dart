@@ -259,12 +259,27 @@ class PageStage extends StatelessWidget {
     super.key,
     required this.preview,
     this.note,
-    required this.options,
-  });
+    required List<Widget> this.slivers,
+    this.scrollKey,
+  }) : options = null;
+
+  /// With options that scroll by themselves, or don't.
+  const PageStage.above({
+    super.key,
+    required this.preview,
+    this.note,
+    required Widget this.options,
+  }) : slivers = null,
+       scrollKey = null;
 
   final Widget preview;
   final Widget? note;
-  final Widget options;
+  final Widget? options;
+
+  /// The options of one that is as large however little room there is: it
+  /// stays at the top of what scrolls.
+  final List<Widget>? slivers;
+  final Key? scrollKey;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -294,6 +309,28 @@ class PageStage extends StatelessWidget {
           ],
         ),
       );
+      final slivers = this.slivers;
+      if (slivers != null && !wide) {
+        return CustomScrollView(
+          key: scrollKey,
+          slivers: [
+            PinnedHeaderSliver(
+              child: ColoredBox(
+                color: Theme.of(context).scaffoldBackgroundColor,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.3,
+                  ),
+                  child: Center(heightFactor: 1, child: stage),
+                ),
+              ),
+            ),
+            ...slivers,
+          ],
+        );
+      }
+      final options =
+          this.options ?? CustomScrollView(key: scrollKey, slivers: slivers!);
       return wide
           ? Row(
               children: [

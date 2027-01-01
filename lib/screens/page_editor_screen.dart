@@ -703,7 +703,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
               TextButton(onPressed: _save, child: const Text('Save')),
           ],
         ),
-        body: PageStage(
+        body: PageStage.above(
           preview: PagePreview(
             panel: _panels[_panel]!,
             page: _draft(keyed: true),

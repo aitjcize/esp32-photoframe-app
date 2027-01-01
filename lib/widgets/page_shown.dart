@@ -291,6 +291,7 @@ class _PageShownState extends State<PageShown> {
           ),
           Expanded(
             child: PageSetupStage(
+              steady: true,
               setup: setup,
               onPick: _open,
               problem: _problem,

@@ -13,6 +13,7 @@ import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/services/server_sources.dart';
 import 'package:esp32_photoframe_app/widgets/frame_picture.dart';
 import 'package:esp32_photoframe_app/widgets/page_preview.dart';
+import 'package:esp32_photoframe_app/widgets/widget_settings.dart';
 import 'package:esp32_photoframe_app/widgets/prompt_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -654,6 +655,35 @@ void main() {
             'p': isA<Map<String, Object?>>(),
             'w': {'widget': 'none'},
           });
+        });
+
+        testWidgets('the preview is as large however far it is scrolled', (
+          tester,
+        ) async {
+          await openServer(tester);
+          tester.view.physicalSize =
+              const Size(402, 874) * tester.view.devicePixelRatio;
+          await tester.pumpAndSettle();
+          final preview = find.byType(PagePreview);
+          // With the frame's own picture above
+          await tester.drag(preview, const Offset(0, 400));
+          await tester.pumpAndSettle();
+          final before = tester.getRect(preview);
+          expect(before.top, greaterThan(400));
+          expect(before.height, greaterThan(150));
+          // Also by dragging the picture itself
+          await tester.drag(preview, const Offset(0, -400));
+          await tester.pumpAndSettle();
+          final after = tester.getRect(preview);
+          expect(after.size, before.size);
+          expect(after.top, lessThan(before.top));
+          // It stays above what can be changed on it
+          await tester.drag(row('Date'), const Offset(0, -150));
+          await tester.pumpAndSettle();
+          expect(tester.getRect(preview).top, after.top);
+          // And its widgets can be tapped
+          await tap(tester, find.bySemanticsLabel('Edit Photo'));
+          expect(find.byType(WidgetSettingsFields), findsOneWidget);
         });
 
         testWidgets('a photo is shown in its place on the page', (
