@@ -74,6 +74,16 @@ void main() {
       expect(day(having(home: false)), contains('core/date'));
     });
 
+    test('over a photo shows three events', () {
+      final events = {
+        for (final (page, _) in templatesWith(kit))
+          for (final i in page.items)
+            if (i.widget == 'core/calendar') page.name: i.settings['max'],
+      };
+      expect(events['Full photo'], 3);
+      expect(events['Day at a glance'], isNull, reason: 'the usual five');
+    });
+
     test('takes the widgets made for its zones', () {
       expect(
         [for (final (w, zone) in kit.addable('side_panel', [])) (w.name, zone)],

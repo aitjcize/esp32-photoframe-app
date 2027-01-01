@@ -603,7 +603,9 @@ PageItem _item(
   String size = '',
   String color = '',
   String accent = '',
+  WidgetSettings settings = const {},
 }) => PageItem(
+  settings: settings,
   zone: zone,
   widget: 'core/$id',
   size: size,
@@ -673,7 +675,7 @@ final pageTemplates = <(ServerPage, String)>[
         _item('photo', 'photo'),
         _item('start', 'date'),
         _item('start', 'photo-date'),
-        _item('start', 'calendar'),
+        _item('start', 'calendar', settings: {'max': 3}),
         _item('end', 'weather'),
       ],
     ),
