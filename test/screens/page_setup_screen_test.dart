@@ -223,6 +223,31 @@ void main() {
     });
   });
 
+  testWidgets('a photo tells when it was taken on the frames that want it', (
+    tester,
+  ) async {
+    const immich = {'source': 'immich', 'connection_id': 3};
+    await open(
+      tester,
+      page: 1,
+      setups: {
+        1: const {
+          'p': (widget: null, settings: {'photos': immich}),
+          'w': (widget: noWidget, settings: {}),
+          'c': (widget: noWidget, settings: {}),
+        },
+      },
+    );
+    await tap(tester, row('Photo'));
+    expect(row('Date format'), findsNothing);
+    await tap(tester, find.text('When the photo was taken'));
+    expect(row('Date format'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Done'));
+    expect(chosen!.spots['p']!.settings, {'photos': immich, 'taken': true});
+  });
+
   testWidgets('picks what Home Assistant has', (tester) async {
     await open(tester);
     await tap(tester, find.text('House'));
