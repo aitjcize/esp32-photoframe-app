@@ -56,7 +56,7 @@ class PageOnFrame {
 
   /// Whether there is anything to set up
   bool opens(PageItem item) =>
-      item.open || (kit.widget(item.widget)?.settings.isNotEmpty ?? false);
+      item.open || kit.settingsOf(item, page.layout).isNotEmpty;
 
   /// Whether [item] is off and of a Home Assistant there isn't
   bool _lacksHome(PageItem item) {

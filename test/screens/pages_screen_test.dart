@@ -134,6 +134,25 @@ void main() {
     );
   });
 
+  testWidgets('a photo on a card can have its date on it', (tester) async {
+    server.pages!.add(
+      fakePage(3, 'Wall', items: [('p', 'cards', 'core/photo')]),
+    );
+    await open(tester);
+    await tap(tester, find.text('Wall'));
+    final preview = find.byType(PagePreview);
+    await tester.tapAt(tester.getTopLeft(preview) + const Offset(40, 40));
+    await tester.pumpAndSettle();
+    expect(find.text('Date format'), findsNothing);
+    await tap(tester, find.text('When the photo was taken'));
+    expect(find.text('Date format'), findsOneWidget);
+    await tap(tester, find.text('Save'));
+    final page = sent('PUT /api/pages/3')! as Map;
+    expect(((page['items'] as List).single as Map)['settings'], {
+      'taken': true,
+    });
+  });
+
   testWidgets('a widget is changed with the preview in view', (tester) async {
     await open(tester);
     await tap(tester, find.text('Morning'));

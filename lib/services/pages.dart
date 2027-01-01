@@ -368,6 +368,17 @@ class PageKit {
   PageLayout layout(String id) =>
       layouts.where((l) => l.id == id).firstOrNull ?? layouts.first;
 
+  /// What to set of [item] on a page: how it looks there.
+  List<WidgetSetting> lookOf(PageItem item, String layout) =>
+      widget(item.widget)?.look(_sizeOf(item, layout)) ?? const [];
+
+  /// What to set of [item] for a frame: all that does something there.
+  List<WidgetSetting> settingsOf(PageItem item, String layout) =>
+      widget(item.widget)?.sized(_sizeOf(item, layout)) ?? const [];
+
+  String _sizeOf(PageItem item, String layout) =>
+      this.layout(layout).sizes[item.zone] ?? '';
+
   bool _suits(PageWidget widget, PageLayout layout, String zone) =>
       layout.zones.contains(zone) && widget.sizes.contains(layout.sizes[zone]);
 

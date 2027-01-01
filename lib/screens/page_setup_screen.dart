@@ -269,12 +269,12 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
             ),
           ],
         ),
-      if (now != null && widget != null && widget.settings.isNotEmpty)
+      if (now != null && _kit.settingsOf(now, _setup.page.layout).isNotEmpty)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: WidgetSettingsFields(
             key: ValueKey('${own.id} ${now.widget}'),
-            settings: widget.settings,
+            settings: _kit.settingsOf(now, _setup.page.layout),
             values: now.settings,
             missing: setup.missing(now),
             onChanged: (settings) =>

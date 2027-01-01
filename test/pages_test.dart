@@ -3,6 +3,7 @@ import 'package:esp32_photoframe_app/models/server.dart';
 import 'package:esp32_photoframe_app/services/cron.dart';
 import 'package:esp32_photoframe_app/services/pages.dart';
 import 'package:esp32_photoframe_app/services/server_sources.dart';
+import 'package:esp32_photoframe_app/widgets/page_setup.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -203,8 +204,50 @@ void main() {
     });
 
     test('of a page are only how it looks', () {
-      expect(values.look.map((s) => s.key), ['title', 'hours', 'large']);
-      expect(kit.widget('core/photo')!.look, isEmpty);
+      expect(values.look('card').map((s) => s.key), [
+        'title',
+        'hours',
+        'large',
+      ]);
+      final photo = kit.widget('core/photo')!;
+      expect(photo.look('card').map((s) => s.key), ['taken', 'format']);
+      expect(photo.look('photo'), isEmpty);
+      // On a frame too
+      List<String> forFrame(String zone, String layout) => [
+        for (final s in kit.settingsOf(
+          PageItem(zone: zone, widget: 'core/photo'),
+          layout,
+        ))
+          s.key,
+      ];
+      expect(forFrame('cards', 'dashboard'), ['photos', 'taken', 'format']);
+      expect(forFrame('photo', 'side_panel'), ['photos']);
+      // And nothing opens where there is none of them
+      final wide = PageWidget.fromJson({
+        'id': 'ada/wide',
+        'name': 'Wide',
+        'sizes': ['card', 'panel'],
+        'settings': [
+          {
+            'key': 'big',
+            'type': 'switch',
+            'label': 'Large',
+            'sizes': ['panel'],
+          },
+        ],
+      });
+      bool opens(String zone, String layout) => PageOnFrame(
+        data: PagesData(
+          kit: PageKit(widgets: [wide], layouts: kit.layouts),
+          pages: const [],
+          frames: const [],
+        ),
+        frame: ServerFrame.fromJson(const {'id': 1}),
+        page: ServerPage(name: 'Mine', layout: layout),
+        spots: const {},
+      ).opens(PageItem(zone: zone, widget: wide.id));
+      expect(opens('body', 'side_panel'), isTrue);
+      expect(opens('cards', 'dashboard'), isFalse);
     });
   });
 

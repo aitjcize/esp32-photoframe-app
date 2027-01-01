@@ -219,6 +219,12 @@ class _WidgetSettingsFieldsState extends State<WidgetSettingsFields> {
   Object? _valueOf(WidgetSetting s) =>
       widget.values.containsKey(s.key) ? widget.values[s.key] : s.initial;
 
+  /// Whether the switch it goes with, if any, is on
+  bool _matters(WidgetSetting s) {
+    final on = widget.settings.where((one) => one.key == s.goesWith);
+    return on.isEmpty || _valueOf(on.first) == true;
+  }
+
   String? _problem(WidgetSetting s) {
     if (widget.missing.contains(s.key)) return 'Needed for this widget';
     final wrong = s.type == 'number'
@@ -329,7 +335,7 @@ class _WidgetSettingsFieldsState extends State<WidgetSettingsFields> {
     clipBehavior: Clip.antiAlias,
     child: Column(
       children: [
-        for (final (index, s) in widget.settings.indexed) ...[
+        for (final (index, s) in widget.settings.where(_matters).indexed) ...[
           if (index > 0) const Divider(height: 1, indent: 16),
           KeyedSubtree(key: ValueKey(s.key), child: _field(s)),
         ],

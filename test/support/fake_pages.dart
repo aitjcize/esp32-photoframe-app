@@ -18,6 +18,20 @@ const fakeWidgets = {
           'label': 'Photos',
           'required': true,
         },
+        {
+          'key': 'taken',
+          'type': 'switch',
+          'label': 'When the photo was taken',
+          'sizes': ['card'],
+        },
+        {
+          'key': 'format',
+          'type': 'date_format',
+          'label': 'Date format',
+          'default': 'Jan 02, 2006',
+          'sizes': ['card'],
+          'with': 'taken',
+        },
       ],
     },
     {

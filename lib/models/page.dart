@@ -237,6 +237,8 @@ class WidgetSetting {
     this.min,
     this.max,
     this.auto = false,
+    this.sizes = const [],
+    this.goesWith = '',
     this.domain = const [],
     this.multiple = false,
   });
@@ -253,6 +255,11 @@ class WidgetSetting {
 
   /// Of a number: picked from a list, with 0 called Automatic
   final bool auto;
+
+  /// The kinds of space it is for, all without any, and the switch it goes
+  /// with
+  final List<String> sizes;
+  final String goesWith;
 
   /// Of something in Home Assistant: the kinds to pick from, and whether
   /// several
@@ -276,6 +283,8 @@ class WidgetSetting {
     min: json['min'] as num?,
     max: json['max'] as num?,
     auto: json['auto'] == true,
+    sizes: [...?(json['sizes'] as List?)?.whereType<String>()],
+    goesWith: json['with'] as String? ?? '',
     domain: [...?(json['domain'] as List?)?.whereType<String>()],
     multiple: json['multiple'] == true,
   );
@@ -313,10 +322,16 @@ class PageWidget {
   final bool edge;
   final List<WidgetSetting> settings;
 
-  /// What a page has of it: how it looks
-  List<WidgetSetting> get look => [
-    for (final s in settings)
+  /// What a page has of it in a space of this size: how it looks
+  List<WidgetSetting> look(String size) => [
+    for (final s in sized(size))
       if (!s.ofFrame) s,
+  ];
+
+  /// The settings that do something in a space of this size.
+  List<WidgetSetting> sized(String size) => [
+    for (final s in settings)
+      if (s.sizes.isEmpty || s.sizes.contains(size)) s,
   ];
 
   /// What a new one starts with

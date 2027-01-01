@@ -218,11 +218,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   }
 
   Set<String> _missing(PageItem item) => {
-    for (final s in missingOf(
-      _kit.widget(item.widget)?.look ?? const [],
-      item.settings,
-    ))
-      s.key,
+    for (final s in missingOf(_kit.lookOf(item, _layout), item.settings)) s.key,
   };
 
   void _set(List<_Placed> items) => setState(() {
@@ -436,12 +432,12 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             ],
           ],
         ),
-      if (widget != null && widget.look.isNotEmpty)
+      if (_kit.lookOf(item, _layout) case final look when look.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: WidgetSettingsFields(
             key: ValueKey(one.key),
-            settings: widget.look,
+            settings: look,
             values: item.settings,
             missing: _tried ? _missing(item) : const {},
             onChanged: (settings) => _change(item.copyWith(settings: settings)),
