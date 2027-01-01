@@ -644,6 +644,142 @@ void main() {
           });
         });
 
+        testWidgets('a photo is shown in its place on the page', (
+          tester,
+        ) async {
+          await openServer(tester);
+          await tap(tester, row('Photo'));
+          // Those it can have, of its source only
+          expect(photo(11), findsOneWidget);
+          expect(photo(13), findsOneWidget);
+          expect(photo(12), findsNothing);
+          await tap(tester, photo(11));
+          expect(find.text('Kyoto'), findsOneWidget);
+          // Framed as any photo, with the rest of the page
+          expect(
+            find.descendant(
+              of: find.byType(FramePicture),
+              matching: find.byType(PagePreview),
+            ),
+            findsOneWidget,
+          );
+          final asked = server.bodies.last as Map;
+          expect((asked['image_id'], asked['item']), (11, 'p'));
+          expect((asked['page'] as Map)['items'], hasLength(greaterThan(1)));
+          await tap(tester, find.text('Show on frame'));
+          expect(server.calls.last, 'POST /api/devices/4/push');
+          expect(server.bodies.last, {
+            'image_id': 11,
+            'page_id': 3,
+            'schedule_id': '00000001',
+            'item': 'p',
+          });
+          expect(find.text('The frame shows the new picture'), findsOneWidget);
+          // Nothing else was changed, and one can be picked again
+          expect(sent(), isEmpty);
+          expect(find.byType(PageSetupScreen), findsOneWidget);
+        });
+
+        testWidgets('a photo is shown with what was changed first', (
+          tester,
+        ) async {
+          shows(3, {
+            3: {
+              'p': {
+                'settings': {
+                  'photos': {
+                    'source': 'gallery',
+                    'album_ids': [1],
+                  },
+                },
+              },
+            },
+          });
+          await openServer(tester);
+          await tap(tester, row('Photo'));
+          expect(photo(13), findsNothing); // In another album
+          await tap(tester, row('Photos'));
+          await tap(tester, find.text('All photos'));
+          await tap(tester, find.text('Done'));
+          expect(photo(13), findsOneWidget);
+          await tap(tester, photo(13));
+          // The frame keeps what it has, so the photo isn't sent either
+          server.failingOnce.add(call);
+          await tap(tester, find.text('Show on frame'));
+          expect(find.textContaining('Not changed:'), findsOneWidget);
+          expect(server.calls, isNot(contains('POST /api/devices/4/push')));
+
+          // Still to be saved: asked for before it is given up, and sent when
+          // tried again
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          expect(find.text('Discard your changes?'), findsOneWidget);
+          await tap(tester, find.text('Cancel'));
+          await tester.pump(const Duration(seconds: 5)); // The message is gone
+          await tap(tester, photo(13));
+          await tap(tester, find.text('Show on frame'));
+          expect(
+            server.calls.indexOf('POST /api/devices/4/push'),
+            greaterThan(server.calls.lastIndexOf(call)),
+          );
+          // Saved already: nothing to discard
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          expect(find.byType(PageSetupScreen), findsNothing);
+        });
+
+        testWidgets('a photo shown where there was none turns that on', (
+          tester,
+        ) async {
+          shows(3, {
+            3: {
+              'p': {'widget': 'none'},
+            },
+          });
+          await openServer(tester);
+          await tap(tester, row('Photo'));
+          await tap(tester, photo(11));
+          await tap(tester, find.text('Show on frame'));
+          expect((sent().single['page_spots'] as Map)['p'], gallery);
+          expect(
+            server.calls.indexOf('POST /api/devices/4/push'),
+            greaterThan(server.calls.indexOf(call)),
+          );
+          // Saved: another one is only shown
+          await tester.pump(const Duration(seconds: 5));
+          await tap(tester, photo(13));
+          await tap(tester, find.text('Show on frame'));
+          expect(sent(), hasLength(1));
+        });
+
+        testWidgets('a photo waits for its own change only', (tester) async {
+          await openServer(tester);
+          final gate = Completer<void>();
+          server.gates[call] = gate.future;
+          server.failingOnce.add(call);
+          await tap(tester, toggle('Date')); // Fails once it gets there
+          await tap(tester, toggle('Date'));
+          await tap(tester, row('Photo'));
+          await tap(tester, photo(11));
+          await tap(tester, find.text('Show on frame'));
+          expect(server.calls, isNot(contains('POST /api/devices/4/push')));
+          server.gates.clear();
+          gate.complete();
+          await tester.pumpAndSettle();
+          expect(server.calls, contains('POST /api/devices/4/push'));
+        });
+
+        testWidgets('a page not shown yet has no photos to show now', (
+          tester,
+        ) async {
+          await openServer(tester);
+          await tap(tester, row('Page'));
+          await tap(tester, row('Evening'));
+          await tap(tester, row('Photo'));
+          expect(find.byType(PageSetupScreen), findsOneWidget);
+          expect(photo(11), findsNothing);
+        });
+
         testWidgets('a page without settings opens as it is shown', (
           tester,
         ) async {

@@ -22,6 +22,7 @@ class PageShown extends StatefulWidget {
     required this.setups,
     required this.onChange,
     required this.onEdited,
+    required this.onShow,
   });
 
   final ServerFrame frame;
@@ -35,6 +36,16 @@ class PageShown extends StatefulWidget {
 
   /// The page itself was changed
   final VoidCallback onEdited;
+
+  /// Shows a photo in its place on the page now, which is saved first if it was
+  /// changed. Whether it is as it should be by then.
+  final Future<bool> Function(
+    ServerPhoto photo,
+    int page,
+    String item,
+    PageChoice? changed,
+  )
+  onShow;
 
   @override
   State<PageShown> createState() => _PageShownState();
@@ -118,6 +129,12 @@ class _PageShownState extends State<PageShown> {
           // The same ones, until others are picked
           photos: now?.photosNow,
           pick: pick,
+          unsaved: spots != null,
+          onShow: page != null || now == null
+              ? null
+              : (photo, item, changed) async =>
+                    mounted &&
+                    await widget.onShow(photo, now.page.id, item, changed),
         ),
       ),
     );

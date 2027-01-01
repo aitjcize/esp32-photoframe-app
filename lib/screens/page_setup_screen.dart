@@ -8,12 +8,17 @@ import '../services/pages.dart';
 import '../services/server_sources.dart';
 import '../widgets/connect_home.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/page_preview.dart';
 import '../widgets/page_scaffold.dart';
 import '../widgets/page_setup.dart';
 import '../widgets/settings_group.dart';
 import '../widgets/sheets.dart';
+import '../widgets/source_photos.dart';
 import '../widgets/widget_settings.dart';
 import 'page_editor_screen.dart';
+
+typedef ShowPhoto =
+    Future<bool> Function(ServerPhoto photo, String item, PageChoice? changed);
 
 /// Chooses the page a frame or one of its schedules shows, and what it has on
 /// it. Pops with that.
@@ -25,6 +30,8 @@ class PageSetupScreen extends StatefulWidget {
     this.setups = const {},
     this.photos,
     this.pick,
+    this.unsaved = false,
+    this.onShow,
   });
 
   final ServerFrame frame;
@@ -38,6 +45,14 @@ class PageSetupScreen extends StatefulWidget {
 
   /// The ID of the one item to set up, instead of the whole page
   final String? pick;
+
+  /// Whether the frame doesn't have the page like this yet
+  final bool unsaved;
+
+  /// Shows a photo as an item of the page right away, with the page as it is
+  /// set up now if that was changed. Whether that was saved. Null if the frame
+  /// doesn't show the page.
+  final ShowPhoto? onShow;
 
   @override
   State<PageSetupScreen> createState() => _PageSetupScreenState();
@@ -57,6 +72,7 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
   late String? _picked = widget.pick;
   String? _problem;
   bool _changed = false;
+  late bool _unsaved = widget.unsaved;
 
   @override
   void initState() {
@@ -268,6 +284,46 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
     ];
   }
 
+  /// The photos the one set up can have, to show one now.
+  Widget? _photos() {
+    final own = _setup.itemOf(_picked),
+        now = own == null ? null : _setup.now(own);
+    if (widget.onShow == null || _page != widget.page || now == null) {
+      return null;
+    }
+    final photos = now.settings['photos'];
+    if (now.widget != PageWidget.photo ||
+        photos is! Map<String, dynamic> ||
+        !SourcePhotos.has(photos)) {
+      return null;
+    }
+    return SourcePhotos(
+      photos: photos,
+      onPage: (photo) => PagePreview(
+        panel: _setup.panel,
+        page: _setup.shown,
+        chosen: (image: photo.id, item: own!.id),
+      ),
+      onShow: (photo) async {
+        final todo = _setup.unfinished, spots = _spots;
+        if (todo.isNotEmpty) {
+          return say(
+            context,
+            'Not finished yet: ${todo.map(_setup.title).join(', ')}',
+          );
+        }
+        final saved = await widget.onShow!(
+          photo,
+          own!.id,
+          _changed || _unsaved ? (page: _page!, spots: spots) : null,
+        );
+        // Not if it was changed again meanwhile
+        if (!saved || !mounted || !identical(spots, _spots)) return;
+        setState(() => _changed = _unsaved = false);
+      },
+    );
+  }
+
   Widget _body() {
     final data = _data, page = _shown;
     if (_error case final error?) return LoadProblem(error, onRetry: _load);
@@ -303,6 +359,7 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
       problem: _problem,
       onProblem: (problem) => setState(() => _problem = problem),
       options: _options(page),
+      photos: _photos(),
     );
   }
 

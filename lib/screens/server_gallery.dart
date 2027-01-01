@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../models/page.dart';
 import '../models/server.dart';
 import '../providers/device_provider.dart';
 import '../providers/server_provider.dart';
@@ -20,6 +21,7 @@ import '../services/stored_settings.dart';
 import '../widgets/add_sheet.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/page_shown.dart';
+import '../widgets/server_thumbnail.dart';
 import '../widgets/picture_maker_fields.dart';
 import '../widgets/selectable_photo.dart';
 import '../widgets/web_addresses.dart';
@@ -81,7 +83,7 @@ class ServerGalleryState extends State<ServerGallery> {
 
   /// The changes to the frame's albums or page under way, and the last of them
   int _saves = 0;
-  Future<void> _saving = Future.value();
+  Future<bool> _saving = Future.value(true);
 
   /// Whether one of them failed, and the frame as the server last took it
   bool _unsaved = false;
@@ -432,24 +434,27 @@ class ServerGalleryState extends State<ServerGallery> {
     _saving = _saving.then((_) async {
       // Not as shown: a change before this one may have failed
       final now = _saved!;
+      var ok = true;
       try {
         await server.use(at: address, (c) => change(c, now));
         _saved = as(now);
       } catch (e) {
+        ok = false;
         _unsaved = true;
         // Also when the screen is gone: it showed the change
         messenger
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(content: Text('Not changed: ${_reason(e)}')));
       }
-      if (--_saves > 0 || !_unsaved) return;
-      if (!mounted || address != _address) return;
+      if (--_saves > 0 || !_unsaved) return ok;
+      if (!mounted || address != _address) return ok;
       setState(() {
         _frame = _saved;
         _photos = const [];
       });
       // To what the frame does show, if the server can tell
       unawaited(_load());
+      return ok;
     });
   }
 
@@ -1239,7 +1244,7 @@ class ServerGalleryState extends State<ServerGallery> {
       context,
       MaterialPageRoute(
         builder: (_) => PhotoView(
-          heroTag: _tag(photo),
+          heroTag: ServerThumbnail.tag(photo),
           image: CachedNetworkImageProvider(
             client.thumbnailUrl(photo.id),
             headers: client.imageHeaders,
@@ -1281,7 +1286,28 @@ class ServerGalleryState extends State<ServerGallery> {
     }
   }
 
-  Future<void> _show(ServerPhoto photo) async {
+  /// Shows [photo] as the item of the page shown, [changed] first if given.
+  /// Whether the page was saved like that.
+  Future<bool> _showOnPage(
+    ServerPhoto photo,
+    int page,
+    String item,
+    PageChoice? changed,
+  ) async {
+    final id = _current?.id ?? '';
+    if (changed != null) _savePage(changed);
+    // It said what went wrong
+    if (_saves > 0 && !await _saving) return false;
+    if (!mounted) return true;
+    final own = (_saves > 0 ? _saved : _frame)?.of(id)?.own ?? false;
+    unawaited(
+      _show(photo, at: (page: page, schedule: own ? id : '', item: item)),
+    );
+    return true;
+  }
+
+  /// Shows [photo] on the open frame, [at] its place on a page if given.
+  Future<void> _show(ServerPhoto photo, {PhotoPlace? at}) async {
     final frames = context.read<DeviceProvider>();
     final server = context.read<ServerProvider>();
     final messenger = ScaffoldMessenger.of(context);
@@ -1291,7 +1317,7 @@ class ServerGalleryState extends State<ServerGallery> {
     if (frames.stored case final stored?) {
       final frame = stored.frameAt(address);
       if (frame == null) return _say('This frame is on another server.');
-      return _showOn(frame, photo, stored: stored);
+      return _showOn(frame, photo, stored: stored, at: at);
     }
     if (device == null || api == null) return;
     // Another frame may be opened, or this one left, during any wait
@@ -1326,7 +1352,7 @@ class ServerGalleryState extends State<ServerGallery> {
         );
         if (frame == null) return false;
         if (!current()) return true;
-        await client.show(frame, photo.id);
+        await client.show(frame, photo.id, at: at);
         return true;
       });
       if (shown) await frames.refreshPicture();
@@ -1383,6 +1409,7 @@ class ServerGalleryState extends State<ServerGallery> {
     ServerFrame frame,
     ServerPhoto photo, {
     StoredSettings? stored,
+    PhotoPlace? at,
   }) async {
     final server = context.read<ServerProvider>();
     final open = context.read<DeviceProvider>();
@@ -1402,7 +1429,7 @@ class ServerGalleryState extends State<ServerGallery> {
     unawaited(progress.closed.then((_) => busy = false));
     String said;
     try {
-      await server.use(at: address, (c) => c.show(frame, photo.id));
+      await server.use(at: address, (c) => c.show(frame, photo.id, at: at));
       said = '$name shows the new picture';
     } catch (e) {
       said = 'Failed: ${_reason(e)}';
@@ -1560,33 +1587,6 @@ class ServerGalleryState extends State<ServerGallery> {
       ),
     ),
   );
-
-  static String _tag(ServerPhoto photo) => 'server-photo:${photo.id}';
-
-  Widget _thumbnail(ServerPhoto photo) {
-    final scheme = Theme.of(context).colorScheme;
-    final blank = ColoredBox(
-      color: scheme.surfaceContainerHighest,
-      child: const SizedBox.expand(),
-    );
-    // Signed out while it is on its way off screen
-    final client = context.read<ServerProvider>().client;
-    if (client == null) return blank;
-    final url = client.thumbnailUrl(photo.id);
-    return CachedNetworkImage(
-      imageUrl: url,
-      httpHeaders: client.imageHeaders,
-      fit: BoxFit.cover,
-      placeholder: (_, _) => blank,
-      errorWidget: (_, _, _) => ColoredBox(
-        color: scheme.surfaceContainerHighest,
-        child: Icon(Icons.image_not_supported_outlined, color: scheme.outline),
-      ),
-      // What it couldn't show would be kept, and shown as broken again
-      errorListener: (_) =>
-          unawaited(CachedNetworkImage.evictFromCache(url).then((_) {})),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1946,6 +1946,7 @@ class ServerGalleryState extends State<ServerGallery> {
         setups: now.setups,
         onChange: _binding ? null : _savePage,
         onEdited: _load,
+        onShow: _showOnPage,
       );
     }
     if (_source == ServerSources.ai && _used) {
@@ -2030,10 +2031,10 @@ class ServerGalleryState extends State<ServerGallery> {
                       selecting: _selected.isNotEmpty,
                       selected: _selected.contains(photo.id),
                       child: Hero(
-                        tag: _tag(photo),
+                        tag: ServerThumbnail.tag(photo),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(6),
-                          child: _thumbnail(photo),
+                          child: ServerThumbnail(photo),
                         ),
                       ),
                     ),
@@ -2089,7 +2090,7 @@ class ServerGalleryState extends State<ServerGallery> {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
                 child: switch (_covers[key]?.photo) {
-                  final photo? => _thumbnail(photo),
+                  final photo? => ServerThumbnail(photo),
                   null => ColoredBox(
                     color: scheme.surfaceContainerHighest,
                     child: Icon(

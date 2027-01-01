@@ -221,6 +221,9 @@ PageSetup pageSetupFrom(Map<String, dynamic> json) => (
   spots: spotsFrom(json['spots']),
 );
 
+/// A photo on a page, as a frame (without a [schedule]) or a schedule has that.
+typedef PhotoPlace = ({int page, String schedule, String item});
+
 /// One thing to enter for a widget; [type] decides the field.
 class WidgetSetting {
   const WidgetSetting({

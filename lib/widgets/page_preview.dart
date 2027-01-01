@@ -17,6 +17,7 @@ class PagePreview extends StatefulWidget {
     super.key,
     required this.panel,
     required this.page,
+    this.chosen,
     this.picked,
     this.onPick,
     this.nameOf,
@@ -29,6 +30,9 @@ class PagePreview extends StatefulWidget {
 
   final PagePanel panel;
   final ServerPage page;
+
+  /// A photo to show on it, as the item with that ID
+  final ({int image, String item})? chosen;
 
   /// The ID of an item. They can be made up, but have to stay the same: the
   /// preview tapped may be of the page before its latest change.
@@ -73,6 +77,7 @@ class _PagePreviewState extends State<PagePreview> {
 
   Object get _asked => (
     widget.panel,
+    widget.chosen,
     jsonEncode([
       widget.page.layout,
       widget.page.html,
@@ -109,14 +114,14 @@ class _PagePreviewState extends State<PagePreview> {
   Future<void> _draw() async {
     final mine = ++_request;
     final server = context.read<ServerProvider>();
-    final panel = widget.panel, page = widget.page;
+    final panel = widget.panel, page = widget.page, chosen = widget.chosen;
     String? problem;
     if (_busy == false) setState(() => _busy = true);
     try {
       // The one drawn before at once, and then as it is now
       for (var fresh = false; ; fresh = true) {
         final drawn = await server.use(
-          (c) => c.previewPage(panel, page, fresh: fresh),
+          (c) => c.previewPage(panel, page, chosen: chosen, fresh: fresh),
         );
         if (!mounted || mine != _request) return;
         setState(() {

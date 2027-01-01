@@ -142,10 +142,10 @@ class ServerSources {
 
   /// Whether it has photos to browse, rather than making or fetching one when
   /// a frame asks.
-  bool hasPhotos(String key) {
-    final source = sourceOf(key);
-    return source == gallery || _providers.containsKey(source);
-  }
+  bool hasPhotos(String key) => canBrowse(sourceOf(key));
+
+  static bool canBrowse(String source) =>
+      source == gallery || _providers.containsKey(source);
 
   /// The albums of [key] with something to show, and those in [also], newest
   /// first.

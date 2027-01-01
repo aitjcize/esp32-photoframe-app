@@ -355,11 +355,19 @@ class ServerClient {
   );
 
   /// Shows a photo on [frame]. The server prepares it for the frame's panel,
-  /// and the frame answers once it is drawn.
-  Future<void> show(ServerFrame frame, int photo) => _authed(
+  /// and the frame answers once it is drawn. [at] its place on a page if given,
+  /// with the rest of that.
+  Future<void> show(ServerFrame frame, int photo, {PhotoPlace? at}) => _authed(
     'POST',
     'devices/${frame.id}/push',
-    body: {'image_id': photo},
+    body: {
+      'image_id': photo,
+      if (at != null) ...{
+        'page_id': at.page,
+        'schedule_id': at.schedule,
+        'item': at.item,
+      },
+    },
     timeout: const Duration(minutes: 3),
   );
 
@@ -430,10 +438,12 @@ class ServerClient {
   }
 
   /// [page] as [panel] would show it. Unless [fresh], an `old` one may be
-  /// handed out at once, to be asked for again.
+  /// handed out at once, to be asked for again. [chosen]: a photo to show on it,
+  /// as the item with that ID.
   Future<PagePicture> previewPage(
     PagePanel panel,
     ServerPage page, {
+    ({int image, String item})? chosen,
     bool fresh = false,
   }) async {
     final json =
@@ -446,6 +456,10 @@ class ServerClient {
                 'orientation': panel.orientation,
                 'display_type': panel.displayType,
                 'page': _pageJson(page),
+                if (chosen != null) ...{
+                  'image_id': chosen.image,
+                  'item': chosen.item,
+                },
                 'fresh': fresh,
               },
               timeout: _slow,

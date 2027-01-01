@@ -129,6 +129,7 @@ class PageSetupStage extends StatelessWidget {
     required this.problem,
     required this.onProblem,
     required this.options,
+    this.photos,
   });
 
   final PageOnFrame setup;
@@ -137,6 +138,9 @@ class PageSetupStage extends StatelessWidget {
   final String? problem;
   final ValueChanged<String?> onProblem;
   final List<Widget> options;
+
+  /// Below those, as a sliver
+  final Widget? photos;
 
   @override
   Widget build(BuildContext context) {
@@ -167,10 +171,15 @@ class PageSetupStage extends StatelessWidget {
                     : theme.colorScheme.error,
               ),
             ),
-      options: ListView(
+      options: CustomScrollView(
         key: ValueKey((setup.page.id, picked)),
-        padding: const EdgeInsets.only(top: 4, bottom: 32),
-        children: options,
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.only(top: 4, bottom: photos == null ? 32 : 0),
+            sliver: SliverList.list(children: options),
+          ),
+          ?photos,
+        ],
       ),
     );
   }

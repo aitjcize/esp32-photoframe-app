@@ -433,6 +433,7 @@ void main() {
             },
             onChange: (_) {},
             onEdited: () {},
+            onShow: (_, _, _, _) async => true,
           ),
         ),
       ),

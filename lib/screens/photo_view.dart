@@ -23,6 +23,7 @@ class PhotoView<T> extends StatefulWidget {
     this.enlarge = true,
     this.show,
     this.actions = const [],
+    this.page,
   });
 
   final Object heroTag;
@@ -45,6 +46,9 @@ class PhotoView<T> extends StatefulWidget {
   /// What the button that puts it on the frame pops with. Null: no button.
   final T? show;
   final List<({IconData icon, String label, T action})> actions;
+
+  /// The page with the photo on it, framed in place of the photo alone
+  final Widget? page;
 
   @override
   State<PhotoView<T>> createState() => _PhotoViewState<T>();
@@ -147,15 +151,18 @@ class _PhotoViewState<T> extends State<PhotoView<T>> {
                       ),
                       null => const BoxConstraints.expand(),
                     },
-                    child: Hero(
-                      tag: widget.heroTag,
-                      // Looks for faces once it is there, not also on the way
-                      flightShuttleBuilder: (_, _, way, _, to) =>
-                          way == HeroFlightDirection.push
-                          ? picture(keepFaces: false)
-                          : (to.widget as Hero).child,
-                      child: picture(keepFaces: widget.keepFaces),
-                    ),
+                    child: switch (widget.page) {
+                      final page? => FramePicture(child: page),
+                      null => Hero(
+                        tag: widget.heroTag,
+                        // Looks for faces once it is there, not also on the way
+                        flightShuttleBuilder: (_, _, way, _, to) =>
+                            way == HeroFlightDirection.push
+                            ? picture(keepFaces: false)
+                            : (to.widget as Hero).child,
+                        child: picture(keepFaces: widget.keepFaces),
+                      ),
+                    },
                   ),
                 ),
               ),
