@@ -343,6 +343,18 @@ class PageKit {
   bool offers(PageWidget widget) =>
       homeAssistant || !widget.settings.any((s) => s.ofHome);
 
+  /// [page] as a frame could have it: without what needs a Home Assistant
+  /// there isn't.
+  ServerPage offeredOn(ServerPage page) => page.html != null
+      ? page
+      : page.copyWith(
+          items: [
+            for (final item in page.items)
+              if (widget(item.widget) case final w when w == null || offers(w))
+                item,
+          ],
+        );
+
   /// Whether the server takes pages of one's own HTML: older ones don't.
   bool get ownHtml => layouts.any((l) => l.id == ServerPage.ownHtml);
 
@@ -482,18 +494,19 @@ class PageKit {
   );
 
   /// A first setup. Weather and events are left out as long as there is no
-  /// place or calendar for them; what to show of Home Assistant is up to the
-  /// owner.
+  /// place or calendar for them, and what is of Home Assistant without one;
+  /// what to show of it is up to the owner.
   Spots firstSpots(ServerPage page, FrameData data) {
     final spots = <String, Spot>{};
     for (final item in page.items) {
       final widget = this.widget(item.widget);
       if (widget == null || item.id.isEmpty) continue;
-      if (widget.settings.any(
-        (s) =>
-            const {'place', 'calendar'}.contains(s.type) &&
-            _known(s, data) == null,
-      )) {
+      if (!offers(widget) ||
+          widget.settings.any(
+            (s) =>
+                const {'place', 'calendar'}.contains(s.type) &&
+                _known(s, data) == null,
+          )) {
         spots[item.id] = (widget: noWidget, settings: const {});
         continue;
       }

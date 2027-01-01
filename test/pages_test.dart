@@ -227,6 +227,22 @@ void main() {
       expect(first['c']!.widget, noWidget);
       expect(kit.unfinished(page, first), isEmpty);
 
+      // Nothing of a Home Assistant there isn't
+      final values = ServerPage(
+        layout: 'dashboard',
+        items: [item('ha-values', 'cards', id: 'v')],
+      );
+      final without = PageKit(
+        widgets: kit.widgets,
+        layouts: kit.layouts,
+        homeAssistant: false,
+      );
+      expect(kit.firstSpots(values, nothing), isEmpty);
+      expect(without.firstSpots(values, nothing)['v']!.widget, noWidget);
+      expect(kit.offeredOn(values).items, hasLength(1));
+      expect(without.offeredOn(values).items, isEmpty);
+      expect(without.offeredOn(page).items, hasLength(3));
+
       final known = kit.firstSpots(page, (
         photos: {'source': 'immich'},
         place: {'lat': 1.0, 'lon': 2.0},

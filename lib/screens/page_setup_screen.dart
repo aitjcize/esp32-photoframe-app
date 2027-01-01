@@ -232,6 +232,15 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
   bool _opens(PageItem item) =>
       item.open || (_kit.widget(item.widget)?.settings.isNotEmpty ?? false);
 
+  /// Whether [item] is off and of a Home Assistant there isn't
+  bool _lacksHome(ServerPage page, PageItem item) {
+    final own = _kit.widget(item.widget);
+    return !item.open &&
+        own != null &&
+        !_kit.offers(own) &&
+        _kit.onSpot(page, item, _spots[item.id]) == null;
+  }
+
   Widget _row(ServerPage page, PageItem item) {
     final now = _kit.onSpot(page, item, _spots[item.id]);
     final widget = now == null ? null : _kit.widget(now.widget);
@@ -309,7 +318,10 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
         ),
         SettingsGroup(
           title: 'Widgets on this frame',
-          children: [for (final item in page.items) _row(page, item)],
+          children: [
+            for (final item in page.items)
+              if (!_lacksHome(page, item)) _row(page, item),
+          ],
         ),
         SettingsGroup(
           children: [

@@ -246,6 +246,17 @@ void main() {
     });
   });
 
+  testWidgets('has nothing of a Home Assistant there is not', (tester) async {
+    server.homeAssistant = false;
+    (server.pages!.last['items']! as List).add(
+      (server.pages!.first['items']! as List)[1],
+    );
+    await open(tester);
+    await tap(tester, find.text('House'));
+    expect(row('Weather'), findsOneWidget);
+    expect(row('Values'), findsNothing);
+  });
+
   testWidgets('says when Home Assistant is not connected', (tester) async {
     server.entities = null;
     await open(tester);

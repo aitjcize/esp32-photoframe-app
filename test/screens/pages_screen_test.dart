@@ -547,6 +547,15 @@ void main() {
     expect(find.text('Morning'), findsOneWidget);
   });
 
+  testWidgets('a built-in page stays', (tester) async {
+    server.pages!.last['built_in'] = true;
+    await open(tester);
+    expect(find.text('Built-in, not on a frame yet'), findsOneWidget);
+    await tap(tester, find.byTooltip('More for Spare'));
+    expect(find.text('Duplicate'), findsOneWidget);
+    expect(find.text('Delete'), findsNothing);
+  });
+
   testWidgets('a preview drawn a while ago is drawn again', (tester) async {
     server.pages = [server.pages!.first];
     final fresh = <bool>[];
