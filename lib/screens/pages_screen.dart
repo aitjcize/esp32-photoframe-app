@@ -118,10 +118,7 @@ class _PagesScreenState extends State<PagesScreen> {
         fullscreenDialog: true,
         builder: (_) => _TemplatesScreen(
           panel: panelsOf(_data!.frames),
-          templates: [
-            for (final one in pageTemplates)
-              if (one.$1.html == null || _data!.kit.ownHtml) one,
-          ],
+          templates: templatesWith(_data!.kit),
         ),
       ),
     );

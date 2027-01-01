@@ -550,23 +550,46 @@ double shapeOf(PagePanel p) {
   };
 }
 
-PageItem _item(String zone, String id, [String size = '']) =>
-    PageItem(zone: zone, widget: 'core/$id', size: size);
+PageItem _item(String zone, String id, {String size = '', String color = ''}) =>
+    PageItem(zone: zone, widget: 'core/$id', size: size, color: color);
+
+/// Those to start from with the widgets [kit] has.
+List<(ServerPage, String)> templatesWith(PageKit kit) => [
+  for (final (page, about) in pageTemplates)
+    if (page.html == null)
+      (
+        page.copyWith(
+          items: [
+            for (final item in page.items)
+              if (kit.widget(item.widget) case final w? when kit.offers(w))
+                item,
+          ],
+        ),
+        about,
+      )
+    else if (kit.ownHtml)
+      (page, about),
+];
 
 /// What a new page can start from, with a word about each.
 final pageTemplates = <(ServerPage, String)>[
   (
     ServerPage(
-      name: 'Photo and cards',
+      name: 'Day at a glance',
       layout: 'dashboard',
       items: [
-        _item('cards', 'photo', 'large'),
+        _item('cards', 'photo', size: 'large'),
         _item('cards', 'date'),
-        _item('cards', 'weather'),
-        _item('cards', 'calendar'),
+        _item('cards', 'weather', color: '#accbff'),
+        _item('cards', 'calendar', color: '#fce1e1'),
+        const PageItem(
+          zone: 'cards',
+          widget: 'core/ha-chart',
+          settings: {'hours': 24},
+        ),
       ],
     ),
-    'A large photo with cards beside it',
+    'A large photo, with what matters today on cards',
   ),
   (
     ServerPage(

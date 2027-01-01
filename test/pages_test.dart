@@ -51,6 +51,28 @@ void main() {
   );
 
   group('a page', () {
+    test('starts only with widgets there are', () {
+      List<String> day(PageKit kit) => [
+        for (final i in templatesWith(kit).first.$1.items) i.widget,
+      ];
+      final chart = PageWidget.fromJson({
+        'id': 'core/ha-chart',
+        'name': 'Chart',
+        'sizes': ['card'],
+        'settings': [
+          {'key': 'entity', 'type': 'ha_entity', 'label': 'Entity'},
+        ],
+      });
+      PageKit having({required bool home}) => PageKit(
+        widgets: [...kit.widgets.where((w) => w.id != chart.id), chart],
+        layouts: kit.layouts,
+        homeAssistant: home,
+      );
+      expect(day(having(home: true)), contains('core/ha-chart'));
+      expect(day(having(home: false)), isNot(contains('core/ha-chart')));
+      expect(day(having(home: false)), contains('core/date'));
+    });
+
     test('takes the widgets made for its zones', () {
       expect(
         [for (final (w, zone) in kit.addable('side_panel', [])) (w.name, zone)],
