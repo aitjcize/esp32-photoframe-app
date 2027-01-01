@@ -90,6 +90,9 @@ List<int> xyzToRgb(double x, double y, double z) {
   ];
 }
 
+/// Colors with less chroma than this take on some of the panel's own tint
+const _neutralChroma = 20.0;
+
 List<int> labToRgb(double l, double a, double b) {
   final xyz = labToXyz(l, a, b);
   return xyzToRgb(xyz[0], xyz[1], xyz[2]);
@@ -577,16 +580,16 @@ void preprocessImage(
 
   // 4. Compress dynamic range to display's actual luminance range
   if (params.compressDynamicRange) {
-    final blackL = rgbToLab(
+    final [blackL, blackA, blackB] = rgbToLab(
       perceived.black.r.toDouble(),
       perceived.black.g.toDouble(),
       perceived.black.b.toDouble(),
-    )[0];
-    final whiteL = rgbToLab(
+    );
+    final [whiteL, whiteA, whiteB] = rgbToLab(
       perceived.white.r.toDouble(),
       perceived.white.g.toDouble(),
       perceived.white.b.toDouble(),
-    )[0];
+    );
 
     final d = buf.data;
     for (var i = 0; i < d.length; i += 4) {
@@ -595,8 +598,19 @@ void preprocessImage(
         d[i + 1].toDouble(),
         d[i + 2].toDouble(),
       );
-      final compressedL = blackL + (lab[0] / 100) * (whiteL - blackL);
-      final rgb = labToRgb(compressedL, lab[1], lab[2]);
+      final t = lab[0] / 100;
+      final compressedL = blackL + t * (whiteL - blackL);
+      // The panel's white isn't neutral. Without its tint, white would be
+      // dithered with dots that make up for it.
+      final neutral = math.max(
+        0.0,
+        1 - math.sqrt(lab[1] * lab[1] + lab[2] * lab[2]) / _neutralChroma,
+      );
+      final rgb = labToRgb(
+        compressedL,
+        lab[1] + neutral * (blackA + t * (whiteA - blackA)),
+        lab[2] + neutral * (blackB + t * (whiteB - blackB)),
+      );
       d[i] = rgb[0];
       d[i + 1] = rgb[1];
       d[i + 2] = rgb[2];
