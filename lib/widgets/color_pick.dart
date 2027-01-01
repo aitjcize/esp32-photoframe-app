@@ -66,7 +66,8 @@ class ColorPick extends StatelessWidget {
         ),
       ),
     );
-    return Padding(
+    return Container(
+      width: double.infinity, // Else a list centers it
       padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

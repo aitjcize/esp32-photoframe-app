@@ -211,6 +211,11 @@ void main() {
       await tap(tester, swatch(group, name));
     }
 
+    // One below the other, with a note or without
+    final left = tester.getTopLeft(find.text('Card color')).dx;
+    for (final label in ['Text color', 'Weekday color']) {
+      expect(tester.getTopLeft(find.text(label)).dx, left, reason: label);
+    }
     await choose('Card color', 'White');
     await choose('Text color', 'Yellow');
     expect(find.text('Hard to read on this card.'), findsOneWidget);
