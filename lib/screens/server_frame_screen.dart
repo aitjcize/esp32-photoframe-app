@@ -121,26 +121,27 @@ class _ServerFrameScreenState extends State<ServerFrameScreen> {
       body: ListView(
         padding: const EdgeInsets.only(top: 8),
         children: [
-          SettingsGroup(
-            title: 'Pictures',
-            children: [
-              ListTile(
-                title: const Text('Picture style'),
-                subtitle: Text(
-                  frame.hasPages
-                      ? 'Date, weather and events'
-                      : 'Collage, date, weather and events',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => PictureStyleScreen(frame: frame),
+          if (frame.hasStyle)
+            SettingsGroup(
+              title: 'Pictures',
+              children: [
+                ListTile(
+                  title: const Text('Picture style'),
+                  subtitle: Text(
+                    frame.hasPages
+                        ? 'Date, weather and events'
+                        : 'Collage, date, weather and events',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => PictureStyleScreen(frame: frame),
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
           SettingsGroup(
             title: 'How the server reaches it',
             children: [

@@ -327,6 +327,24 @@ class PagesData {
 
   ServerPage? page(int? id) => pages.where((p) => p.id == id).firstOrNull;
 
+  /// The page that puts widgets on a photo. Null if it was deleted.
+  ServerPage? get onPhoto {
+    final those = pages.where(
+      (p) =>
+          p.html == null &&
+          p.layout == _onPhoto.layout &&
+          p.items.length > 1 &&
+          p.items.any((i) => i.widget == PageWidget.photo),
+    );
+    return those.where((p) => p.name == _onPhoto.name).firstOrNull ??
+        those.firstOrNull;
+  }
+
+  /// To add it again
+  ServerPage get newOnPhoto => templatesWith(
+    kit,
+  ).map((t) => t.$1).firstWhere((p) => p.name == _onPhoto.name);
+
   /// Null if the server is too old for pages.
   static Future<PagesData?> load(ServerClient client) async {
     final pages = await client.pages();
@@ -544,6 +562,25 @@ class PageKit {
     return spots;
   }
 
+  /// A first setup on [page] for photos shown without one so far: as [style]
+  /// had them, if there was anything on them.
+  Spots spotsFor(ServerPage page, FrameData data, PictureStyle style) {
+    final spots = firstSpots(page, data);
+    if (!style.hasInfo) return spots;
+    final had = {
+      'core/date': style.date,
+      'core/photo-date': style.photoDate,
+      'core/weather': style.weather,
+      'core/calendar': style.events,
+    };
+    return {
+      ...spots,
+      for (final item in page.items)
+        if (item.id.isNotEmpty && had[item.widget] == false)
+          item.id: (widget: noWidget, settings: const {}),
+    };
+  }
+
   /// What the items as a frame has them still lack.
   List<PageItem> unfinished(ServerPage page, Spots spots) => [
     for (final item in onPage(page, spots).items)
@@ -646,6 +683,10 @@ List<(ServerPage, String)> templatesWith(PageKit kit) => [
     else if (kit.ownHtml)
       (page, about),
 ];
+
+final _onPhoto = pageTemplates
+    .map((t) => t.$1)
+    .firstWhere((p) => p.layout == 'photo_overlay');
 
 /// What a new page can start from, with a word about each.
 final pageTemplates = <(ServerPage, String)>[

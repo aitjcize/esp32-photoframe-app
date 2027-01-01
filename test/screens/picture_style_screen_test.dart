@@ -112,11 +112,6 @@ void main() {
     await open(tester);
     expect(find.text("Today's date"), findsOneWidget);
     expect(find.text('Collage'), findsNothing);
-    // Its own can't be chosen in the app
-    frame()['source'] = 'immich';
-    await open(tester);
-    await tap(tester, 'Collage');
-    expect(frame(), containsPair('enable_collage', true));
   });
 
   testWidgets('says that it is not for pages', (tester) async {

@@ -245,4 +245,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PictureStyleScreen), findsOneWidget);
   });
+
+  testWidgets('but not where pages have taken over from it', (tester) async {
+    server.frames.single['page_id'] = null;
+    final signedIn = ServerProvider(
+      client: server.client,
+      now: () => server.now,
+    );
+    await signedIn.connect('nas.local', 'admin', 'pw');
+    await pumpScreen(
+      tester,
+      await connectedProvider(frame),
+      const PicturePage(),
+      server: signedIn,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Image processing'), findsOneWidget);
+    expect(find.text('Picture style'), findsNothing);
+  });
 }

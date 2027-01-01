@@ -202,18 +202,9 @@ class ServerFrame {
   bool? collageOf(ServerBinding? binding) =>
       hasPages ? binding?.collage ?? style.collage : null;
 
-  /// Whether the setting of the whole frame says so for some photos: of the
-  /// frame's own source, or any on a server that has no other
-  bool get hasCollage =>
-      !hasPages ||
-      !const {
-        '',
-        'page',
-        'url_proxy',
-        'ai_generation',
-        'fractal',
-        'dla',
-      }.contains(source);
+  /// Whether it has a style for all of its pictures: pages have taken over
+  /// from that, except where there is something on them still
+  bool get hasStyle => !hasPages || style.hasInfo;
 
   /// As the app would save it
   Device get asDevice {

@@ -455,17 +455,15 @@ class _PictureStyleScreenState extends State<PictureStyleScreen> {
                     ),
                   ],
                 ),
-              // Newer servers have it with each photo source, but the frame's
-              // own is not chosen in the app
-              if (frame.hasCollage)
+              // Newer servers have it with each photo source
+              if (!frame.hasPages)
                 SettingsGroup(
                   title: 'Photos',
                   children: [
                     SwitchListTile(
                       title: const Text('Collage'),
                       subtitle: Text(
-                        '${frame.hasPages ? "For the frame's usual photos: p" : 'P'}uts '
-                        'two ${frame.portrait ? 'landscape' : 'portrait'} '
+                        'Puts two ${frame.portrait ? 'landscape' : 'portrait'} '
                         'photos together so that they fill the frame.',
                       ),
                       value: style.collage,

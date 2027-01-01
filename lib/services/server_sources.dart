@@ -307,6 +307,30 @@ class FrameSchedule {
   final Map<int, Spots> setups;
 
   bool get served => from == PicturesFrom.server;
+
+  FrameSchedule copyWith({
+    bool? collage,
+    bool? own,
+    Set<int>? albums,
+    Set<int>? kept,
+    int? page,
+    Map<int, Spots>? setups,
+  }) => FrameSchedule(
+    id: id,
+    when: when,
+    cron: cron,
+    from: from,
+    key: key,
+    order: order,
+    collage: collage ?? this.collage,
+    own: own ?? this.own,
+    albums: albums ?? this.albums,
+    kept: kept ?? this.kept,
+    prompt: prompt,
+    addresses: addresses,
+    page: page ?? this.page,
+    setups: setups ?? this.setups,
+  );
 }
 
 /// A page to show, and what is on it there.
@@ -362,58 +386,40 @@ class FrameSources {
   bool _hasUsual(FrameSchedule schedule) =>
       !schedule.own && schedules.where((s) => s.served && !s.own).length == 1;
 
+  /// This with the schedule [id] changed.
+  FrameSources _changed(
+    String id,
+    FrameSchedule Function(FrameSchedule) change,
+  ) => FrameSources(
+    frame: frame,
+    news: news,
+    schedules: [for (final s in schedules) s.id == id ? change(s) : s],
+  );
+
   /// This with [albums] of its source for the schedule [id].
   FrameSources withAlbums(ServerSources sources, String id, Set<int> albums) =>
-      FrameSources(
-        frame: frame,
-        news: news,
-        schedules: [
-          for (final s in schedules)
-            s.id != id
-                ? s
-                : FrameSchedule(
-                    id: s.id,
-                    when: s.when,
-                    cron: s.cron,
-                    key: s.key,
-                    order: s.order,
-                    collage: s.collage,
-                    own: !_hasUsual(s),
-                    albums: _with(sources, s.key, s.albums, albums),
-                    kept: _with(sources, s.key, s.kept, albums),
-                    prompt: s.prompt,
-                    addresses: s.addresses,
-                    page: s.page,
-                    setups: s.setups,
-                  ),
-        ],
+      _changed(
+        id,
+        (s) => s.copyWith(
+          own: !_hasUsual(s),
+          albums: _with(sources, s.key, s.albums, albums),
+          kept: _with(sources, s.key, s.kept, albums),
+        ),
       );
 
   /// This with [page] as set up there for the schedule [id], which shows one.
-  FrameSources withPage(String id, PageChoice page) => FrameSources(
-    frame: frame,
-    news: news,
-    schedules: [
-      for (final s in schedules)
-        s.id != id
-            ? s
-            : FrameSchedule(
-                id: s.id,
-                when: s.when,
-                cron: s.cron,
-                key: s.key,
-                order: s.order,
-                collage: s.collage,
-                own: s.own || id.isNotEmpty,
-                albums: s.albums,
-                kept: s.kept,
-                prompt: s.prompt,
-                addresses: s.addresses,
-                page: page.page,
-                setups: {...s.setups, page.page: page.spots},
-              ),
-    ],
+  FrameSources withPage(String id, PageChoice page) => _changed(
+    id,
+    (s) => s.copyWith(
+      own: s.own || id.isNotEmpty,
+      page: page.page,
+      setups: {...s.setups, page.page: page.spots},
+    ),
   );
+
+  /// This with collages [on] or off for the schedule [id].
+  FrameSources withCollage(String id, bool on) =>
+      _changed(id, (s) => s.copyWith(own: s.own || id.isNotEmpty, collage: on));
 
   /// [last] with [albums] of [key]: those of another account stay.
   static Set<int> _with(
@@ -431,6 +437,7 @@ class FrameSources {
     FramePrompt? prompt,
     List<String>? addresses,
     PageChoice? page,
+    bool? collage,
   }) => client.bindSchedule(
     frame,
     ServerBinding(
@@ -438,7 +445,7 @@ class FrameSources {
       source: sources.sourceOf(key),
       connection: sources.connectionOf(key),
       order: schedule.order,
-      collage: sources.hasPhotos(key) ? schedule.collage : null,
+      collage: sources.hasPhotos(key) ? collage ?? schedule.collage : null,
       prompt: prompt,
       addresses: addresses,
       page: page?.page,
@@ -461,6 +468,27 @@ class FrameSources {
     // The others go on with the usual ones
     if (!s.own) await _bind(client, sources, s, s.key);
     await client.setScheduleAlbums(frame, id, source, all);
+  }
+
+  /// Has the schedule [id], which shows photos, put two together or not.
+  Future<void> setCollage(
+    ServerClient client,
+    ServerSources sources,
+    String id,
+    bool on,
+  ) async {
+    if (id.isEmpty) {
+      await client.updateFrame(frame, {'enable_collage': on});
+      return;
+    }
+    final s = of(id)!;
+    if (news) await client.readFrame(frame);
+    await _bind(client, sources, s, s.key, collage: on);
+    if (s.own) return;
+    // The usual ones, which it has no more
+    await client.setScheduleAlbums(frame, id, sources.sourceOf(s.key), [
+      ...s.albums,
+    ]);
   }
 
   /// Has the server make [prompt] for the schedule [id], which shows that.

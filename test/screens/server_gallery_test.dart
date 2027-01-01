@@ -479,6 +479,162 @@ void main() {
           ..frames.single['page_id'] = null;
       });
 
+      group('with what photos had no place for', () {
+        const call = 'PUT /api/devices/4/schedules/00000001';
+        final add = find.text('Add date, weather or events');
+        Map last(String call) =>
+            server.bodies[server.calls.lastIndexOf(call)]! as Map;
+        bool changed() => server.calls.any(
+          (c) => c.startsWith('PUT') || c.startsWith('POST /api/pages'),
+        );
+        void overlay() => server.pages!.add(
+          fakePage(
+            8,
+            'Full photo',
+            layout: 'photo_overlay',
+            items: [
+              ('p', 'photo', 'core/photo'),
+              ('d', 'start', 'core/date'),
+              ('w', 'end', 'core/weather'),
+            ],
+          ),
+        );
+
+        testWidgets('is a tap away from the photos', (tester) async {
+          overlay();
+          await openServer(tester);
+          expect(find.text('Picture style'), findsNothing);
+          await tap(tester, add);
+          // To look at first
+          expect(changed(), isFalse);
+          expect(find.byType(PagePreview), findsOneWidget);
+          expect(
+            find.textContaining('This frame shows Immich'),
+            findsOneWidget,
+          );
+          expect(add, findsNothing);
+          await tap(tester, find.text('Use for frame'));
+          expect(last(call), containsPair('page_id', 8));
+          final photos =
+              ((last(call)['page_spots'] as Map)['p'] as Map)['settings']
+                  as Map;
+          expect(photos['photos'], containsPair('source', 'immich'));
+          expect(find.text('Shown by this frame'), findsOneWidget);
+        });
+
+        testWidgets('has the photos of today where it was before', (
+          tester,
+        ) async {
+          overlay();
+          server.frames.single['page_setups'] = [
+            {
+              'schedule_id': '00000001',
+              'page_id': 8,
+              'spots': {
+                'p': {
+                  'settings': {
+                    'photos': {'source': 'gallery'},
+                  },
+                },
+                'd': {'widget': 'none'},
+              },
+            },
+          ];
+          await openServer(tester);
+          await tap(tester, add);
+          await tap(tester, find.text('Use for frame'));
+          final spots = last(call)['page_spots'] as Map;
+          expect(
+            ((spots['p'] as Map)['settings'] as Map)['photos'],
+            containsPair('source', 'immich'),
+          );
+          expect(spots['d'], {'widget': 'none'});
+        });
+
+        testWidgets('brings its page back if that was deleted', (tester) async {
+          await openServer(tester);
+          await tap(tester, add);
+          expect(last('POST /api/pages')['name'], 'Full photo');
+          expect(last('POST /api/pages')['layout'], 'photo_overlay');
+          expect(server.calls.where((c) => c.startsWith('PUT')), isEmpty);
+          expect(find.byType(PagePreview), findsOneWidget);
+        });
+
+        testWidgets('says what went wrong', (tester) async {
+          overlay();
+          await openServer(tester);
+          server.failingOnce.add('GET /api/pages');
+          await tap(tester, add);
+          expect(find.text('Not added: it broke'), findsOneWidget);
+          expect(add, findsOneWidget);
+        });
+
+        testWidgets('starts as the pictures looked until now', (tester) async {
+          overlay();
+          server.frames.single.addAll({
+            'show_weather': true,
+            'weather_lat': 25.05,
+            'weather_lon': 121.53,
+          });
+          await openServer(tester);
+          // Still there to be changed
+          expect(find.text('Picture style'), findsOneWidget);
+          await tap(tester, add);
+          await tap(tester, find.text('Use for frame'));
+          final spots = last(call)['page_spots'] as Map;
+          expect(spots['d'], {'widget': 'none'});
+          expect(
+            ((spots['w'] as Map)['settings'] as Map)['place'],
+            containsPair('lat', 25.05),
+          );
+        });
+
+        testWidgets('has the albums marked meanwhile', (tester) async {
+          overlay();
+          await openServer(tester);
+          final gate = Completer<void>();
+          server.gates['GET /api/pages'] = gate.future;
+          await tester.tap(add);
+          await tester.pump();
+          await tester.tap(find.widgetWithText(FilterChip, 'Family'));
+          await tester.pump();
+          server.gates.clear();
+          gate.complete();
+          await tester.pumpAndSettle();
+          await tap(tester, find.text('Use for frame'));
+          final spots = last(call)['page_spots'] as Map;
+          expect(
+            ((spots['p'] as Map)['settings'] as Map)['photos'],
+            containsPair('album_ids', [2]),
+          );
+        });
+
+        testWidgets('is not for photos the frame does not show', (
+          tester,
+        ) async {
+          await openServer(tester);
+          await tap(tester, find.text('Immich · Home'));
+          await tap(tester, find.widgetWithText(ListTile, 'Gallery'));
+          expect(add, findsNothing);
+          expect(find.text('Collage'), findsNothing);
+        });
+
+        testWidgets('is next to the collages', (tester) async {
+          await openServer(tester);
+          final chip = find.widgetWithText(FilterChip, 'Collage');
+          bool on() => tester.widget<FilterChip>(chip).selected;
+          expect(on(), isFalse);
+          await tap(tester, chip);
+          expect(on(), isTrue);
+          expect(last(call), containsPair('collage', true));
+          expect(last(call), containsPair('source', 'immich'));
+          server.failingOnce.add(call);
+          await tap(tester, chip);
+          expect(find.textContaining('Not changed:'), findsOneWidget);
+          expect(on(), isTrue);
+        });
+      });
+
       testWidgets('which is set up before it is used', (tester) async {
         await openServer(tester);
         await tap(tester, find.text('Immich · Home'));

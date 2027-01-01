@@ -116,7 +116,7 @@ class _LookState extends State<_Look> {
               : 'How bright black and white are on the panel',
           onTap: () => openSettingsPage(context, const CalibrationPage()),
         ),
-      if (_frame case final frame?)
+      if (_frame case final frame? when frame.hasStyle)
         SettingRow(
           'Picture style',
           frame.hasPages

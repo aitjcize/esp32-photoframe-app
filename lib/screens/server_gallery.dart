@@ -434,6 +434,70 @@ class ServerGalleryState extends State<ServerGallery> {
     );
   }
 
+  void _saveCollage(bool on) {
+    final sources = _sources!, id = _schedule!;
+    setState(
+      () => _save(
+        (frame) => frame.withCollage(id, on),
+        (c, frame) => frame.setCollage(c, sources, id, on),
+      ),
+    );
+  }
+
+  /// Older firmware has no schedules to show a page on
+  bool get _canAddWidgets =>
+      _used &&
+      _frame!.frame.hasPages &&
+      _current!.id.isNotEmpty &&
+      _source != ServerSources.page;
+
+  /// Looks at the page with widgets on a photo, with the photos shown now.
+  /// Nothing changes for the frame until that is used.
+  Future<void> _addWidgets() async {
+    final id = _schedule, source = _source;
+    setState(() => _binding = true);
+    try {
+      final (data, page) = await context.read<ServerProvider>().use(
+        at: _address,
+        (c) async {
+          await _saving;
+          final data = (await PagesData.load(c))!;
+          return (data, data.onPhoto ?? await c.savePage(data.newOnPhoto));
+        },
+      );
+      if (!mounted || _schedule != id || _source != source || !_used) return;
+      // As it is by now: albums may have been marked, or not been saved
+      final frame = _frame!.frame, photos = _photosNow;
+      final style = data.frames.where((f) => f.id == frame.id).firstOrNull;
+      final known = frameDataFor(data, frame, photos);
+      final first = data.kit.firstSpots(page, known);
+      final last = _current!.setups[page.id];
+      final setup = PageOnFrame(
+        data: data,
+        frame: frame,
+        page: page,
+        // As it was the last time, but with the photos of today
+        spots: {
+          if (last == null)
+            ...data.kit.spotsFor(page, known, (style ?? frame).style)
+          else ...{
+            ...first,
+            ...last,
+          },
+          for (final item in page.items)
+            if (item.widget == PageWidget.photo) item.id: ?first[item.id],
+        },
+        photos: photos,
+      );
+      _look(ServerSources.page);
+      setState(() => _looked = setup);
+    } catch (e) {
+      _say('Not added: ${_reason(e)}');
+    } finally {
+      if (mounted) setState(() => _binding = false);
+    }
+  }
+
   /// Shows the frame [as] changed, and has the server [change] it: one after
   /// another, for the last to win.
   void _save(
@@ -1650,6 +1714,14 @@ class ServerGalleryState extends State<ServerGallery> {
                   _sourceChips(sources),
                 if (_account case final account?) _accountBar(sources, account),
                 if (_source != _none && _browsable) _albumChips(sources),
+                if (_options case final chips when chips.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Wrap(spacing: 8, children: chips),
+                    ),
+                  ),
                 if (_album case final album?
                     when !widget.forFrame && album.isGallery)
                   _albumBar(album)
@@ -1762,7 +1834,9 @@ class ServerGalleryState extends State<ServerGallery> {
               child: Text('Use for ${who.toLowerCase().substring(5)}'),
             )
           // A page has its own look: none of that is for it
-          else if (_frame case final frame? when _source != ServerSources.page)
+          else if (_frame case final frame?
+              when _source != ServerSources.page &&
+                  (frame.frame.hasStyle || _used && !_canAddWidgets))
             OutlinedButton.icon(
               onPressed: () => Navigator.push(
                 context,
@@ -1777,6 +1851,26 @@ class ServerGalleryState extends State<ServerGallery> {
       ),
     );
   }
+
+  /// What can be done with the pictures the schedule shows
+  List<Widget> get _options => [
+    if (_canAddWidgets)
+      ActionChip(
+        avatar: const Icon(Icons.add),
+        label: const Text('Add date, weather or events'),
+        onPressed: _binding ? null : _addWidgets,
+      ),
+    if (_current?.collage case final collage?
+        when _used && _sources!.hasPhotos(_source))
+      FilterChip(
+        label: const Text('Collage'),
+        tooltip:
+            'Two portrait photos share a wide space, and two landscape photos '
+            'a tall one',
+        selected: collage,
+        onSelected: _binding ? null : _saveCollage,
+      ),
+  ];
 
   /// Where a schedule that doesn't use the server gets its pictures.
   String _shows(FrameSchedule schedule) =>
