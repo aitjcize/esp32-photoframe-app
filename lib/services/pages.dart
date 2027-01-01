@@ -18,7 +18,7 @@ const pageLayouts = {
   // frame and below it on a portrait one
   'side_panel': 'Photo and panel',
   'photo_info': 'Photo and panel',
-  'photo_overlay': 'Full photo',
+  'photo_overlay': 'Photo and overlay',
   ServerPage.ownHtml: 'Your own HTML',
 };
 
@@ -740,7 +740,7 @@ final pageTemplates = <(ServerPage, String)>[
   ),
   (
     ServerPage(
-      name: 'Full photo',
+      name: 'Photo with info overlay',
       layout: 'photo_overlay',
       items: [
         _item('photo', 'photo'),

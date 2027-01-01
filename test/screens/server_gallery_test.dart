@@ -490,7 +490,7 @@ void main() {
         void overlay() => server.pages!.add(
           fakePage(
             8,
-            'Full photo',
+            'Photo with info overlay',
             layout: 'photo_overlay',
             items: [
               ('p', 'photo', 'core/photo'),
@@ -554,7 +554,7 @@ void main() {
         testWidgets('brings its page back if that was deleted', (tester) async {
           await openServer(tester);
           await tap(tester, add);
-          expect(last('POST /api/pages')['name'], 'Full photo');
+          expect(last('POST /api/pages')['name'], 'Photo with info overlay');
           expect(last('POST /api/pages')['layout'], 'photo_overlay');
           expect(server.calls.where((c) => c.startsWith('PUT')), isEmpty);
           expect(find.byType(PagePreview), findsOneWidget);

@@ -306,7 +306,7 @@ void main() {
     await open(tester);
     await tap(tester, find.text('Morning'));
     await tap(tester, find.text('Layout'));
-    await tap(tester, find.text('Full photo'));
+    await tap(tester, find.text('Photo and overlay'));
     expect(find.text('This layout has no place for Values.'), findsOneWidget);
     // And back again it is there
     await tap(tester, find.text('Layout'));

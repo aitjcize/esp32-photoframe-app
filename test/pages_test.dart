@@ -80,7 +80,7 @@ void main() {
           for (final i in page.items)
             if (i.widget == 'core/calendar') page.name: i.settings['max'],
       };
-      expect(events['Full photo'], 3);
+      expect(events['Photo with info overlay'], 3);
       expect(events['Day at a glance'], 3);
       expect(events['Photo with info panel'], isNull, reason: 'the usual five');
     });
