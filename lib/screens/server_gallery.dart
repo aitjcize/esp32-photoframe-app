@@ -79,7 +79,7 @@ class ServerGalleryState extends State<ServerGallery> {
   /// The frame's schedule looked at
   String? _schedule;
 
-  /// The changes to the frame's albums under way, and the last of them
+  /// The changes to the frame's albums or page under way, and the last of them
   int _saves = 0;
   Future<void> _saving = Future.value();
 
@@ -397,28 +397,47 @@ class ServerGalleryState extends State<ServerGallery> {
     });
   }
 
-  /// One after another, for the last to win.
   void _saveAlbums(Set<int> albums) {
+    final sources = _sources!, id = _schedule!;
+    _save(
+      (frame) => frame.withAlbums(sources, id, albums),
+      (c, frame) => frame.setAlbums(c, sources, id, albums),
+    );
+  }
+
+  void _savePage(PageChoice page) {
+    final sources = _sources!, id = _schedule!;
+    setState(
+      () => _save(
+        (frame) => frame.withPage(id, page),
+        (c, frame) => frame.setPage(c, sources, id, page),
+      ),
+    );
+  }
+
+  /// Shows the frame [as] changed, and has the server [change] it: one after
+  /// another, for the last to win.
+  void _save(
+    FrameSources Function(FrameSources) as,
+    Future<void> Function(ServerClient, FrameSources) change,
+  ) {
     final server = context.read<ServerProvider>();
     final messenger = ScaffoldMessenger.of(context);
-    final sources = _sources!, id = _schedule!, address = _address;
+    final address = _address;
     if (_saves++ == 0) {
       _saved = _frame;
       _unsaved = false;
     }
-    _frame = _frame!.withAlbums(sources, id, albums);
+    _frame = as(_frame!);
     _saving = _saving.then((_) async {
       // Not as shown: a change before this one may have failed
       final now = _saved!;
       try {
-        await server.use(
-          at: address,
-          (c) => now.setAlbums(c, sources, id, albums),
-        );
-        _saved = now.withAlbums(sources, id, albums);
+        await server.use(at: address, (c) => change(c, now));
+        _saved = as(now);
       } catch (e) {
         _unsaved = true;
-        // Also when the screen is gone: it said the albums were changed
+        // Also when the screen is gone: it showed the change
         messenger
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(content: Text('Not changed: ${_reason(e)}')));
@@ -1052,16 +1071,6 @@ class ServerGalleryState extends State<ServerGallery> {
               : null,
         ),
       ),
-    );
-  }
-
-  Future<void> _changePage() async {
-    final frame = _frame!, sources = _sources!, id = _schedule!, who = _who;
-    final page = await _askPage();
-    if (page == null || !mounted) return;
-    await _tell(
-      (c) => frame.setPage(c, sources, id, page),
-      '$who shows it from its next picture on',
     );
   }
 
@@ -1931,10 +1940,12 @@ class ServerGalleryState extends State<ServerGallery> {
     if (_source == ServerSources.page && _used) {
       final now = _current!;
       return PageShown(
+        key: ValueKey(_schedule),
         frame: _frame!.frame,
         page: now.page,
-        spots: now.setups[now.page] ?? const {},
-        onChange: _binding ? null : _changePage,
+        setups: now.setups,
+        onChange: _binding ? null : _savePage,
+        onEdited: _load,
       );
     }
     if (_source == ServerSources.ai && _used) {

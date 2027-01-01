@@ -7,6 +7,7 @@ import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/gallery_screen.dart';
 import 'package:esp32_photoframe_app/screens/photo_view.dart';
 import 'package:esp32_photoframe_app/screens/picture_style_screen.dart';
+import 'package:esp32_photoframe_app/screens/page_setup_screen.dart';
 import 'package:esp32_photoframe_app/screens/server_gallery.dart';
 import 'package:esp32_photoframe_app/screens/server_screen.dart';
 import 'package:esp32_photoframe_app/services/server_sources.dart';
@@ -499,36 +500,204 @@ void main() {
         expect(find.byType(PagePreview), findsOneWidget);
       });
 
-      testWidgets('which can be changed', (tester) async {
-        server.frames.single
-          ..['schedule_bindings'] = [
-            {'schedule_id': '00000001', 'source': 'page', 'page_id': 3},
-          ]
-          ..['page_setups'] = [
-            {
-              'schedule_id': '00000001',
-              'page_id': 3,
-              'spots': {
-                'd': {'widget': 'none'},
-              },
+      group('set up in place', () {
+        const call = 'PUT /api/devices/4/schedules/00000001';
+        Finder row(String text) => find.widgetWithText(ListTile, text);
+        Finder toggle(String widget) =>
+            find.descendant(of: row(widget), matching: find.byType(Switch));
+        bool on(WidgetTester tester, String widget) =>
+            tester.widget<Switch>(toggle(widget)).value;
+        List<Map> sent() => [
+          for (final (i, c) in server.calls.indexed)
+            if (c == call) server.bodies[i]! as Map,
+        ];
+        const gallery = {
+          'settings': {
+            'photos': {'source': 'gallery'},
+          },
+        };
+        void shows(int page, Map<int, Map<String, Object?>> setups) {
+          server.frames.single
+            ..['schedule_bindings'] = [
+              {'schedule_id': '00000001', 'source': 'page', 'page_id': page},
+            ]
+            ..['page_setups'] = [
+              for (final MapEntry(:key, :value) in setups.entries)
+                {'schedule_id': '00000001', 'page_id': key, 'spots': value},
+            ];
+        }
+
+        setUp(() {
+          server.pages!.addAll([
+            fakePage(
+              5,
+              'Evening',
+              items: [
+                ('p', 'cards', 'core/photo'),
+                ('w', 'cards', 'core/weather'),
+              ],
+            ),
+          ]);
+          shows(3, {
+            3: {'p': gallery},
+          });
+        });
+
+        testWidgets('a widget is turned off and on at once', (tester) async {
+          await openServer(tester);
+          expect(find.byType(PagePreview), findsOneWidget);
+          expect(find.text('Change'), findsNothing);
+          // Shown before the server has it, and the last one wins
+          final gate = Completer<void>();
+          server.gates[call] = gate.future;
+          await tester.ensureVisible(toggle('Photo'));
+          await tester.pumpAndSettle();
+          await tester.tap(toggle('Date'));
+          await tester.pumpAndSettle();
+          expect(on(tester, 'Date'), isFalse);
+          await tester.tap(toggle('Photo'));
+          await tester.pumpAndSettle();
+          expect(on(tester, 'Photo'), isFalse);
+          gate.complete();
+          server.gates.clear();
+          await tester.pumpAndSettle();
+          expect(sent().last['page_id'], 3);
+          expect(sent().last['page_spots'], {
+            'p': {'widget': 'none'},
+            'd': {'widget': 'none'},
+          });
+          // With the photos it had
+          await tap(tester, toggle('Photo'));
+          expect((sent().last['page_spots'] as Map)['p'], gallery);
+          expect(find.byType(PageSetupScreen), findsNothing);
+        });
+
+        testWidgets('a change that failed is taken back', (tester) async {
+          await openServer(tester);
+          server.failingOnce.add(call);
+          await tap(tester, toggle('Date'));
+          expect(find.textContaining('Not changed:'), findsOneWidget);
+          expect(on(tester, 'Date'), isTrue);
+        });
+
+        testWidgets('a widget is opened alone', (tester) async {
+          shows(3, {
+            3: {
+              'd': {'widget': 'none'},
             },
-          ];
-        await openServer(tester);
-        expect(
-          find.text('Not everything on it is set up yet.'),
-          findsOneWidget,
-        );
-        await tap(tester, find.text('Change'));
-        await tap(tester, find.widgetWithText(ListTile, 'Photo'));
-        await tap(tester, find.widgetWithText(ListTile, 'Photos'));
-        await tap(tester, find.text('Done'));
-        await tap(tester, find.text('Done'));
-        final call = server.calls.lastIndexOf(
-          'PUT /api/devices/4/schedules/00000001',
-        );
-        final spots = (server.bodies[call]! as Map)['page_spots'] as Map;
-        expect(spots['d'], {'widget': 'none'});
-        expect(spots['p'], contains('settings'));
+          });
+          await openServer(tester);
+          expect(find.text('Photos: to be chosen'), findsOneWidget);
+          await tap(tester, row('Photo'));
+          expect(find.widgetWithText(AppBar, 'Photo'), findsOneWidget);
+          // Back is where it was opened
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          expect(find.byType(PageSetupScreen), findsNothing);
+          await tap(tester, row('Photo'));
+          await tap(tester, row('Photos'));
+          await tap(tester, find.text('Done'));
+          await tap(tester, find.text('Done'));
+          expect(find.byType(PageSetupScreen), findsNothing);
+          final spots = sent().single['page_spots'] as Map;
+          expect(spots['d'], {'widget': 'none'});
+          expect(spots['p'], contains('settings'));
+        });
+
+        testWidgets('what a widget needs is asked for before', (tester) async {
+          shows(5, {
+            5: {
+              'p': gallery,
+              'w': {'widget': 'none'},
+            },
+          });
+          await openServer(tester);
+          await tap(tester, toggle('Weather'));
+          expect(find.widgetWithText(AppBar, 'Weather'), findsOneWidget);
+          expect(find.text('Needed for this widget'), findsOneWidget);
+          expect(
+            tester
+                .widget<TextButton>(find.widgetWithText(TextButton, 'Done'))
+                .enabled,
+            isFalse,
+          );
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          expect(on(tester, 'Weather'), isFalse);
+          expect(sent(), isEmpty);
+        });
+
+        testWidgets('goes on to what else is missing', (tester) async {
+          shows(5, {5: const {}});
+          await openServer(tester);
+          await tap(tester, row('Photo'));
+          await tap(tester, row('Photos'));
+          await tap(tester, find.text('Done'));
+          await tap(tester, find.text('Next'));
+          expect(find.widgetWithText(AppBar, 'Weather'), findsOneWidget);
+          await tap(tester, find.text('Show on this frame'));
+          await tap(tester, find.text('Done'));
+          expect(find.byType(PageSetupScreen), findsNothing);
+          expect(sent().single['page_spots'], {
+            'p': isA<Map<String, Object?>>(),
+            'w': {'widget': 'none'},
+          });
+        });
+
+        testWidgets('a page without settings opens as it is shown', (
+          tester,
+        ) async {
+          shows(5, const {});
+          await openServer(tester);
+          expect(on(tester, 'Weather'), isTrue);
+          await tap(tester, row('Weather'));
+          expect(find.text('Needed for this widget'), findsOneWidget);
+        });
+
+        testWidgets('another page it had before is shown at once', (
+          tester,
+        ) async {
+          const weather = {'widget': 'none'};
+          shows(3, {
+            3: {'p': gallery},
+            5: {'p': gallery, 'w': weather},
+          });
+          await openServer(tester);
+          await tap(tester, row('Page'));
+          await tap(tester, row('Evening'));
+          expect(find.byType(PageSetupScreen), findsNothing);
+          expect(sent().single['page_id'], 5);
+          expect(sent().single['page_spots'], {'p': gallery, 'w': weather});
+          expect(row('Evening'), findsOneWidget);
+        });
+
+        testWidgets('a page new to it is set up first', (tester) async {
+          const photos = {
+            'settings': {
+              'photos': {'source': 'immich', 'connection_id': 3},
+            },
+          };
+          shows(3, {
+            3: {'p': photos},
+          });
+          await openServer(tester);
+          await tap(tester, row('Page'));
+          await tap(tester, row('Evening'));
+          expect(find.byType(PageSetupScreen), findsOneWidget);
+          expect(sent(), isEmpty);
+          await tap(tester, find.text('Done'));
+          expect(sent().single['page_id'], 5);
+          // With the photos of the page before
+          expect((sent().single['page_spots'] as Map)['p'], photos);
+        });
+
+        testWidgets('the page itself is edited', (tester) async {
+          await openServer(tester);
+          await tap(tester, row('Edit page'));
+          await tester.enterText(find.byType(TextField).first, 'Breakfast');
+          await tap(tester, find.text('Save'));
+          expect(row('Breakfast'), findsOneWidget);
+        });
       });
     });
 

@@ -420,16 +420,19 @@ void main() {
           builder: (_, now, _) => PageShown(
             frame: now,
             page: 2,
-            spots: const {
-              'v': (
-                widget: null,
-                settings: {
-                  'title': 'Inside',
-                  'entities': ['sensor.attic'],
-                },
-              ),
+            setups: const {
+              2: {
+                'v': (
+                  widget: null,
+                  settings: {
+                    'title': 'Inside',
+                    'entities': ['sensor.attic'],
+                  },
+                ),
+              },
             },
-            onChange: () {},
+            onChange: (_) {},
+            onEdited: () {},
           ),
         ),
       ),
@@ -437,7 +440,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('House'), findsOneWidget);
-    expect(find.textContaining('set up yet'), findsNothing);
+    expect(find.textContaining('to be chosen'), findsNothing);
     server.pages = [
       fakePage(
         2,
@@ -451,7 +454,7 @@ void main() {
     frame.value = ServerFrame.fromJson(const {'id': 4});
     await tester.pumpAndSettle();
     expect(find.text('Home'), findsOneWidget);
-    expect(find.textContaining('set up yet'), findsOneWidget);
+    expect(find.text('Place: to be chosen'), findsOneWidget);
   });
 
   testWidgets('needs a page first', (tester) async {

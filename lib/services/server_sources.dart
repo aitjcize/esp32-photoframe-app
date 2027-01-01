@@ -389,6 +389,32 @@ class FrameSources {
         ],
       );
 
+  /// This with [page] as set up there for the schedule [id], which shows one.
+  FrameSources withPage(String id, PageChoice page) => FrameSources(
+    frame: frame,
+    news: news,
+    schedules: [
+      for (final s in schedules)
+        s.id != id
+            ? s
+            : FrameSchedule(
+                id: s.id,
+                when: s.when,
+                cron: s.cron,
+                key: s.key,
+                order: s.order,
+                collage: s.collage,
+                own: s.own || id.isNotEmpty,
+                albums: s.albums,
+                kept: s.kept,
+                prompt: s.prompt,
+                addresses: s.addresses,
+                page: page.page,
+                setups: {...s.setups, page.page: page.spots},
+              ),
+    ],
+  );
+
   /// [last] with [albums] of [key]: those of another account stay.
   static Set<int> _with(
     ServerSources sources,

@@ -8,8 +8,8 @@ import '../services/pages.dart';
 import '../services/server_sources.dart';
 import '../widgets/connect_home.dart';
 import '../widgets/dialogs.dart';
-import '../widgets/page_preview.dart';
 import '../widgets/page_scaffold.dart';
+import '../widgets/page_setup.dart';
 import '../widgets/settings_group.dart';
 import '../widgets/sheets.dart';
 import '../widgets/widget_settings.dart';
@@ -24,6 +24,7 @@ class PageSetupScreen extends StatefulWidget {
     this.page,
     this.setups = const {},
     this.photos,
+    this.pick,
   });
 
   final ServerFrame frame;
@@ -34,6 +35,9 @@ class PageSetupScreen extends StatefulWidget {
 
   /// What it showed until now, for the photos on a page that is new to it
   final Map<String, dynamic>? photos;
+
+  /// The ID of the one item to set up, instead of the whole page
+  final String? pick;
 
   @override
   State<PageSetupScreen> createState() => _PageSetupScreenState();
@@ -50,7 +54,7 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
   final _wasOn = <String, Spot>{};
 
   /// The ID of the item whose settings are shown
-  String? _picked;
+  late String? _picked = widget.pick;
   String? _problem;
   bool _changed = false;
 
@@ -86,17 +90,18 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
   ServerPage? get _shown => _data?.page(_page);
   Spots get _spots => _setups[_page] ?? const {};
 
-  FrameData get _known {
-    final data = frameDataOf(
-      _data!.frames.where((f) => f.id == widget.frame.id).firstOrNull ??
-          widget.frame,
-      _data!.frames,
-    );
-    return (photos: widget.photos, place: data.place, calendar: data.calendar);
-  }
+  PageOnFrame get _setup => PageOnFrame(
+    data: _data!,
+    frame: widget.frame,
+    page: _shown!,
+    spots: _spots,
+    photos: widget.photos,
+  );
 
-  void _start(int page) =>
-      _setups[page] ??= _kit.firstSpots(_data!.page(page)!, _known);
+  void _start(int page) => _setups[page] ??= _kit.firstSpots(
+    _data!.page(page)!,
+    frameDataFor(_data!, widget.frame, widget.photos),
+  );
 
   void _choose(int page) {
     _page = page;
@@ -106,13 +111,16 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
     _start(page);
   }
 
-  void _put(String id, Spot spot) => setState(() {
-    _setups[_page!] = {..._spots, id: spot};
+  void _put(String id, Spot spot) => _set({..._spots, id: spot});
+  void _set(Spots spots) => setState(() {
+    _setups[_page!] = spots;
     _changed = true;
   });
 
   Future<void> _leave() async {
-    if (_picked != null) return setState(() => _picked = null);
+    if (_picked != null && widget.pick == null) {
+      return setState(() => _picked = null);
+    }
     final yes = await confirm(
       context,
       title: 'Discard your changes?',
@@ -163,41 +171,13 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
   }
 
   void _turn(PageItem item, bool on) {
-    if (!on) {
-      final spot = _spots[item.id];
-      // Another widget was put there through the API: this leads back to its own
-      if (spot?.widget == null || spot?.widget == item.widget) {
-        _wasOn[item.id] = spot ?? (widget: null, settings: const {});
-      }
-      return _put(item.id, (widget: noWidget, settings: const {}));
-    }
-    final widget = _kit.widget(item.widget);
-    final spot =
-        _wasOn[item.id] ??
-        spotWith(item, item.widget, {
-          if (widget != null) ...settingsFor(widget, _known),
-          ...item.settings,
-        });
-    _put(item.id, spot);
+    _set(_setup.turned(item, on, _wasOn));
     // It can't be shown before that is chosen
-    final now = item.copyWith(settings: {...item.settings, ...spot.settings});
-    if (_missing(now).isNotEmpty) setState(() => _picked = item.id);
+    final now = _setup.now(item);
+    if (on && now != null && _setup.missing(now).isNotEmpty) {
+      setState(() => _picked = item.id);
+    }
   }
-
-  Set<String> _missing(PageItem item) => {
-    for (final s in missingOf(
-      _kit.widget(item.widget)?.settings ?? const [],
-      item.settings,
-    ))
-      s.key,
-  };
-
-  /// A placeholder is called what the page calls it, whatever is there
-  String _title(PageItem item) => !item.open
-      ? _kit.nameOf(item.widget)
-      : item.label.isEmpty
-      ? 'Any widget'
-      : item.label;
 
   /// Puts another widget in a placeholder.
   Future<void> _fill(ServerPage page, PageItem item, String now) async {
@@ -209,7 +189,7 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
     final id = await pickWidget(
       context,
       _data!,
-      _title(item),
+      _setup.title(item),
       choices,
       now: now,
       first: {noWidget: 'Nothing'},
@@ -222,123 +202,29 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
       widget == null
           ? (widget: item.widget.isEmpty ? null : noWidget, settings: const {})
           : spotWith(item, id, {
-              ...settingsFor(widget, _known),
+              ...settingsFor(widget, _setup.known),
               if (id == item.widget) ...item.settings,
             }),
     );
   }
 
-  /// Whether there is anything to set up
-  bool _opens(PageItem item) =>
-      item.open || (_kit.widget(item.widget)?.settings.isNotEmpty ?? false);
-
-  /// Whether [item] is off and of a Home Assistant there isn't
-  bool _lacksHome(ServerPage page, PageItem item) {
-    final own = _kit.widget(item.widget);
-    return !item.open &&
-        own != null &&
-        !_kit.offers(own) &&
-        _kit.onSpot(page, item, _spots[item.id]) == null;
-  }
-
-  Widget _row(ServerPage page, PageItem item) {
-    final now = _kit.onSpot(page, item, _spots[item.id]);
-    final widget = now == null ? null : _kit.widget(now.widget);
-    final missing = now == null ? const <String>{} : _missing(now);
-    final todo = widget?.settings
-        .where((s) => missing.contains(s.key))
-        .firstOrNull;
-    final about = now == null
-        ? (item.open ? 'Nothing' : 'Not shown')
-        : todo != null
-        ? '${todo.label}: to be chosen'
-        : !item.open
-        ? itemAbout(now)
-        : now.widget.isEmpty
-        ? 'Nothing yet'
-        : [
-            _kit.nameOf(now.widget),
-            itemAbout(now),
-          ].where((t) => t.isNotEmpty).join(': ');
-    final error = todo == null ? null : Theme.of(context).colorScheme.error;
-    final there = now ?? item, name = _title(there);
-    final empty = item.open && (now?.widget ?? '').isEmpty;
-    final opens = _opens(there);
-    return ListTile(
-      leading: Opacity(
-        opacity: now == null && !item.open ? 0.5 : 1,
-        child: Icon(empty ? Icons.add_box_outlined : widgetIcon(there.widget)),
-      ),
-      title: Text(name),
-      subtitle: about.isEmpty
-          ? null
-          : Text(about, maxLines: 1, overflow: TextOverflow.ellipsis),
-      textColor: error,
-      iconColor: error,
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 8,
-        children: [
-          if (item.zone != 'photo' && !item.open)
-            Semantics(
-              label: 'Show $name',
-              child: Switch(
-                value: now != null,
-                onChanged: (on) => _turn(item, on),
-              ),
-            ),
-          SizedBox(
-            width: 24,
-            child: opens ? const Icon(Icons.chevron_right) : null,
-          ),
-        ],
-      ),
-      onTap: now != null && !opens
-          ? null
-          : () {
-              if (now == null && !item.open) _turn(item, true);
-              if (opens) setState(() => _picked = item.id);
-            },
-    );
-  }
-
   List<Widget> _options(ServerPage page) {
-    final own = page.items.where((i) => i.id == _picked).firstOrNull;
+    final setup = _setup, own = setup.itemOf(_picked);
     if (own == null) {
       return [
-        SettingsGroup(
-          children: [
-            ListTile(
-              title: const Text('Page'),
-              subtitle: Text(page.name),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: _choosePage,
-            ),
-          ],
-        ),
-        SettingsGroup(
-          title: 'Widgets on this frame',
-          children: [
-            for (final item in page.items)
-              if (!_lacksHome(page, item)) _row(page, item),
-          ],
-        ),
-        SettingsGroup(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: const Text('Edit page'),
-              subtitle: const Text(
-                'Add, swap or move widgets, for every frame with this page',
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _editPage(page),
-            ),
-          ],
+        PageSetupOptions(
+          setup: setup,
+          onChoosePage: _choosePage,
+          onTurn: _turn,
+          onOpen: (item) {
+            if (setup.now(item) == null && !item.open) _turn(item, true);
+            setState(() => _picked = item.id);
+          },
+          onEditPage: () => _editPage(page),
         ),
       ];
     }
-    final now = _kit.onSpot(page, own, _spots[own.id]);
+    final now = setup.now(own);
     final widget = now == null ? null : _kit.widget(now.widget);
     return [
       if (own.open)
@@ -374,7 +260,7 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
             key: ValueKey('${own.id} ${now.widget}'),
             settings: widget.settings,
             values: now.settings,
-            missing: _missing(now),
+            missing: setup.missing(now),
             onChanged: (settings) =>
                 _put(own.id, spotWith(own, now.widget, settings)),
           ),
@@ -384,7 +270,6 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
 
   Widget _body() {
     final data = _data, page = _shown;
-    final theme = Theme.of(context);
     if (_error case final error?) return LoadProblem(error, onRetry: _load);
     if (_old || (data != null && data.pages.isEmpty)) {
       return Center(
@@ -411,69 +296,51 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
         ],
       );
     }
-    final shown = _kit.onPage(page, _spots);
-    return PageStage(
-      preview: PagePreview(
-        panel: panelOf(widget.frame) ?? panelsOf(const []).values.first,
-        page: shown,
-        picked: _picked,
-        onPick: (id) => setState(() => _picked = id),
-        // The picture may still be of the page before
-        canPick: (item) {
-          final own = page.items.where((i) => i.id == item.id).firstOrNull;
-          final now = own == null
-              ? null
-              : _kit.onSpot(page, own, _spots[own.id]);
-          return now != null && _opens(now) || (own?.open ?? false);
-        },
-        nameOf: _title,
-        onProblem: (problem) => setState(() => _problem = problem),
-      ),
-      note: _problem == null && _kit.unfinished(page, _spots).isEmpty
-          ? null
-          : Text(
-              _problem ?? 'With examples where something is still to be chosen',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: _problem == null
-                    ? theme.colorScheme.onSurfaceVariant
-                    : theme.colorScheme.error,
-              ),
-            ),
-      options: ListView(
-        key: ValueKey((_page, _picked)),
-        padding: const EdgeInsets.only(top: 4, bottom: 32),
-        children: _options(page),
-      ),
+    return PageSetupStage(
+      setup: _setup,
+      picked: _picked,
+      onPick: (id) => setState(() => _picked = id),
+      problem: _problem,
+      onProblem: (problem) => setState(() => _problem = problem),
+      options: _options(page),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final page = _shown;
-    final own = page?.items.where((i) => i.id == _picked).firstOrNull;
+    final setup = page == null ? null : _setup;
+    final own = setup?.itemOf(_picked);
+    final todo = setup?.unfinished ?? const [];
+    // Set up alone, with something left to do elsewhere on the page
+    final next =
+        widget.pick != null &&
+            own != null &&
+            todo.isNotEmpty &&
+            !todo.any((i) => i.id == own.id)
+        ? todo.first.id
+        : null;
     return PopScope(
-      canPop: _picked == null && !_changed,
+      canPop: (_picked == null || widget.pick != null) && !_changed,
       onPopInvokedWithResult: (popped, _) {
         if (!popped) _leave();
       },
       child: PageScaffold(
         appBar: AppBar(
           title: Text(
-            own == null
-                ? 'Page'
-                : _title(_kit.onSpot(page!, own, _spots[own.id]) ?? own),
+            own == null ? 'Page' : setup!.title(setup.now(own) ?? own),
           ),
           actions: [
             TextButton(
-              onPressed:
-                  page == null || _kit.unfinished(page, _spots).isNotEmpty
+              onPressed: next != null
+                  ? () => setState(() => _picked = next)
+                  : page == null || todo.isNotEmpty
                   ? null
                   : () => Navigator.pop<PageChoice>(context, (
                       page: page.id,
                       spots: _spots,
                     )),
-              child: const Text('Done'),
+              child: Text(next != null ? 'Next' : 'Done'),
             ),
           ],
         ),
