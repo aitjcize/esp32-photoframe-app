@@ -29,6 +29,7 @@ class PageSetupScreen extends StatefulWidget {
     this.page,
     this.setups = const {},
     this.photos,
+    this.known,
     this.pick,
     this.unsaved = false,
     this.onShow,
@@ -42,6 +43,9 @@ class PageSetupScreen extends StatefulWidget {
 
   /// What it showed until now, for the photos on a page that is new to it
   final Map<String, dynamic>? photos;
+
+  /// What was on the page it showed until now, if it was one
+  final FrameData? known;
 
   /// The ID of the one item to set up, instead of the whole page
   final String? pick;
@@ -112,14 +116,28 @@ class _PageSetupScreenState extends State<PageSetupScreen> {
     page: _shown!,
     spots: _spots,
     photos: widget.photos,
+    before: _known,
   );
+
+  /// What a page that is new to the frame starts with: what was on those
+  /// before it here
+  late FrameData? _known = widget.known;
 
   void _start(int page) => _setups[page] ??= _kit.firstSpots(
     _data!.page(page)!,
-    frameDataFor(_data!, widget.frame, widget.photos),
+    _known ?? frameDataFor(_data!, widget.frame, widget.photos),
   );
 
   void _choose(int page) {
+    if (_shown != null) {
+      final now = _setup.known;
+      _known = (
+        // What the schedule showed without a page goes first
+        photos: widget.photos ?? now.photos,
+        place: now.place,
+        calendar: now.calendar,
+      );
+    }
     _page = page;
     _picked = null;
     _problem = null;

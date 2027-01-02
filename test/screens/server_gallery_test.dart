@@ -1119,6 +1119,45 @@ void main() {
           );
         });
 
+        testWidgets('another page starts with what is on this one', (
+          tester,
+        ) async {
+          const weather = {
+            'settings': {
+              'place': {'lat': 25.05, 'lon': 121.53, 'name': 'Taipei'},
+            },
+          };
+          server.pages = [
+            ...?server.pages,
+            fakePage(
+              6,
+              'Noon',
+              items: [
+                ('p2', 'cards', 'core/photo'),
+                ('w2', 'cards', 'core/weather'),
+              ],
+            ),
+          ];
+          // The place of another page comes first in what is known of it
+          shows(5, {
+            1: {
+              'x': {
+                'settings': {
+                  'place': {'lat': 51.5, 'lon': 0, 'name': 'London'},
+                },
+              },
+            },
+            5: {'p': gallery, 'w': weather},
+          });
+          await openServer(tester);
+          await tap(tester, chip('Noon'));
+          // Also when it is turned on only then
+          await tap(tester, toggle('Weather'));
+          await tap(tester, toggle('Weather'));
+          await tap(tester, find.text('Use for frame'));
+          expect(sent().single['page_spots'], {'p2': gallery, 'w2': weather});
+        });
+
         testWidgets('a page looked at is changed before it is used', (
           tester,
         ) async {

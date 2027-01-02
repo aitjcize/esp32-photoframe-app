@@ -139,13 +139,23 @@ class _PageShownState extends State<PageShown> {
 
   int? get _shown => widget.shown ? widget.page : null;
 
-  PageOnFrame _at(ServerPage page, Spots spots) => PageOnFrame(
-    data: _data!,
-    frame: widget.frame,
-    page: page,
-    spots: spots,
-    photos: _own?.photosNow ?? widget.photos,
-  );
+  PageOnFrame _at(ServerPage page, Spots spots) {
+    final shown = _own?.known;
+    return PageOnFrame(
+      data: _data!,
+      frame: widget.frame,
+      page: page,
+      spots: spots,
+      photos: _own?.photosNow ?? widget.photos,
+      before: shown == null
+          ? null
+          : (
+              photos: shown.photos ?? widget.photos,
+              place: shown.place,
+              calendar: shown.calendar,
+            ),
+    );
+  }
 
   /// The page shown
   PageOnFrame? get _own {
@@ -200,6 +210,7 @@ class _PageShownState extends State<PageShown> {
           setups: {...widget.setups, now.page.id: spots ?? now.spots},
           // The same ones, until others are picked
           photos: now.photosNow ?? now.photos,
+          known: now.known,
           pick: pick,
           unsaved: spots != null,
           onShow: looking

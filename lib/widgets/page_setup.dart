@@ -15,6 +15,7 @@ class PageOnFrame {
     required this.page,
     required this.spots,
     this.photos,
+    this.before,
   });
 
   final PagesData data;
@@ -24,6 +25,9 @@ class PageOnFrame {
 
   /// For a photo that is new to it
   final Map<String, dynamic>? photos;
+
+  /// What was on the pages looked at before this one
+  final FrameData? before;
 
   PageKit get kit => data.kit;
   PagePanel get panel => panelOf(frame) ?? panelsOf(const []).values.first;
@@ -38,7 +42,16 @@ class PageOnFrame {
   /// [item] as it is there, null if it is off
   PageItem? now(PageItem item) => kit.onSpot(page, item, spots[item.id]);
 
-  FrameData get known => frameDataFor(data, frame, photos);
+  /// What a widget that is new to the frame starts with, also on another page:
+  /// what it shows already
+  FrameData get known {
+    final first = before ?? frameDataFor(data, frame, photos);
+    return (
+      photos: _now('photos', ready: true) ?? first.photos,
+      place: _now('place', ready: true) ?? first.place,
+      calendar: _now('calendar', ready: true) ?? first.calendar,
+    );
+  }
 
   Set<String> missing(PageItem item) => {
     for (final s in missingOf(
@@ -94,13 +107,19 @@ class PageOnFrame {
   }
 
   /// Where the photos on it are from, if it has any
-  Map<String, dynamic>? get photosNow {
+  Map<String, dynamic>? get photosNow => _now('photos');
+
+  /// The first setting of this [type] on it that is chosen, if [ready] also
+  /// with all it needs
+  Map<String, dynamic>? _now(String type, {bool ready = false}) {
     for (final item in shown.items) {
       for (final s in kit.widget(item.widget)?.settings ?? const []) {
-        if (s.type != 'photos') continue;
-        if (item.settings[s.key] case final Map<String, dynamic> photos
-            when (photos['source'] as String? ?? '').isNotEmpty) {
-          return photos;
+        if (s.type != type) continue;
+        if (ready && missingOf([s], item.settings).isNotEmpty) continue;
+        if (item.settings[s.key] case final Map<String, dynamic> chosen
+            when type != 'photos' ||
+                (chosen['source'] as String? ?? '').isNotEmpty) {
+          return chosen;
         }
       }
     }

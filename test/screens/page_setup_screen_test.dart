@@ -194,6 +194,71 @@ void main() {
     });
   });
 
+  testWidgets('starts another page with what is on this one', (tester) async {
+    server.pages = [
+      ...?server.pages,
+      fakePage(3, 'Plain', items: [('d', 'cards', 'core/date')]),
+      fakePage(
+        4,
+        'Evening',
+        items: [
+          ('p2', 'cards', 'core/photo'),
+          ('w2', 'cards', 'core/weather'),
+          ('c2', 'cards', 'core/calendar'),
+        ],
+      ),
+    ];
+    final on = spotsFrom({
+      'p': {
+        'settings': {
+          'photos': {
+            'source': 'immich',
+            'connection_id': 3,
+            'album_ids': [2],
+          },
+        },
+      },
+      'w': {
+        'settings': {
+          'place': {'lat': 25.05, 'lon': 121.53, 'name': 'Taipei'},
+        },
+      },
+      'c': {
+        'settings': {
+          'calendar': {'id': 'fam', 'connection_id': 8},
+        },
+      },
+    });
+    Future<void> to(String page) async {
+      await tap(tester, row('Page'));
+      await tap(tester, find.text(page));
+    }
+
+    // It had another place once
+    (server.frames.first as Map)['page_setups'] = [
+      {
+        'page_id': 9,
+        'spots': {
+          'x': {
+            'settings': {
+              'place': {'lat': 51.5, 'lon': 0, 'name': 'London'},
+            },
+          },
+        },
+      },
+    ];
+    await open(tester, page: 1, setups: {1: on});
+    // Also after a look at one that has none of them
+    await to('Plain');
+    await to('Evening');
+    await tap(tester, find.text('Done'));
+    expect(chosen!.page, 4);
+    expect(spotsJson(chosen!.spots), {
+      for (final MapEntry(:key, :value) in spotsJson(on).entries)
+        '${key}2': value,
+    });
+  });
+
   testWidgets('picks photos as for a schedule', (tester) async {
     await open(
       tester,
