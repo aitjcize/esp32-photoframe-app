@@ -693,13 +693,16 @@ class ServerClient {
 
   /// The settings the server keeps for [frame], empty if it has none yet, with
   /// the URLs in them that are its own, how the frame makes its pictures and
-  /// what its colors look like.
+  /// what its colors look like, whether the frame has yet to get some, and
+  /// which version of them it is.
   Future<
     ({
       Map<String, dynamic> config,
       Set<String> urls,
       Map<String, dynamic>? processing,
       Map<String, dynamic>? palette,
+      bool undelivered,
+      Object? version,
     })
   >
   storedConfig(ServerFrame frame) async {
@@ -712,6 +715,8 @@ class ServerClient {
       urls: {for (final u in json['server_urls'] as List? ?? const []) '$u'},
       processing: json['processing_settings'] as Map<String, dynamic>?,
       palette: json['color_palette'] as Map<String, dynamic>?,
+      undelivered: json['undelivered'] == true,
+      version: json['config_last_updated'],
     );
   }
 
@@ -722,6 +727,8 @@ class ServerClient {
     Map<String, dynamic> config, {
     Map<String, dynamic>? processing,
     Map<String, dynamic>? palette,
+    // It may wake the frame first
+    Duration timeout = const Duration(minutes: 3),
   }) async {
     final json = await _authed(
       'PUT',
@@ -731,8 +738,7 @@ class ServerClient {
         'processing_settings': ?processing,
         'color_palette': ?palette,
       },
-      // It may wake the frame first
-      timeout: const Duration(minutes: 3),
+      timeout: timeout,
     );
     return json is Map ? '${json['push_result']}' : '';
   }
@@ -1218,11 +1224,10 @@ class ServerClient {
   Future<void> revokeEverything() => _authed('POST', 'auth/rotate-secret');
 
   /// Has the server read [frame]'s settings, which must be awake.
-  Future<void> readFrame(ServerFrame frame) => _authed(
-    'POST',
-    'devices/${frame.id}/refresh',
-    timeout: const Duration(seconds: 60),
-  );
+  Future<void> readFrame(
+    ServerFrame frame, {
+    Duration timeout = const Duration(seconds: 60),
+  }) => _authed('POST', 'devices/${frame.id}/refresh', timeout: timeout);
 
   /// The albums chosen for [schedule], of [source] if given.
   Future<List<int>> scheduleAlbums(

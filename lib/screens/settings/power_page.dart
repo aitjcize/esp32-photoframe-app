@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../../models/bluetooth_wake.dart';
 import '../../models/device.dart';
 import '../../providers/device_provider.dart';
+import '../../services/server_client.dart';
+import '../../services/stored_settings.dart';
 import '../../services/api_client.dart';
 import '../../widgets/battery_label.dart';
 import '../../widgets/settings_group.dart';
@@ -146,14 +148,20 @@ Future<void> _editBluetoothWake(
   if (result == null || !context.mounted) return;
   final error = await provider.updateConfig(result.toPatch());
   if (!context.mounted ||
-      mapEquals(provider.config?.bluetoothWake?.toPatch(), result.toPatch())) {
+      error is! KeptOnServerException &&
+          mapEquals(
+            provider.config?.bluetoothWake?.toPatch(),
+            result.toPatch(),
+          )) {
     return;
   }
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(
-        error is ApiException
-            ? describeNotSaved(error)
+        error is ApiException ||
+                error is ServerException ||
+                error is KeptOnServerException
+            ? describeNotSaved(error!)
             : 'Could not confirm Bluetooth Wake settings.',
       ),
     ),

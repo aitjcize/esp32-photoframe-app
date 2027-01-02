@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:esp32_photoframe_app/providers/device_provider.dart';
 import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/page_setup_screen.dart';
 import 'package:esp32_photoframe_app/screens/settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 
 import '../support/fake_frame.dart';
 import '../support/fake_pages.dart';
@@ -192,6 +194,53 @@ void main() {
       },
     ]);
   });
+
+  for (final reached in [true, false]) {
+    testWidgets('settings go through the server, which '
+        '${reached ? 'reaches' : 'keeps them for'} the frame', (tester) async {
+      final signedIn = await open(tester);
+      tester
+              .element(find.text('Schedule 1'))
+              .read<DeviceProvider>()
+              .saveSettings =
+          signedIn.saveSettings;
+      server
+        ..onRead = () {
+          server.frameConfig = {...frame.config};
+          return true;
+        }
+        ..pushResult = reached ? 'synced' : 'offline'
+        ..onConfig = (body) {
+          if (!reached) {
+            frame.unreachable = true;
+          } else {
+            frame.config.addAll({...body['config'] as Map<String, dynamic>});
+          }
+        };
+      await tap(tester, find.text('Schedule 1'));
+      await pick(tester, 'Source', 'Server');
+      await tap(tester, find.widgetWithText(FilterChip, 'Trips'));
+      await tap(tester, find.text('Save'));
+      expect((server.frameConfig!['rotate_schedules'] as List).first, {
+        ...(server.frameConfig!['rotate_schedules'] as List).first as Map,
+        'source': 'url',
+        'url': _serverUrl,
+      });
+      expect(writes(), [
+        'POST /api/devices/4/refresh',
+        'PUT /api/devices/4/config',
+        // It has read the frame by then if it got the change there
+        if (reached) 'POST /api/devices/4/refresh',
+        'PUT /api/devices/4/schedules/00000001',
+        'PUT /api/devices/4/schedules/00000001/albums',
+      ]);
+      expect(
+        find.textContaining('Your server has the change'),
+        reached ? findsNothing : findsOneWidget,
+      );
+      if (reached) expect(frame.patches, isEmpty);
+    });
+  }
 
   testWidgets('AI generation asks what to make, and tells the server', (
     tester,

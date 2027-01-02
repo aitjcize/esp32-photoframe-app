@@ -108,6 +108,28 @@ typedef WakePrompt =
 /// the frame's network. Null at once if there is no server to ask.
 typedef FindServerRoute = Future<ServerRoute?>? Function(Device device);
 
+/// See `ServerProvider.saveSettings`.
+typedef SaveSettings =
+    Future<Future<void> Function()?> Function(
+      Device device,
+      String frameId,
+      SettingsChange change,
+      Future<void> Function(SettingsChange) tell,
+    );
+
+/// The changes to a frame under way: each starts from what the one before left
+class _Changes {
+  int count = 0;
+  Future<void> last = Future.value();
+
+  /// The settings without those shown before they are saved
+  DeviceConfig? saved;
+  final shown = <Map<String, dynamic>>[];
+
+  /// Why the one before failed, if the frame was not woken for it
+  FrameAsleepException? asleep;
+}
+
 typedef _IdentityRead = ({int revision, SystemInfo info});
 
 typedef _ConfigRead = ({
@@ -178,6 +200,136 @@ class DeviceProvider extends ChangeNotifier {
   /// Whether a frame that doesn't answer told the user's server that it is up:
   /// it answers nothing while it draws a picture.
   Future<bool> Function(Device device)? reportsUp;
+
+  /// Saves settings with the user's server, for that to know them and to pass
+  /// them on. Without one the frame is told itself.
+  SaveSettings? saveSettings;
+  final _changes = Expando<_Changes>();
+  _Changes _changesOf(ApiClient client) => _changes[client] ??= _Changes();
+
+  /// Saves [change], which is shown at once.
+  Future<void> _send(ApiClient client, SettingsChange change) {
+    final device = _device!, frameId = _systemInfo?.deviceId ?? '';
+    final changes = _changesOf(client);
+    Future<void> tell(SettingsChange change) async {
+      if (change.processing case final all?) {
+        await client.setProcessingSettings(all);
+      }
+      if (change.palette case final all?) await client.setPaletteSettings(all);
+      if (change.config.isEmpty) return;
+      await client.updateConfig(change.config);
+      if (_isCurrent(client)) {
+        await _forgetReplacedWake(device, frameId, change.config);
+      }
+    }
+
+    final shared = change.shared.config;
+    void show() {
+      if (!_isCurrent(client)) return;
+      _config = changes.saved?.changedBy({
+        for (final updates in changes.shown) ...updates,
+      });
+      notifyListeners();
+    }
+
+    final shows =
+        saveSettings != null &&
+        shared.isNotEmpty &&
+        _config?.changedBy(shared) != null;
+    if (shows) {
+      if (changes.shown.isEmpty) changes.saved = _config;
+      changes.shown.add(shared);
+      // Not undone by a read that began before
+      _lastAppliedRevision = ++_configRevision;
+      show();
+    }
+    Future<void> Function()? after;
+    Future<void> send(bool together) async {
+      var saved = true;
+      try {
+        // Asked once to wake it for changes made together
+        if (together) {
+          if (changes.asleep case final asleep?) throw asleep;
+        }
+        changes.asleep = null;
+        if (saveSettings case final save?) {
+          after = await save(device, frameId, change, tell);
+        } else {
+          await tell(change);
+        }
+      } catch (e) {
+        saved = e is KeptOnServerException;
+        rethrow;
+      } finally {
+        changes.count--;
+        if (shows) {
+          changes.shown.remove(shared);
+          if (saved) {
+            changes.saved = changes.saved?.changedBy(shared);
+          } else {
+            show();
+          }
+        }
+      }
+    }
+
+    final together = changes.count > 0;
+    changes.count++;
+    final sent = changes.last.then((_) => send(together));
+    changes.last = sent.then(
+      (_) => after?.call(),
+      onError: (Object e) =>
+          changes.asleep = e is FrameAsleepException ? e : null,
+    );
+    return sent;
+  }
+
+  /// A module that was turned off or replaced is not offered any more.
+  Future<void> _forgetReplacedWake(
+    Device device,
+    String frameId,
+    Map<String, dynamic> updates,
+  ) async {
+    final wake = _config?.bluetoothWake;
+    if (updates['bt_wake_enabled'] == false ||
+        (updates.containsKey('bt_wake_mode') &&
+            updates['bt_wake_mode'] != wake?.effectiveMode.name) ||
+        (updates.containsKey('bt_wake_mac') &&
+            updates['bt_wake_mac'] != wake?.mac)) {
+      await SavedDevices.invalidateWakeTarget(device, frameId);
+      await _loadWakeTarget();
+    }
+  }
+
+  /// Has [write] change the frame itself, after the changes under way, and the
+  /// server read it then. Throws if another frame was opened meanwhile.
+  Future<T> writeToFrame<T>(Future<T> Function(ApiClient client) write) {
+    final client = _apiClient!, device = _device!;
+    final frameId = _systemInfo?.deviceId ?? '';
+    final changes = _changesOf(client);
+    changes.count++;
+    final written = changes.last
+        .then((_) {
+          if (!_isCurrent(client)) throw StateError('Frame disconnected.');
+          return write(client);
+        })
+        .whenComplete(() => changes.count--);
+    changes.last = () async {
+      try {
+        await written;
+        final read = await saveSettings?.call(
+          device,
+          frameId,
+          const SettingsChange(),
+          (_) async {},
+        );
+        await read?.call();
+      } catch (_) {
+        // The caller has it
+      }
+    }();
+    return written;
+  }
 
   /// The way to the open frame through the server, once it was needed
   ServerRoute? _route;
@@ -695,12 +847,16 @@ class DeviceProvider extends ChangeNotifier {
     final client = _apiClient;
     if (client == null) return 'The frame is not connected.';
     try {
-      await client.setProcessingSettings(settings);
+      await _send(client, SettingsChange(processing: settings));
       if (!_isCurrent(client)) return null;
       _processingSettings = settings;
       notifyListeners();
       return null;
     } catch (e) {
+      if (e is KeptOnServerException && _isCurrent(client)) {
+        _processingSettings = settings;
+        notifyListeners();
+      }
       return e;
     }
   }
@@ -714,12 +870,16 @@ class DeviceProvider extends ChangeNotifier {
     final client = _apiClient;
     if (client == null) return 'The frame is not connected.';
     try {
-      await client.setPaletteSettings(palette);
+      await _send(client, SettingsChange(palette: palette));
       if (!_isCurrent(client)) return null;
       _paletteSettings = palette;
       notifyListeners();
       return null;
     } catch (e) {
+      if (e is KeptOnServerException && _isCurrent(client)) {
+        _paletteSettings = palette;
+        notifyListeners();
+      }
       return e;
     }
   }
@@ -1804,22 +1964,22 @@ class DeviceProvider extends ChangeNotifier {
         )).info.deviceId;
         if (!_isCurrent(client)) return null;
       }
-      await client.updateConfig(updates);
-      if (!_isCurrent(client)) return null;
+      KeptOnServerException? kept;
+      try {
+        await _send(client, SettingsChange(config: updates));
+      } on KeptOnServerException catch (e) {
+        kept = e;
+      }
+      if (!_isCurrent(client)) return kept;
+      // The frame has what only it can change, such as another wake module
+      if (kept != null && !updates.keys.any(isFramesOwn)) return kept;
       _lastAppliedRevision = ++_configRevision;
       _lastIdentityRevision = ++_identityRevision;
       // A successful change may be followed by a failed readback at sleep.
       // Never keep offering the previous module after disable or replacement.
-      if (updates['bt_wake_enabled'] == false ||
-          (updates.containsKey('bt_wake_mode') &&
-              updates['bt_wake_mode'] !=
-                  _config?.bluetoothWake?.effectiveMode.name) ||
-          (updates.containsKey('bt_wake_mac') &&
-              updates['bt_wake_mac'] != _config?.bluetoothWake?.mac)) {
-        await SavedDevices.invalidateWakeTarget(device, frameId ?? '');
-        await _loadWakeTarget();
-        if (!_isCurrent(client)) return null;
-      }
+      await _forgetReplacedWake(device, frameId ?? '', updates);
+      if (!_isCurrent(client)) return null;
+      if (kept != null) return kept;
       if (wakeChanged) {
         // Saved already: a frame that doesn't answer now is read again later
         try {
@@ -1908,6 +2068,8 @@ class DeviceProvider extends ChangeNotifier {
         ? response.timeout(const Duration(seconds: 5))
         : response);
     if (!_isCurrent(client)) return;
+    // A change still to be saved is shown already
+    if (_changesOf(client).count > 0) return;
     await _acceptConfig(reply);
     if (!_isCurrent(client) || reply.revision != _lastAppliedRevision) return;
     if (background) {

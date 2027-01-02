@@ -207,7 +207,19 @@ class ServerSchedules extends ServerSources {
       }
       return;
     }
-    if (!hasThem) await client.readFrame(frame);
+    if (!hasThem) {
+      try {
+        await client.readFrame(frame);
+      } on ServerException {
+        // It may have passed them on itself, and the frame sleeps again
+        final now = (await client.storedConfig(frame)).config;
+        final urls = {
+          for (final s in now['rotate_schedules'] as List? ?? const [])
+            if (s is Map && s['source'] == 'url') s['id']: '${s['url']}'.trim(),
+        };
+        if (changed.any((c) => urls[c.$1.id] != c.$1.url.trim())) rethrow;
+      }
+    }
     for (final (card, pick) in changed) {
       final source = sourceOf(pick.source);
       await client.bindSchedule(

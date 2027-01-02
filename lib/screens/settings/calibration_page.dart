@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/device_provider.dart';
+import '../../services/stored_settings.dart';
 import '../../services/epaper/calibration.dart';
 import '../../services/epaper/panel.dart';
 import '../../widgets/dialogs.dart';
@@ -114,7 +115,7 @@ class _CalibrationPageState extends State<CalibrationPage> {
     if (!mounted) return;
     setState(() {
       _saving = false;
-      if (problem != null) return;
+      if (problem != null && problem is! KeptOnServerException) return;
       _saved = all;
       for (final MapEntry(:key, :value) in all.entries) {
         _fields[key]!.text = _written(value);

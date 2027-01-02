@@ -55,37 +55,39 @@ Future<void> importSettings(BuildContext context) async {
   String? refused;
   var missing = <String>[];
   try {
-    final api = provider.apiClient!;
-    // The config last: one that sets a password shuts out what follows
-    if (file.processing case final processing?) {
-      await api.setProcessingSettings(processing);
-    }
-    if (file.palette case final palette?) await api.setPaletteSettings(palette);
-    if (file.config case final config?) {
-      final before = await api.getRawConfig();
-      // Without its password the frame can't join another network
-      if (config['wifi_password'] == null &&
-          config['wifi_ssid'] != before['wifi_ssid']) {
-        config.remove('wifi_ssid');
+    await provider.writeToFrame((api) async {
+      // The config last: one that sets a password shuts out what follows
+      if (file.processing case final processing?) {
+        await api.setProcessingSettings(processing);
       }
-      try {
-        await api.setRawConfig(config);
-      } on ApiException catch (e) {
-        if (e.statusCode != 400) rethrow;
-        refused = e.message; // The rest of the settings still applied
+      if (file.palette case final palette?)
+        await api.setPaletteSettings(palette);
+      if (file.config case final config?) {
+        final before = await api.getRawConfig();
+        // Without its password the frame can't join another network
+        if (config['wifi_password'] == null &&
+            config['wifi_ssid'] != before['wifi_ssid']) {
+          config.remove('wifi_ssid');
+        }
+        try {
+          await api.setRawConfig(config);
+        } on ApiException catch (e) {
+          if (e.statusCode != 400) rethrow;
+          refused = e.message; // The rest of the settings still applied
+        }
+        Map<String, dynamic> now;
+        try {
+          now = await api.getRawConfig();
+        } on ApiException catch (e) {
+          final password = config['http_password'];
+          if (!e.isUnauthorized || password is! String) rethrow;
+          // It took the file's password along with the rest
+          await provider.setPassword(password);
+          now = await provider.apiClient!.getRawConfig();
+        }
+        missing = SettingsFile.notTaken(config, now);
       }
-      Map<String, dynamic> now;
-      try {
-        now = await api.getRawConfig();
-      } on ApiException catch (e) {
-        final password = config['http_password'];
-        if (!e.isUnauthorized || password is! String) rethrow;
-        // It took the file's password along with the rest
-        await provider.setPassword(password);
-        now = await provider.apiClient!.getRawConfig();
-      }
-      missing = SettingsFile.notTaken(config, now);
-    }
+    });
     await provider.refreshSettings();
   } catch (e) {
     if (messenger.mounted) {

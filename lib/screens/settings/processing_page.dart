@@ -26,7 +26,9 @@ void sayIfSaved(
   Object? problem,
 ) => say(
   context,
-  problem != null
+  problem is KeptOnServerException
+      ? '$problem'
+      : problem != null
       ? 'Not saved: ${reasonOf(problem)}'
       : provider.stored?.state == StoredState.onServer
       ? 'Saved on your server, for the frame to get later'
@@ -196,7 +198,9 @@ class _ProcessingPageState extends State<ProcessingPage> {
     if (!mounted) return;
     setState(() {
       _saving = false;
-      if (problem == null) _saved = settings;
+      if (problem == null || problem is KeptOnServerException) {
+        _saved = settings;
+      }
     });
     sayIfSaved(context, _provider, problem);
   }

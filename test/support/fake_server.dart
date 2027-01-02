@@ -109,6 +109,9 @@ class FakeServer {
   /// The settings it last had from a frame
   Map<String, Object?>? frameConfig;
 
+  /// Whether the frame has yet to get some of them
+  bool undelivered = false;
+
   Map<String, Object?>? frameProcessing;
   Map<String, Object?>? framePalette;
 
@@ -118,6 +121,18 @@ class FakeServer {
   /// What it says of handing changed settings to the frame, and what holds that
   /// answer back while set
   String pushResult = 'offline';
+
+  /// Why it refuses settings, if so
+  String? configRefusal;
+
+  /// Of the settings it has
+  int? configVersion;
+
+  /// Called when it is to read the frame; whether that answered
+  bool Function()? onRead;
+
+  /// Called with settings it is given, as if to hand them to the frame
+  void Function(Map<String, dynamic> body)? onConfig;
   Future<void>? pushGate;
 
   /// Whether several photos can be moved or deleted at once
@@ -439,12 +454,16 @@ class FakeServer {
         'config': ?frameConfig,
         'processing_settings': ?frameProcessing,
         'color_palette': ?framePalette,
+        if (undelivered) 'undelivered': true,
+        'config_last_updated': ?configVersion,
       });
     }
     if (call.startsWith('PUT') && url.path.endsWith('/config')) {
       final pushed = pushResult;
       await pushGate;
       final body = jsonDecode(request.body) as Map<String, dynamic>;
+      if (configRefusal case final why?) return json({'error': why}, 400);
+      onConfig?.call(body);
       frameConfig = {...body['config'] as Map};
       frameProcessing =
           body['processing_settings'] as Map<String, Object?>? ??
@@ -516,7 +535,12 @@ class FakeServer {
       )..addAll(jsonDecode(request.body) as Map<String, dynamic>);
       return json(frame);
     }
-    if (url.path.endsWith('/refresh')) return json(frames.first);
+    if (url.path.endsWith('/refresh')) {
+      if (onRead case final read? when !read()) {
+        return json({'error': 'failed to fetch from device'}, 503);
+      }
+      return json(frames.first);
+    }
     if (call == 'POST /api/devices') {
       final body = jsonDecode(request.body) as Map;
       final frame = {

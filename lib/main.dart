@@ -56,6 +56,7 @@ class PhotoFrameApp extends StatelessWidget {
           create: (context) => DeviceProvider()
             ..findServerRoute = context.read<ServerProvider>().routeTo
             ..reportsUp = context.read<ServerProvider>().reportsUp
+            ..saveSettings = context.read<ServerProvider>().saveSettings
             ..wakePrompt = wakePromptOn(
               (router ?? _router).routerDelegate.navigatorKey,
             ),

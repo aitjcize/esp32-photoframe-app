@@ -7,6 +7,7 @@ import '../services/api_client.dart';
 import '../services/cron.dart';
 import '../services/server_client.dart';
 import '../services/server_schedules.dart';
+import '../services/stored_settings.dart';
 import 'rotation_schedule_screen.dart';
 
 /// Without an answer the server may have it all the same
@@ -17,8 +18,11 @@ String _notStored(Object error) =>
 
 /// Why [updateConfig] didn't save on the frame. Without an answer the frame
 /// may have the change all the same.
-String describeNotSaved(Object error) =>
-    error is ApiException || error is FrameAsleepException
+String describeNotSaved(Object error) => error is KeptOnServerException
+    ? '$error'
+    : error is ApiException ||
+          error is FrameAsleepException ||
+          error is ServerException
     ? 'Not saved: $error'
     : 'The frame did not confirm the change. Check it and try again.';
 
@@ -38,11 +42,14 @@ Future<void> saveSettings(
     final stored = provider.stored != null;
     final error = await provider.updateConfig(updates);
     if (error == null || !messenger.mounted) return;
-    final refused = error is ApiException && error.statusCode == 400;
+    final refused =
+        error is ApiException && error.statusCode == 400 ||
+        error is ServerException && error.status == 400;
+    final done = refused || error is KeptOnServerException;
     messenger.showSnackBar(
       SnackBar(
         content: Text(stored ? _notStored(error) : describeNotSaved(error)),
-        action: provider.device == device && !refused
+        action: provider.device == device && !done
             ? SnackBarAction(label: 'Try again', onPressed: send)
             : null,
       ),
@@ -186,9 +193,15 @@ Future<void> _saveServerSchedules(
           ? store(onServer: true)
           : offer(_notStored(error), send);
     }
+    if (error is KeptOnServerException) {
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text('$error')));
+      }
+      return store(onServer: true);
+    }
     gotStatusUrl = status != null && status.isNotEmpty;
     if (provider.device != device) return;
-    if (error is FrameAsleepException) {
+    if (error is FrameAsleepException || error is ServerException) {
       return offer('Not saved: $error', send);
     }
     // It may have them all the same. Sending them again does no harm

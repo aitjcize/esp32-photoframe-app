@@ -84,6 +84,7 @@ class DeviceConfig {
   final bool? debugLog;
 
   const DeviceConfig({
+    Map<String, dynamic>? json,
     required this.deviceName,
     required this.wifiSsid,
     this.wifiMode = 'sta',
@@ -125,12 +126,25 @@ class DeviceConfig {
     this.statusUrl,
     required this.openaiApiKey,
     required this.googleApiKey,
-  });
+  }) : _json = json;
 
   bool get isHotspot => wifiMode == 'hotspot';
 
+  /// As the frame told it
+  final Map<String, dynamic>? _json;
+
+  /// With [updates] as the frame takes them, null if it didn't tell it all
+  DeviceConfig? changedBy(Map<String, dynamic> updates) => _json == null
+      ? null
+      : DeviceConfig.fromJson({
+          ..._json,
+          for (final MapEntry(:key, :value) in updates.entries)
+            if (supportsCron || key != 'rotate_cron') key: value,
+        });
+
   factory DeviceConfig.fromJson(Map<String, dynamic> json) {
     return DeviceConfig(
+      json: json,
       deviceName: json['device_name'] as String? ?? '',
       wifiSsid: json['wifi_ssid'] as String? ?? '',
       wifiMode: json['wifi_mode'] == 'hotspot' ? 'hotspot' : 'sta',

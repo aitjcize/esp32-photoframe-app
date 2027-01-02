@@ -7,8 +7,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/device.dart';
 import '../models/server.dart';
+import '../services/api_client.dart';
 import '../services/saved_devices.dart';
 import '../services/server_client.dart';
+import '../services/stored_settings.dart';
 
 /// The PhotoFrame server the app is signed in to, if any. The app does
 /// everything it can without one.
@@ -345,6 +347,106 @@ class ServerProvider extends ChangeNotifier {
       host: device.address,
     );
     return frame == null || frame.host.isEmpty ? null : frame;
+  }
+
+  /// The version of the settings that wait for a frame on the server but were
+  /// told it by the app, or undone there since
+  final _told = <(Uri?, int), Object?>{};
+
+  /// Nothing that waits for [frame] on the server is news to it any more.
+  Future<void> _toldAll(ServerFrame frame) async {
+    try {
+      final stored = await use((client) => client.storedConfig(frame));
+      _told[(address, frame.id)] = stored.version;
+    } on ServerException catch (e) {
+      debugPrint('Reading what waits for the frame: $e');
+    }
+  }
+
+  /// Saves a [change] to the open frame, which is [device] with [frameId], with
+  /// the server if it has the frame, see [passOn], and by [tell] what only the
+  /// frame can change or the server can't get to it. An empty one only has the
+  /// server read the frame. Returns what is still to be done after that.
+  Future<Future<void> Function()?> saveSettings(
+    Device device,
+    String frameId,
+    SettingsChange change,
+    Future<void> Function(SettingsChange) tell,
+  ) async {
+    final on = await _served(device, frameId);
+    if (on == null) {
+      await tell(change);
+      return null;
+    }
+    final own = change.framesOwn, shared = change.shared;
+    var reaches = !on.refused;
+    if (own.isNotEmpty) await tell(SettingsChange(config: own));
+    if (!shared.isEmpty) {
+      LeftToTell left = (
+        change: shared,
+        kept: false,
+        reaches: reaches,
+        waited: false,
+      );
+      try {
+        final rest = await use(
+          (client) => passOn(client, on, shared, told: _told[(address, on.id)]),
+        );
+        if (rest == null) return own.isEmpty ? null : () => _read(on);
+        left = rest;
+      } on ServerException catch (e) {
+        if (e.status == 400) rethrow; // What it says of the change
+        debugPrint('Saving settings on the server: $e');
+      }
+      try {
+        final rest = left.change.without(own);
+        if (!rest.isEmpty) await tell(rest);
+        if (left.waited || left.kept) await _toldAll(on);
+      } catch (e) {
+        if (!left.kept || e is ApiException && e.statusCode == 400) rethrow;
+        throw const KeptOnServerException();
+      }
+      reaches = left.reaches;
+    } else if (own.isEmpty) {
+      // Imported over what waits, which is not to undo it later
+      return () async {
+        if (on.refused || !await _read(on)) await _toldAll(on);
+      };
+    }
+    // For the server to know of it now, not with the next picture
+    return reaches ? () => _read(on) : null;
+  }
+
+  /// The server's entry of the frame, null if it has none or doesn't answer
+  Future<ServerFrame?> _served(Device device, String frameId) async {
+    if (device.isHotspot) return null;
+    await ready;
+    if (!isConnected) return null;
+    try {
+      final on = matchServerFrame(
+        await frames().timeout(const Duration(seconds: 5)),
+        frameId: frameId,
+        host: device.address,
+      );
+      return on == null || on.host.isEmpty ? null : on;
+    } on ServerException {
+      return null;
+    } on TimeoutException {
+      return null;
+    }
+  }
+
+  Future<bool> _read(ServerFrame frame) async {
+    try {
+      await use(
+        (client) =>
+            client.readFrame(frame, timeout: const Duration(seconds: 10)),
+      );
+      return true;
+    } on ServerException catch (e) {
+      debugPrint('Having the server read the frame: $e');
+      return false;
+    }
   }
 
   /// Has the server wake the frame with [frameId], at [host]. False if it has

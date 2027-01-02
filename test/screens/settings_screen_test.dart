@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:esp32_photoframe_app/models/bluetooth_wake.dart';
 import 'package:esp32_photoframe_app/models/device.dart';
+import 'package:esp32_photoframe_app/services/stored_settings.dart';
 import 'package:esp32_photoframe_app/services/api_client.dart';
 import 'package:esp32_photoframe_app/services/saved_devices.dart';
 import 'package:esp32_photoframe_app/providers/device_provider.dart';
@@ -1044,6 +1045,11 @@ void main() {
 
     testWidgets('import posts the pasted config and reloads', (tester) async {
       final provider = await open(tester);
+      final saved = <SettingsChange>[];
+      provider.saveSettings = (_, _, change, tell) async {
+        saved.add(change);
+        return null;
+      };
       await tapTile(tester, 'Import settings');
       await tester.enterText(
         find.byType(TextField),
@@ -1057,6 +1063,8 @@ void main() {
       });
       expect(find.text('Settings imported'), findsOneWidget);
       expect(provider.config!.timezone, 'JST-9');
+      // For the server to read the frame
+      expect(saved.single.isEmpty, isTrue);
     });
 
     Future<void> import(WidgetTester tester, Object text) async {
