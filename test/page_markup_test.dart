@@ -258,4 +258,11 @@ void main() {
     const a = '<setting id="a" type="switch" label="A"';
     expect(withDefaults('$b$a>', {'a': true}), '$b$a default="true">');
   });
+
+  test('the line that is wrong', () {
+    expect(lineIn('Line 12: there is no widget'), 12);
+    expect(lineIn('line 3: no'), 3);
+    expect(lineIn('The HTML is larger than 64 KB'), 0);
+    expect(lineIn('See line 3: no'), 0);
+  });
 }

@@ -265,3 +265,10 @@ String withDefaults(String html, WidgetSettings values) {
   }
   return html;
 }
+
+final _line = RegExp(r'^line (\d+):', caseSensitive: false);
+
+/// The line that something wrong with the HTML is in, as the server says it,
+/// or 0.
+int lineIn(String problem) =>
+    int.parse(_line.firstMatch(problem)?.group(1) ?? '0');

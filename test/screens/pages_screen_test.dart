@@ -4,8 +4,10 @@ import 'package:esp32_photoframe_app/providers/server_provider.dart';
 import 'package:esp32_photoframe_app/screens/page_editor_screen.dart';
 import 'package:esp32_photoframe_app/screens/pages_screen.dart';
 import 'package:esp32_photoframe_app/widgets/color_pick.dart';
+import 'package:esp32_photoframe_app/widgets/html_field.dart';
 import 'package:esp32_photoframe_app/widgets/page_preview.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -708,6 +710,28 @@ void main() {
     );
     server.onPreview = null;
 
+    // What is wrong leads to its line
+    final wrong = find.text('Line 2: not so');
+    int marked() => tester.widget<HtmlField>(find.byType(HtmlField)).wrong;
+    server.onPreview = (_) => jsonAnswer({'error': 'Line 2: not so'}, 400);
+    await tester.enterText(field, '${html().text} ');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(marked(), 2);
+    await tap(tester, wrong);
+    expect(
+      html().selection.textInside(html().text),
+      html().text.split('\n')[1],
+    );
+    server.onPreview = null;
+    await tester.enterText(field, html().text.trimRight());
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(wrong, findsNothing);
+    expect(marked(), 0);
+
     // A tap on the picture finds it in there
     final preview = find.byType(PagePreview);
     await tester.tapAt(tester.getTopRight(preview) + const Offset(-20, 40));
@@ -737,6 +761,48 @@ void main() {
     expect(saved['layout'], 'html');
     expect(saved['html'], written);
     expect(saved.containsKey('items'), isFalse);
+  });
+
+  testWidgets('a line that is wrong comes into view, and so does a widget', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, find.text('Add page'));
+    await tap(tester, find.text('Your own HTML'));
+    final field = find.widgetWithText(TextField, 'HTML');
+    final lines = List.filled(200, '<p></p>')
+      ..[1] = '<widget id="a" type="core/date"></widget>';
+    server.onPreview = (_) => jsonAnswer({'error': 'Line 150: not so'}, 400);
+    await tester.enterText(field, lines.join('\n'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    final options = find.ancestor(of: field, matching: find.byType(ListView));
+    void expectSeen(int line) {
+      final written = tester.allRenderObjects
+          .whereType<RenderEditable>()
+          .firstWhere((r) => r.plainText.contains('core/date'));
+      final at = (line - 1) * 8 + (line > 2 ? lines[1].length - 7 : 0);
+      final y = written
+          .localToGlobal(
+            written.getLocalRectForCaret(TextPosition(offset: at)).center,
+          )
+          .dy;
+      final seen = tester.getRect(options);
+      expect(y, inInclusiveRange(seen.top, seen.bottom), reason: '$line');
+    }
+
+    // Also while it is being written in
+    await tester.tap(find.text('Line 150: not so'));
+    await tester.pumpAndSettle();
+    expectSeen(150);
+    tester.widget<PagePreview>(find.byType(PagePreview)).onPick!('a');
+    await tester.pumpAndSettle();
+    expectSeen(2);
+    await tester.tap(find.text('Line 150: not so'));
+    await tester.pumpAndSettle();
+    expectSeen(150);
   });
 
   testWidgets('a page goes on as HTML, and back until that is saved', (

@@ -9,6 +9,7 @@ import '../widgets/arrangeable.dart';
 import '../widgets/color_pick.dart';
 import '../widgets/connect_home.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/html_field.dart';
 import '../widgets/open_in_browser.dart';
 import '../widgets/page_preview.dart';
 import '../widgets/page_scaffold.dart';
@@ -226,9 +227,27 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   /// Selects in the HTML what was tapped in the preview.
   void _find(int n) {
     final at = tagAt(_html.text, n);
-    if (at == null) return;
+    if (at != null) _select(at.$1, at.$2);
+  }
+
+  void _select(int from, int to) {
     _htmlFocus.requestFocus();
-    _html.selection = TextSelection(baseOffset: at.$1, extentOffset: at.$2);
+    _html.selection = TextSelection(baseOffset: from, extentOffset: to);
+    // A field that has the focus already doesn't scroll to it
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _htmlFocus.context
+          ?.findAncestorStateOfType<EditableTextState>()
+          ?.bringIntoView(TextPosition(offset: from));
+    });
+  }
+
+  /// Selects the line that is wrong.
+  void _toProblem() {
+    final line = lineIn(_problem ?? ''), lines = _html.text.split('\n');
+    if (line < 1 || line > lines.length) return;
+    final from = lines.take(line - 1).fold(0, (sum, l) => sum + l.length + 1);
+    _select(from, from + lines[line - 1].length);
   }
 
   Future<void> _insert() async {
@@ -769,23 +788,10 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   List<Widget> _htmlOptions() => [
     Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: TextField(
+      child: HtmlField(
         controller: _html,
         focusNode: _htmlFocus,
-        minLines: 8,
-        maxLines: null,
-        keyboardType: TextInputType.multiline,
-        // A phone would put “ for " and — for --
-        smartQuotesType: SmartQuotesType.disabled,
-        smartDashesType: SmartDashesType.disabled,
-        autocorrect: false,
-        enableSuggestions: false,
-        style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-        decoration: const InputDecoration(
-          labelText: 'HTML',
-          alignLabelWithHint: true,
-          border: OutlineInputBorder(),
-        ),
+        wrong: lineIn(_problem ?? ''),
         onChanged: (_) => setState(() => _changed = true),
       ),
     ),
@@ -918,7 +924,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             nameOf: _inHtml ? _titleOf : _nameOf,
             onProblem: (problem) => setState(() => _problem = problem),
           ),
-          note: Text(
+          note: switch (Text(
             _problem ??
                 (_inHtml && _unseen.isNotEmpty
                     ? 'Takes no space here: ${_unseen.map(_nameOf).join(', ')}. '
@@ -942,7 +948,20 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                   ? theme.colorScheme.onSurfaceVariant
                   : theme.colorScheme.error,
             ),
-          ),
+          )) {
+            final text when _inCode && lineIn(_problem ?? '') > 0 => Semantics(
+              button: true,
+              hint: 'Go to the line',
+              child: InkWell(
+                onTap: _toProblem,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: text,
+                ),
+              ),
+            ),
+            final text => text,
+          },
           options: ListView(
             key: ValueKey((_picked, _inCode)),
             padding: const EdgeInsets.only(bottom: 32),
