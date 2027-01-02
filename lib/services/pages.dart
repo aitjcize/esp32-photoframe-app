@@ -23,6 +23,9 @@ const pageLayouts = {
   ServerPage.ownHtml: 'Your own HTML',
 };
 
+/// How large the text of a widget in HTML can be
+const textSizes = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4];
+
 const cardSizes = {
   'short': 'Short',
   '': 'Small',
@@ -203,24 +206,6 @@ String tagFor([PageWidget? widget]) {
       ? ''
       : ' form="${widget.sizes.first}"';
   return '<widget type="${widget.id}"$form></widget>';
-}
-
-final _unseen = [
-  RegExp('<!--[^]*?-->'),
-  RegExp('<style[^]*?</style>', caseSensitive: false),
-];
-final _tag = RegExp(
-  '''<(widget|placeholder)\\b(?:"[^"]*"|'[^']*'|[^>"'])*>''',
-  caseSensitive: false,
-);
-
-/// Where the [n]th of those is in [html], null if there are fewer.
-(int, int)? tagAt(String html, int n) {
-  for (final unseen in _unseen) {
-    html = html.replaceAllMapped(unseen, (m) => ' ' * m[0]!.length);
-  }
-  final tag = n < 0 ? null : _tag.allMatches(html).elementAtOrNull(n);
-  return tag == null ? null : (tag.start, tag.end);
 }
 
 /// Moves the item at [index] one place up or down among those of its zone.

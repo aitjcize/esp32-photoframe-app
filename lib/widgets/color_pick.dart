@@ -12,15 +12,18 @@ class ColorPick extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.automatic = false,
+    this.none = false,
     this.displayType = '',
     this.note,
   });
 
   final String label;
 
-  /// One of [cardColors], any as #rrggbb, or '' where it can be [automatic]
+  /// One of [cardColors], any as #rrggbb, or '' where it can be [automatic] or
+  /// [none]
   final String value;
   final bool automatic;
+  final bool none;
 
   /// Of the panel it is seen on, which can have only some colors
   final String displayType;
@@ -83,13 +86,15 @@ class ColorPick extends StatelessWidget {
           Text(label),
           Wrap(
             children: [
-              if (automatic)
+              if (automatic || none)
                 swatch(
-                  'Automatic',
+                  none ? 'None' : 'Automatic',
                   colors.surface,
                   value.isEmpty,
                   () => onChanged(''),
-                  const Text('A', textScaler: TextScaler.noScaling),
+                  none
+                      ? const Icon(Icons.block, size: 18)
+                      : const Text('A', textScaler: TextScaler.noScaling),
                 ),
               for (final MapEntry(:key, value: (name, paint))
                   in offered.entries)

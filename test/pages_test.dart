@@ -518,21 +518,6 @@ void main() {
       expect(tagFor(), startsWith('<placeholder '));
     });
 
-    test('is searched for the nth of them', () {
-      const html = """<style>/* <widget> */</style>
-<!-- <placeholder> --><widgets></widgets>
-<widget type="a" title="1 > 0"/><Placeholder
-  id="b"></placeholder>""";
-      String? text(int n) => switch (tagAt(html, n)) {
-        (final from, final to) => html.substring(from, to),
-        null => null,
-      };
-      expect(text(0), '<widget type="a" title="1 > 0"/>');
-      expect(text(1), '<Placeholder\n  id="b">');
-      expect(text(2), isNull);
-      expect(text(-1), isNull);
-    });
-
     test('takes its own items unless a frame has others there', () {
       const page = ServerPage(layout: ServerPage.ownHtml, html: '<p></p>');
       expect(page.asWritten, isTrue);

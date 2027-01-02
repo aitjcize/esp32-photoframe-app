@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../models/page.dart';
 import '../providers/server_provider.dart';
+import '../services/page_markup.dart';
 import '../services/pages.dart';
 import '../widgets/arrangeable.dart';
 import '../widgets/color_pick.dart';
@@ -27,7 +28,8 @@ class _Placed {
   final PageItem item;
 }
 
-/// A page, edited on a preview of it: a tap on a widget opens its settings.
+/// A page, edited on a preview of it: a tap on a widget opens its settings. One
+/// of HTML has the same, which changes only the tags in it, and its text.
 /// Pops with true once it is saved.
 class PageEditorScreen extends StatefulWidget {
   const PageEditorScreen({
@@ -72,6 +74,11 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   late final _html = TextEditingController(text: widget.page.html);
   final _htmlFocus = FocusNode();
 
+  /// Whether the text of a page of HTML is shown, in place of its widgets. A
+  /// new one is to be written first.
+  late bool _writing = widget.page.id == 0;
+  bool get _inCode => _inHtml && _writing;
+
   /// The layout before the page was made HTML, until that is saved
   String? _asLayout;
   bool _turning = false;
@@ -106,7 +113,40 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
       if (_kit.widget(one.item.widget) != null) one,
   ];
 
-  _Placed? get _current => _items.where((i) => i.key == _picked).firstOrNull;
+  /// The widgets on the page. Those in HTML are known by where they come in it.
+  List<_Placed> get _all => _inHtml
+      ? [
+          for (final (n, item) in placesIn(_html.text, _kit).indexed)
+            _Placed(n + 1, item),
+        ]
+      : _items;
+
+  _Placed? get _current => _all.where((i) => i.key == _picked).firstOrNull;
+
+  /// The one in the HTML that the preview has as [id], null if it is gone: the
+  /// preview can still be of what was there before. One without an ID has the
+  /// one the server gave it.
+  int? _keyOf(String id) {
+    final all = _all;
+    for (final one in all) {
+      if (id.isNotEmpty && one.item.id == id) return one.key;
+    }
+    final n = _inPage.indexWhere((i) => i.id == id);
+    final there = n < 0 ? null : all.elementAtOrNull(n);
+    return there != null && there.item.id.isEmpty ? there.key : null;
+  }
+
+  /// What the preview has as the one picked
+  String? get _pickedId => _picked == null
+      ? null
+      : _inPage.where((i) => _keyOf(i.id) == _picked).firstOrNull?.id;
+
+  /// A placeholder is called what the page calls it, whatever is there
+  String _titleOf(PageItem item) => !item.open
+      ? _kit.nameOf(item.widget)
+      : item.label.isEmpty
+      ? 'Any widget'
+      : item.label;
 
   String _nameOf(PageItem item) => item.widget.isNotEmpty
       ? _kit.nameOf(item.widget)
@@ -142,22 +182,23 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     _set(moveTo(_items, a, b));
   }
 
-  Future<void> _backToLayout() async {
-    if (_html.text != _turnedInto &&
-        !await confirm(
-          context,
-          title: 'Go back to the widgets?',
-          text:
-              'Your changes to the HTML will be lost, because HTML can’t be '
-              'turned back into widgets. To keep them, save the page as HTML.',
-          yes: 'Go back',
-        )) {
-      return;
-    }
-    if (!mounted || _asLayout == null) return;
+  /// Back to the widgets: those in the HTML, or as they were if nothing was
+  /// written.
+  void _toWidgets() => setState(() {
+    _writing = false;
+    if (_asLayout == null || _html.text != _turnedInto) return;
+    _layout = _asLayout!;
+    _asLayout = null;
+  });
+
+  /// Shows the HTML, with the one at [n] selected.
+  void _write([int n = -1]) {
     setState(() {
-      _layout = _asLayout!;
-      _asLayout = null;
+      _picked = null;
+      _writing = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _find(n);
     });
   }
 
@@ -170,6 +211,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
       setState(() {
         _asLayout = _layout;
         _layout = ServerPage.ownHtml;
+        _writing = true;
         _picked = null;
         _html.text = _turnedInto = html;
         _changed = true;
@@ -182,8 +224,8 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   }
 
   /// Selects in the HTML what was tapped in the preview.
-  void _find(String id) {
-    final at = tagAt(_html.text, _inPage.indexWhere((i) => i.id == id));
+  void _find(int n) {
+    final at = tagAt(_html.text, n);
     if (at == null) return;
     _htmlFocus.requestFocus();
     _html.selection = TextSelection(baseOffset: at.$1, extentOffset: at.$2);
@@ -226,9 +268,20 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     _changed = true;
   });
 
-  void _change(PageItem item) => _set([
-    for (final one in _items) one.key == _picked ? _Placed(one.key, item) : one,
-  ]);
+  void _change(PageItem item) {
+    if (_inHtml) {
+      return _rewrite(withPlace(_html.text, _picked! - 1, item, _kit));
+    }
+    _set([
+      for (final one in _items)
+        one.key == _picked ? _Placed(one.key, item) : one,
+    ]);
+  }
+
+  void _rewrite(String html) => setState(() {
+    _html.text = html;
+    _changed = true;
+  });
 
   Future<void> _add() async {
     final choices = _kit.addable(_layout, [for (final i in _items) i.item]);
@@ -304,15 +357,20 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   }
 
   List<Widget> _colors(PageItem item, PageWidget widget) {
-    final card = [item.color, widget.color, 'white'].firstWhere((c) => c != '');
+    // A card in HTML has none of its own
+    final card = _inHtml
+        ? item.color
+        : [item.color, widget.color, 'white'].firstWhere((c) => c != '');
     final text = item.textColor, type = _panels[_panel]!.displayType;
     return [
       ColorPick(
         label: 'Card color',
         value: card,
+        none: _inHtml,
         displayType: type,
         onChanged: (color) => _change(item.copyWith(color: color)),
         note: switch ((colorsFor(type) != cardColors, isMixed(card, type))) {
+          _ when card.isEmpty => 'What is behind it on the page shows through.',
           (true, true) =>
             'This frame mixes it from dots of its own. All frames that show '
                 'the page get what you choose.',
@@ -332,7 +390,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         onChanged: (color) => _change(item.copyWith(textColor: color)),
         note: text.isEmpty
             ? null
-            : isFaint(cardPaint(text), cardPaint(card))
+            : card.isNotEmpty && isFaint(cardPaint(text), cardPaint(card))
             ? 'Hard to read on this card.'
             : isMixed(text, type)
             ? 'The frame mixes this color from dots of its own, which can '
@@ -372,14 +430,18 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
         child: Text(
-          widget?.description ?? 'This server no longer has this widget.',
+          item.open
+              ? 'A place that each frame with the page fills, with any widget '
+                    'or none'
+              : widget?.description ?? 'This server no longer has this widget.',
           style: quiet,
         ),
       ),
+      if (item.open) ..._placeholder(one),
       if (widget != null)
         SettingsGroup(
           children: [
-            if (zones.length > 1)
+            if (zones.length > 1 && !_inHtml)
               ListTile(
                 title: const Text('Place'),
                 subtitle: Text(zoneTitle(_layout, item.zone)),
@@ -397,36 +459,52 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                 },
               ),
             if (item.zone == 'cards') ...[
-              ListTile(
-                title: const Text('Card size'),
-                subtitle: Text(
-                  item.size == 'short'
-                      ? 'Short: two have the space of a small one, and one '
-                            'alone fills it'
-                      : cardSizes[item.size] ?? item.size,
+              if (!_inHtml)
+                ListTile(
+                  title: const Text('Card size'),
+                  subtitle: Text(
+                    item.size == 'short'
+                        ? 'Short: two have the space of a small one, and one '
+                              'alone fills it'
+                        : cardSizes[item.size] ?? item.size,
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    final size = await pickOne(
+                      context,
+                      'Card size',
+                      cardSizes,
+                      item.size,
+                    );
+                    if (size != null && mounted) {
+                      _change(item.copyWith(size: size));
+                    }
+                  },
                 ),
+              if (!widget.edge) ..._colors(item, widget),
+            ],
+            if (_inHtml && !widget.edge)
+              ListTile(
+                title: const Text('Text size'),
+                subtitle: Text(_percent(item.scale)),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () async {
-                  final size = await pickOne(
-                    context,
-                    'Card size',
-                    cardSizes,
-                    item.size,
-                  );
-                  if (size != null && mounted) {
-                    _change(item.copyWith(size: size));
+                  final scale = await pickOne(context, 'Text size', {
+                    for (final s in {...textSizes, item.scale}.toList()..sort())
+                      s: _percent(s),
+                  }, item.scale);
+                  if (scale != null && mounted) {
+                    _change(item.copyWith(scale: scale));
                   }
                 },
               ),
-              if (!widget.edge) ..._colors(item, widget),
-            ],
           ],
         ),
       if (_kit.lookOf(item, _layout) case final look when look.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: WidgetSettingsFields(
-            key: ValueKey(one.key),
+            key: ValueKey((one.key, item.widget)),
             settings: look,
             values: item.settings,
             missing: _tried ? _missing(item) : const {},
@@ -441,40 +519,108 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             style: quiet,
           ),
         ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Row(
+      if (_inHtml)
+        SettingsGroup(
           children: [
-            if (inZone.length > 1) ...[
-              IconButton(
-                onPressed: inZone.first == one ? null : () => move(-1),
-                icon: const Icon(Icons.arrow_upward),
-                tooltip: 'Move forward',
+            ListTile(
+              leading: const Icon(Icons.code),
+              title: const Text('Show in the HTML'),
+              subtitle: const Text(
+                'Where it is, and how large, is up to the HTML',
               ),
-              IconButton(
-                onPressed: inZone.last == one ? null : () => move(1),
-                icon: const Icon(Icons.arrow_downward),
-                tooltip: 'Move back',
-              ),
-            ],
-            const Spacer(),
-            if (item.zone != 'photo')
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  foregroundColor: theme.colorScheme.error,
-                ),
-                onPressed: () {
-                  _set([
-                    for (final i in _items)
-                      if (i.key != one.key) i,
-                  ]);
-                  setState(() => _picked = null);
-                },
-                icon: const Icon(Icons.delete_outline),
-                label: const Text('Remove'),
-              ),
+              onTap: () => _write(one.key - 1),
+            ),
           ],
+        )
+      else
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              if (inZone.length > 1) ...[
+                IconButton(
+                  onPressed: inZone.first == one ? null : () => move(-1),
+                  icon: const Icon(Icons.arrow_upward),
+                  tooltip: 'Move forward',
+                ),
+                IconButton(
+                  onPressed: inZone.last == one ? null : () => move(1),
+                  icon: const Icon(Icons.arrow_downward),
+                  tooltip: 'Move back',
+                ),
+              ],
+              const Spacer(),
+              if (item.zone != 'photo')
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                  ),
+                  onPressed: () {
+                    _set([
+                      for (final i in _items)
+                        if (i.key != one.key) i,
+                    ]);
+                    setState(() => _picked = null);
+                  },
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Remove'),
+                ),
+            ],
+          ),
         ),
+    ];
+  }
+
+  static String _percent(num scale) => '${(scale * 100).round()}%';
+
+  /// What only a placeholder has.
+  List<Widget> _placeholder(_Placed one) {
+    final item = one.item;
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: TextFormField(
+          key: ValueKey('name ${one.key}'),
+          initialValue: item.label,
+          maxLength: 60,
+          decoration: const InputDecoration(
+            labelText: 'Name',
+            counterText: '',
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (label) => _change(_current!.item.copyWith(label: label)),
+        ),
+      ),
+      SettingsGroup(
+        children: [
+          ListTile(
+            title: const Text('Starts with'),
+            subtitle: Text(
+              item.widget.isEmpty ? 'Nothing' : _kit.nameOf(item.widget),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              final now = item.widget.isEmpty ? noWidget : item.widget;
+              final id = await pickWidget(
+                context,
+                widget.data,
+                'Starts with',
+                _kit.choicesFor(_draft(), item, const []),
+                now: now,
+                first: {noWidget: 'Nothing'},
+                firstIcons: {noWidget: Icons.block},
+              );
+              if (id == null || id == now || !mounted) return;
+              _change(
+                item.copyWith(
+                  widget: id == noWidget ? '' : id,
+                  settings: const {},
+                  accentColor: '',
+                ),
+              );
+            },
+          ),
+        ],
       ),
     ];
   }
@@ -510,12 +656,11 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         ),
       SettingsGroup(
         children: [
-          if (_inHtml && _asLayout != null)
+          if (_inCode)
             ListTile(
-              leading: const Icon(Icons.undo),
+              leading: const Icon(Icons.widgets_outlined),
               title: const Text('Back to the widgets'),
-              subtitle: const Text('Without the changes made to the HTML'),
-              onTap: _backToLayout,
+              onTap: _toWidgets,
             ),
           ListTile(
             title: const Text('Seen on'),
@@ -528,6 +673,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
           ),
         ],
       ),
+      if (_inHtml && !_inCode) ..._startsWith(settingsIn(_html.text)),
       if (_kit.formOf(_draft()) case final form when form.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -540,7 +686,83 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             }),
           ),
         ),
-      if (_inHtml) ..._htmlOptions() else ..._widgetList(),
+      if (_inCode)
+        ..._htmlOptions()
+      else if (_inHtml)
+        ..._listInHtml()
+      else
+        ..._widgetList(),
+    ];
+  }
+
+  /// What frames start with for the settings in the HTML.
+  List<Widget> _startsWith(List<WidgetSetting> form) => [
+    if (form.isNotEmpty) ...[
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: WidgetSettingsFields(
+          settings: form,
+          values: {for (final s in form) s.key: s.initial},
+          onChanged: (values) => _rewrite(withDefaults(_html.text, values)),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+        child: Text(
+          'What frames start with. Each can choose its own.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    ],
+  ];
+
+  List<Widget> _listInHtml() {
+    final all = _all;
+    String aboutOf(PageItem item) {
+      if (item.open) {
+        return item.widget.isEmpty
+            ? ''
+            : 'Starts with ${_kit.nameOf(item.widget)}';
+      }
+      // Two of the same are told apart by their ids
+      final twins = all.where((one) => one.item.widget == item.widget);
+      final about = itemAbout(item);
+      return about.isEmpty && twins.length > 1 ? item.id : about;
+    }
+
+    return [
+      SettingsGroup(
+        title: 'Widgets',
+        children: [
+          for (final one in all)
+            ListTile(
+              leading: Icon(
+                one.item.open
+                    ? Icons.add_box_outlined
+                    : widgetIcon(_kit.widget(one.item.widget)),
+              ),
+              title: Text(_titleOf(one.item)),
+              subtitle: switch (aboutOf(one.item)) {
+                '' => null,
+                final about => Text(
+                  about,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              },
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => setState(() => _picked = one.key),
+            ),
+          ListTile(
+            leading: const Icon(Icons.code),
+            title: const Text('Edit as HTML'),
+            subtitle: const Text(
+              'To add and move widgets, and change all else',
+            ),
+            onTap: _write,
+          ),
+        ],
+      ),
     ];
   }
 
@@ -655,7 +877,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         appBar: AppBar(
           title: Text(
             current != null
-                ? _kit.nameOf(current.item.widget)
+                ? _titleOf(current.item)
                 : widget.page.id == 0
                 ? 'New page'
                 : 'Edit page',
@@ -677,7 +899,8 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
           preview: PagePreview(
             panel: _panels[_panel]!,
             page: _draft(keyed: true),
-            picked: '$_picked',
+            typing: _inCode,
+            picked: _inHtml ? _pickedId : '$_picked',
             onDrawn: (items, unseen, cut) => setState(() {
               _inPage = items;
               _unseen = unseen;
@@ -686,13 +909,13 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             canMove: _canMove,
             onMove: _inHtml ? null : _move,
             onPick: (id) {
-              if (_inHtml) return _find(id);
-              final key = int.tryParse(id);
-              if (_items.any((i) => i.key == key)) {
+              final key = _inHtml ? _keyOf(id) : int.tryParse(id);
+              if (_inCode) return _find((key ?? 0) - 1);
+              if (_all.any((i) => i.key == key)) {
                 setState(() => _picked = key);
               }
             },
-            nameOf: _nameOf,
+            nameOf: _inHtml ? _titleOf : _nameOf,
             onProblem: (problem) => setState(() => _problem = problem),
           ),
           note: Text(
@@ -705,10 +928,11 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                           '${_cut.length > 1 ? "don't" : "doesn't"} fit here. '
                           'Give ${_cut.length > 1 ? 'them' : 'it'} more space, '
                           'or the page fewer widgets.'
-                    : _inHtml
+                    : _inCode
                     ? 'Tap a widget to find it in the HTML'
-                    : _known.map((i) => i.item.zone).toSet().length <
-                          _known.length
+                    : !_inHtml &&
+                          _known.map((i) => i.item.zone).toSet().length <
+                              _known.length
                     ? 'Tap a widget to change it, or hold and drag it to '
                           'another place'
                     : 'Tap a widget to change it'),
@@ -720,7 +944,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             ),
           ),
           options: ListView(
-            key: ValueKey(_picked),
+            key: ValueKey((_picked, _inCode)),
             padding: const EdgeInsets.only(bottom: 32),
             children: current == null
                 ? _pageOptions()

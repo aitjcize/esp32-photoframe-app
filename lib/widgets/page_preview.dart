@@ -26,10 +26,14 @@ class PagePreview extends StatefulWidget {
     this.onDrawn,
     this.canMove,
     this.onMove,
+    this.typing = false,
   });
 
   final PagePanel panel;
   final ServerPage page;
+
+  /// Its HTML is being written, and wrong most of the time
+  final bool typing;
 
   /// A photo to show on it, as the item with that ID
   final ({int image, String item})? chosen;
@@ -101,8 +105,7 @@ class _PagePreviewState extends State<PagePreview> {
     _shown = asked;
     _request++;
     _soon?.cancel();
-    // HTML being written is wrong most of the time
-    final typing = widget.page.html != oldWidget.page.html;
+    final typing = widget.typing && widget.page.html != oldWidget.page.html;
     _soon = Timer(Duration(milliseconds: typing ? 700 : 150), _draw);
   }
 

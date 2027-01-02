@@ -63,6 +63,7 @@ class PageItem {
     this.color = '',
     this.textColor = '',
     this.accentColor = '',
+    this.scale = 1,
     this.settings = const {},
     this.open = false,
     this.label = '',
@@ -81,6 +82,9 @@ class PageItem {
   /// Of a card's text and what stands out there, '' for what suits its color
   final String textColor;
   final String accentColor;
+
+  /// Of its text in HTML
+  final num scale;
   final WidgetSettings settings;
 
   /// A placeholder in HTML, called [label]: each frame has the widget it likes
@@ -96,6 +100,7 @@ class PageItem {
     color: json['color'] as String? ?? '',
     textColor: json['text_color'] as String? ?? '',
     accentColor: json['accent_color'] as String? ?? '',
+    scale: json['scale'] as num? ?? 1,
     settings: _map(json['settings']),
     open: json['open'] == true,
     label: json['label'] as String? ?? '',
@@ -109,6 +114,7 @@ class PageItem {
     'color': color,
     if (textColor.isNotEmpty) 'text_color': textColor,
     if (accentColor.isNotEmpty) 'accent_color': accentColor,
+    if (scale != 1) 'scale': scale,
     'settings': settings,
   };
 
@@ -120,7 +126,9 @@ class PageItem {
     String? color,
     String? textColor,
     String? accentColor,
+    num? scale,
     WidgetSettings? settings,
+    String? label,
   }) => PageItem(
     id: id ?? this.id,
     zone: zone ?? this.zone,
@@ -129,9 +137,10 @@ class PageItem {
     color: color ?? this.color,
     textColor: textColor ?? this.textColor,
     accentColor: accentColor ?? this.accentColor,
+    scale: scale ?? this.scale,
     settings: settings ?? this.settings,
     open: open,
-    label: label,
+    label: label ?? this.label,
   );
 
   /// Without what only a card has

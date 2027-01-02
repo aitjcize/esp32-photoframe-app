@@ -759,13 +759,18 @@ void main() {
     expect(field, findsNothing);
     expect(find.widgetWithText(ListTile, 'Weather'), findsOneWidget);
     await tap(tester, find.text('Edit as HTML'));
-    // What was written in it goes only when asked
+    // What was written in it stays, with the widgets in that
     final made = tester.widget<TextField>(field).controller!.text;
-    await tester.enterText(field, '<p>Mine</p>');
+    await tester.enterText(field, '<p>Mine</p>$made');
     await tap(tester, find.text('Back to the widgets'));
-    expect(find.textContaining('will be lost'), findsOneWidget);
-    await tap(tester, find.text('Cancel'));
-    expect(tester.widget<TextField>(field).controller!.text, '<p>Mine</p>');
+    expect(field, findsNothing);
+    expect(find.text('Add widget'), findsNothing);
+    expect(find.widgetWithText(ListTile, 'Date'), findsOneWidget);
+    await tap(tester, find.text('Edit as HTML'));
+    expect(
+      tester.widget<TextField>(field).controller!.text,
+      '<p>Mine</p>$made',
+    );
     await tester.enterText(field, made);
     await tap(tester, find.text('Save'));
     expect(server.pages!.first['html'], contains('core/date'));
@@ -780,8 +785,94 @@ void main() {
       }
     }
     await tap(tester, find.text('Morning'));
-    expect(field, findsOneWidget);
-    expect(find.text('Back to the widgets'), findsNothing);
+    expect(field, findsNothing);
+    expect(find.text('Edit as HTML'), findsOneWidget);
+  });
+
+  testWidgets('a page of HTML has a list of its widgets, and only their tags '
+      'change', (tester) async {
+    const html =
+        '<setting id="look" type="choice" label="Look" '
+        'options="Light, Dark"></setting>\n<h1>Hi</h1>\n'
+        '<widget id="top" type="core/date"></widget>\n'
+        '<widget id="low" type="core/date" format="2006"></widget>\n'
+        '<placeholder id="side" label="Side"></placeholder>';
+    server.pages = [
+      {...fakePage(1, 'Mine'), 'layout': 'html', 'html': html}..remove('items'),
+    ];
+    await open(tester);
+    await tap(tester, find.text('Mine'));
+    expect(find.widgetWithText(TextField, 'HTML'), findsNothing);
+    expect(find.text('Tap a widget to change it'), findsOneWidget);
+    // Two of the same are told apart
+    expect(find.widgetWithText(ListTile, 'top'), findsOneWidget);
+    await tap(tester, find.text('Look'));
+    await tap(tester, find.text('Dark').last);
+
+    await tap(tester, find.widgetWithText(ListTile, 'low'));
+    expect(find.text('Card size'), findsNothing);
+    expect(find.textContaining('What is behind it'), findsOneWidget);
+    await tap(tester, find.byTooltip('Blue').first);
+    await tap(tester, find.text('Text size'));
+    await tap(tester, find.text('150%'));
+    await tap(tester, find.text('Show in the HTML'));
+    final field = find.widgetWithText(TextField, 'HTML');
+    final text = tester.widget<TextField>(field).controller!;
+    expect(
+      text.selection.textInside(text.text),
+      '<widget id="low" type="core/date" format="2006" color="blue" '
+      'scale="1.5">',
+    );
+    await tap(tester, find.text('Back to the widgets'));
+
+    // A picture of before what was written is gone by its IDs, and by where
+    // it is for one without
+    final written = text.text;
+    String? picked() =>
+        tester.widget<PagePreview>(find.byType(PagePreview)).picked;
+    Future<void> press(String id) async {
+      tester.widget<PagePreview>(find.byType(PagePreview)).onPick!(id);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(tester, find.text('Edit as HTML'));
+    text.text = '<widget id="new" type="core/date"></widget>$written';
+    await press('low');
+    expect(
+      text.selection.textInside(text.text),
+      startsWith('<widget id="low"'),
+    );
+    // One that is gone isn't the one picked
+    await tester.enterText(field, '<p>Hi</p>');
+    await tester.pump();
+    expect(picked(), isNull);
+    await tester.enterText(field, written);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Back to the widgets'));
+    await press('gone');
+    expect(picked(), isNull);
+
+    // From the picture, by what the server found in the HTML
+    tester.widget<PagePreview>(find.byType(PagePreview)).onPick!('side');
+    await tester.pumpAndSettle();
+    expect(find.text('Side'), findsWidgets);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Name'),
+      'On the side',
+    );
+    await tap(tester, find.text('Starts with'));
+    await tap(tester, find.text('Weather').last);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Starts with Weather'), findsOneWidget);
+    await tap(tester, find.text('Save'));
+    expect(
+      server.pages!.single['html'],
+      html
+          .replaceFirst('Dark"', 'Dark" default="Dark"')
+          .replaceFirst('"2006"', '"2006" color="blue" scale="1.5"')
+          .replaceFirst('"Side"', '"On the side" type="core/weather"'),
+    );
   });
 
   testWidgets('a server without pages of HTML is not asked for any', (
