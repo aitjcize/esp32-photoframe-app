@@ -1,0 +1,7 @@
+- Pages (needs PhotoFrame server v2.3.0): show photos with the date, weather, calendar and Home Assistant widgets. Edit them on your phone.
+- Change a frame's settings while it sleeps: they now go through your server.
+- Battery level and firmware version in the list of frames.
+- Tap a frame's picture to enlarge it.
+- Calibrate the colors of a frame.
+- White and light grays without stray colored dots.
+- See why an automatic update didn't go through.

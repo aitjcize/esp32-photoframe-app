@@ -32,7 +32,7 @@ ESP Frame looks after your e-paper photo frames from your phone. See what each o
 
 ### With a PhotoFrame server
 
-The app needs no server. If you run the [PhotoFrame server](https://github.com/aitjcize/esp32-photoframe-server) (v2.0.0 or later), you can also browse its photos from Google Photos, Immich, Synology and others, choose what each frame shows, and change the settings of sleeping frames. When your phone reaches the server but not the frames, for example over a VPN, the app talks to the frames through the server (needs a server newer than v2.0.0).
+The app needs no server. If you run the [PhotoFrame server](https://github.com/aitjcize/esp32-photoframe-server) (v2.0.0 or later), you can also browse its photos from Google Photos, Immich, Synology and others, choose what each frame shows, and change the settings of sleeping frames. From v2.3.0 on, the server also has [pages](https://github.com/aitjcize/esp32-photoframe-server#pages) with the date, weather, calendar and Home Assistant widgets, which you can edit in the app. When your phone reaches the server but not the frames, for example over a VPN, the app talks to the frames through the server (needs a server newer than v2.0.0).
 
 ## Download
 
