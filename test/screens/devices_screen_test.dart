@@ -139,7 +139,7 @@ void main() {
     });
 
     Future<void> openSignedIn(WidgetTester tester) async {
-      server = ServerProvider(client: fake.client);
+      server = ServerProvider(client: fake.client, now: () => fake.now);
       await server!.connect('nas.local', 'admin', 'pw');
       await open(tester);
     }
@@ -345,7 +345,7 @@ void main() {
           when: ago(const Duration(hours: 1)).toUtc().toIso8601String(),
         },
       ];
-      server = ServerProvider(client: fake.client);
+      server = ServerProvider(client: fake.client, now: () => fake.now);
       await server!.connect('nas.local', 'admin', 'pw');
       await open(tester);
     }
@@ -494,7 +494,7 @@ void main() {
       fake.frames.single['battery_reported_at'] = ago(
         told,
       ).toUtc().toIso8601String();
-      server = ServerProvider(client: fake.client);
+      server = ServerProvider(client: fake.client, now: () => fake.now);
       await server!.connect('nas.local', 'admin', 'pw');
       await open(tester);
     }
@@ -1220,7 +1220,7 @@ void main() {
         ..frames = [
           {'id': 5, 'name': 'Den', 'host': 'den.local'},
         ];
-      server = ServerProvider(client: fake.client);
+      server = ServerProvider(client: fake.client, now: () => fake.now);
       await setUpFrame(tester, 'Hall');
       expect(find.text(question), findsNothing);
       discovery.frameUp.complete((device: hall, info: info));
@@ -1412,7 +1412,10 @@ void main() {
           },
         ];
       fake.onWake = () => discovery.online = {'frame'};
-      final signedIn = server = ServerProvider(client: fake.client);
+      final signedIn = server = ServerProvider(
+        client: fake.client,
+        now: () => fake.now,
+      );
       await signedIn.connect('nas.local', 'admin', 'pw');
       await open(tester);
       await search(tester);
@@ -1459,7 +1462,10 @@ void main() {
             },
           ]
           ..onWake = () => discovery.online = {'frame'};
-        final signedIn = server = ServerProvider(client: fake.client);
+        final signedIn = server = ServerProvider(
+          client: fake.client,
+          now: () => fake.now,
+        );
         await signedIn.connect('nas.local', 'admin', 'pw');
         await open(tester);
       }
