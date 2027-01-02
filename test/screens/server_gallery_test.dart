@@ -884,6 +884,95 @@ void main() {
           expect(find.byType(PageSetupScreen), findsOneWidget);
         });
 
+        testWidgets('a photo of another source goes on the page too', (
+          tester,
+        ) async {
+          const preview = 'POST /api/devices/4/push/preview';
+          List<Object?> asked() => [
+            for (final (i, c) in server.calls.indexed)
+              if (c == preview) server.bodies[i],
+          ];
+          final framed = find.descendant(
+            of: find.byWidgetPredicate((w) => w is PhotoView),
+            matching: find.byType(FramePicture),
+          );
+          await openServer(tester);
+          await tap(tester, find.text('Page').first);
+          await tap(tester, find.widgetWithText(ListTile, 'Gallery').last);
+          await tap(tester, photo(11));
+          // The one drawn before, and then as it is now
+          expect(asked(), [
+            {'image_id': 11, 'schedule_id': '00000001', 'fresh': false},
+            {'image_id': 11, 'schedule_id': '00000001', 'fresh': true},
+          ]);
+          expect(find.text('On its page “Morning”'), findsOneWidget);
+          expect(tester.widget<FramePicture>(framed).image, isA<MemoryImage>());
+          await tap(tester, find.text('Show on frame'));
+          expect(server.bodies.last, {
+            'image_id': 11,
+            'schedule_id': '00000001',
+          });
+
+          // By itself if there is no place for it, or on an older server
+          await tester.pump(const Duration(seconds: 5));
+          server.pushPreview = (_) => {'page': ''};
+          await tap(tester, photo(11));
+          expect(find.textContaining('page'), findsNothing);
+          expect(
+            tester.widget<FramePicture>(framed).image,
+            isNot(isA<MemoryImage>()),
+          );
+          await tap(tester, find.byType(CloseButton));
+          server.failingOnce.add(preview);
+          await tap(tester, photo(11));
+          expect(find.textContaining('page'), findsNothing);
+          expect(find.text('Show on frame'), findsOneWidget);
+        });
+
+        testWidgets('a photo is by itself on a schedule of another server', (
+          tester,
+        ) async {
+          final elsewhere = {
+            ...schedule('00000001', '0 8 *'),
+            'source': 'storage',
+            'url': '',
+          };
+          frame.config['rotate_schedules'] = [elsewhere];
+          server.frameConfig = {
+            'rotate_schedules': [elsewhere],
+          };
+          // The server knows best
+          server.pushPreview = (asked) => {'page': ''};
+          await openServer(tester);
+          await tap(tester, find.text('Browse your server'));
+          await tap(tester, photo(11));
+          expect(find.textContaining('page'), findsNothing);
+          await tap(tester, find.text('Show on frame'));
+          expect(server.calls, contains('POST /api/devices/4/push/preview'));
+          expect(server.bodies.last, {
+            'image_id': 11,
+            'schedule_id': '00000001',
+          });
+        });
+
+        testWidgets('a photo goes on the page of a frame not heard from yet', (
+          tester,
+        ) async {
+          frame.config.remove('rotate_schedules');
+          server
+            ..frameConfig = {}
+            ..frames.single['source'] = 'page'
+            ..frames.single['schedule_bindings'] = <Object?>[];
+          await openServer(tester);
+          final browse = find.text('Browse your server');
+          if (browse.evaluate().isNotEmpty) await tap(tester, browse);
+          await tap(tester, photo(11));
+          expect(find.text('On its page “Morning”'), findsOneWidget);
+          final asked = server.bodies.last! as Map;
+          await tap(tester, find.text('Show on frame'));
+          expect(server.bodies.last, {...asked}..remove('fresh'));
+        });
+
         testWidgets('a photo is shown with what was changed first', (
           tester,
         ) async {

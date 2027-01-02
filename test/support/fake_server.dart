@@ -48,6 +48,10 @@ class FakeServer {
   /// The same as large as the panel, where the server has them
   Map<int, List<int>> largePictures = {};
 
+  /// What a photo sent to a frame would look like there
+  Map<String, Object?> Function(Map<dynamic, dynamic> asked) pushPreview =
+      fakePushPreview;
+
   /// Holds back those pictures while set
   Future<void>? picturesGate;
 
@@ -587,6 +591,9 @@ class FakeServer {
       return json({'status': 'ok'});
     }
     if (url.path.endsWith('/push')) return json({'status': 'pushed'});
+    if (url.path.endsWith('/push/preview')) {
+      return json(pushPreview(jsonDecode(request.body) as Map));
+    }
     if (call == 'DELETE /api/gallery/photos') {
       final source = url.queryParameters['source'];
       photos = [

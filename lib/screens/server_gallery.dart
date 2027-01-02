@@ -1349,6 +1349,7 @@ class ServerGalleryState extends State<ServerGallery> {
           caption: photo.caption,
           onFrame: widget.forFrame,
           keepFaces: true,
+          onPage: _onPage(photo),
           show: _PhotoAction.show,
           actions: [
             if (photo.isGallery) ...[
@@ -1379,6 +1380,41 @@ class ServerGalleryState extends State<ServerGallery> {
     }
   }
 
+  /// The open frame's schedule looked at, '' where it shows the frame's own. A
+  /// photo is by itself on one that isn't served.
+  String? get _shownOn => switch (widget.forFrame ? _current : null) {
+    final now? => now.own || !now.served ? now.id : '',
+    null => null,
+  };
+
+  /// The page the frame shows, with [photo] on it. Null if it has none; whether
+  /// this schedule shows it is for the server to say, as when it is sent.
+  Stream<({String page, Uint8List jpeg})>? _onPage(ServerPhoto photo) {
+    final schedule = _shownOn, frame = _frame?.frame, address = _address;
+    if (!widget.forFrame ||
+        frame == null ||
+        ![
+          frame.source,
+          for (final b in frame.bindings) b.source,
+        ].contains(ServerSources.page)) {
+      return null;
+    }
+    final server = context.read<ServerProvider>();
+    return () async* {
+      // The one drawn before at once, and then as it is now
+      for (var fresh = false; ; fresh = true) {
+        final drawn = await server.use(
+          at: address,
+          (c) =>
+              c.previewShow(frame, photo.id, schedule: schedule, fresh: fresh),
+        );
+        if (drawn == null) return;
+        yield (page: drawn.page, jpeg: drawn.jpeg);
+        if (!drawn.old || fresh) return;
+      }
+    }();
+  }
+
   /// Shows [photo] as the item of the page shown, [changed] first if given.
   /// Whether the page was saved like that.
   Future<bool> _showOnPage(
@@ -1406,11 +1442,11 @@ class ServerGalleryState extends State<ServerGallery> {
     final messenger = ScaffoldMessenger.of(context);
     final device = frames.device, api = frames.apiClient;
     final navigator = Navigator.of(context);
-    final address = server.address;
+    final address = server.address, schedule = _shownOn;
     if (frames.stored case final stored?) {
       final frame = stored.frameAt(address);
       if (frame == null) return _say('This frame is on another server.');
-      return _showOn(frame, photo, stored: stored, at: at);
+      return _showOn(frame, photo, stored: stored, at: at, schedule: schedule);
     }
     if (device == null || api == null) return;
     // Another frame may be opened, or this one left, during any wait
@@ -1445,7 +1481,7 @@ class ServerGalleryState extends State<ServerGallery> {
         );
         if (frame == null) return false;
         if (!current()) return true;
-        await client.show(frame, photo.id, at: at);
+        await client.show(frame, photo.id, at: at, schedule: schedule);
         return true;
       });
       if (shown) await frames.refreshPicture();
@@ -1503,6 +1539,7 @@ class ServerGalleryState extends State<ServerGallery> {
     ServerPhoto photo, {
     StoredSettings? stored,
     PhotoPlace? at,
+    String? schedule,
   }) async {
     final server = context.read<ServerProvider>();
     final open = context.read<DeviceProvider>();
@@ -1522,7 +1559,10 @@ class ServerGalleryState extends State<ServerGallery> {
     unawaited(progress.closed.then((_) => busy = false));
     String said;
     try {
-      await server.use(at: address, (c) => c.show(frame, photo.id, at: at));
+      await server.use(
+        at: address,
+        (c) => c.show(frame, photo.id, at: at, schedule: schedule),
+      );
       said = '$name shows the new picture';
     } catch (e) {
       said = 'Failed: ${_reason(e)}';

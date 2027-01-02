@@ -228,3 +228,10 @@ Map<String, Object?> fakePreview(Map<dynamic, dynamic> asked) {
 
 http.Response jsonAnswer(Object? body, [int status = 200]) =>
     http.Response(jsonEncode(body), status);
+
+/// The page a photo sent to a frame would be shown on.
+Map<String, Object?> fakePushPreview(Map<dynamic, dynamic> asked) => {
+  'page': 'Morning',
+  'image': _pixel,
+  'old': asked['fresh'] != true,
+};

@@ -360,20 +360,53 @@ class ServerClient {
 
   /// Shows a photo on [frame]. The server prepares it for the frame's panel,
   /// and the frame answers once it is drawn. [at] its place on a page if given,
-  /// with the rest of that.
-  Future<void> show(ServerFrame frame, int photo, {PhotoPlace? at}) => _authed(
+  /// with the rest of that. Otherwise in place of the main photo of the page the
+  /// frame shows on [schedule], or on any.
+  Future<void> show(
+    ServerFrame frame,
+    int photo, {
+    PhotoPlace? at,
+    String? schedule,
+  }) => _authed(
     'POST',
     'devices/${frame.id}/push',
     body: {
       'image_id': photo,
-      if (at != null) ...{
-        'page_id': at.page,
-        'schedule_id': at.schedule,
-        'item': at.item,
-      },
+      'schedule_id': ?(at?.schedule ?? schedule),
+      if (at != null) ...{'page_id': at.page, 'item': at.item},
     },
     timeout: const Duration(minutes: 3),
   );
+
+  /// What [show] would put on a frame that shows a page on [schedule]. Null: the
+  /// photo by itself. Unless [fresh], an `old` one may be handed out at once, to
+  /// be asked for again.
+  Future<({String page, Uint8List jpeg, bool old})?> previewShow(
+    ServerFrame frame,
+    int photo, {
+    String? schedule,
+    bool fresh = false,
+  }) async {
+    final json =
+        await _authed(
+              'POST',
+              'devices/${frame.id}/push/preview',
+              body: {
+                'image_id': photo,
+                'schedule_id': ?schedule,
+                'fresh': fresh,
+              },
+              timeout: _slow,
+            )
+            as Map<String, dynamic>;
+    final image = json['image'];
+    if (image is! String) return null;
+    return (
+      page: json['page'] as String? ?? '',
+      jpeg: base64Decode(image),
+      old: json['old'] == true,
+    );
+  }
 
   /// The pages frames can show. Null if the server is too old to have any.
   Future<List<ServerPage>?> pages() async {

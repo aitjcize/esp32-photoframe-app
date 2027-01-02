@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -24,6 +25,7 @@ class PhotoView<T> extends StatefulWidget {
     this.show,
     this.actions = const [],
     this.page,
+    this.onPage,
   });
 
   final Object heroTag;
@@ -50,6 +52,10 @@ class PhotoView<T> extends StatefulWidget {
   /// The page with the photo on it, framed in place of the photo alone
   final Widget? page;
 
+  /// The page of the frame that the photo would be shown on, once drawn with it:
+  /// takes the place of the photo alone
+  final Stream<({String page, Uint8List jpeg})>? onPage;
+
   @override
   State<PhotoView<T>> createState() => _PhotoViewState<T>();
 }
@@ -61,6 +67,11 @@ class _PhotoViewState<T> extends State<PhotoView<T>> {
   /// How large [_image] is, once known
   Size? _size;
   ImageStream? _measured;
+
+  /// Of [PhotoView.onPage]
+  ({String name, ImageProvider image})? _page;
+  StreamSubscription<void>? _pages;
+  late bool _drawing = widget.onPage != null;
   late final _measuring = ImageStreamListener((info, atOnce) {
     final size = Size(info.image.width / 1, info.image.height / 1);
     info.dispose();
@@ -68,6 +79,18 @@ class _PhotoViewState<T> extends State<PhotoView<T>> {
     _size = size;
     if (!atOnce) setState(() {});
   }, onError: (_, _) {});
+
+  @override
+  void initState() {
+    super.initState();
+    _pages = widget.onPage?.listen(
+      (drawn) => setState(
+        () => _page = (name: drawn.page, image: MemoryImage(drawn.jpeg)),
+      ),
+      onError: (Object e) => debugPrint('Photo on the page: $e'),
+      onDone: () => setState(() => _drawing = false),
+    );
+  }
 
   @override
   void didChangeDependencies() {
@@ -90,6 +113,7 @@ class _PhotoViewState<T> extends State<PhotoView<T>> {
   @override
   void dispose() {
     _measured?.removeListener(_measuring);
+    unawaited(_pages?.cancel());
     super.dispose();
   }
 
@@ -114,14 +138,14 @@ class _PhotoViewState<T> extends State<PhotoView<T>> {
       null => null,
     };
     FramePicture picture({required bool keepFaces}) => FramePicture(
-      image: _image,
+      image: _page?.image ?? _image,
       shape: frame?.shape,
-      around: processing?.scaleMode != ScaleMode.fit
+      around: _page != null || processing?.scaleMode != ScaleMode.fit
           ? null
           : processing!.background == 'black'
           ? Colors.black
           : Colors.white,
-      keepFaces: keepFaces,
+      keepFaces: keepFaces && _page == null,
       semanticLabel: widget.caption,
     );
     return PageScaffold(
@@ -167,6 +191,19 @@ class _PhotoViewState<T> extends State<PhotoView<T>> {
                 ),
               ),
             ),
+            if (widget.onPage != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                child: Text(
+                  switch (_page) {
+                    final page? => 'On its page “${page.name}”',
+                    _ when _drawing => 'Drawing the frame’s page…',
+                    _ => '',
+                  },
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
             if (widget.caption.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
